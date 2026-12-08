@@ -30,8 +30,8 @@ import { claudeModel } from './claude.ts';
 type AnyObj = Record<string, any>;
 
 declare global {
+  // AI (the Workers AI binding) comes from wrangler.jsonc via `wrangler types`.
   interface Env {
-    AI?: Ai;
     ANTHROPIC_API_KEY?: string;
     ASSISTANT_PROVIDER?: string;
     ASSISTANT_MODEL?: string;
