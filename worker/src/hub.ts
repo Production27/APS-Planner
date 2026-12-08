@@ -49,7 +49,8 @@ export interface HubSnapshot { meta: HubMeta | null; jobs: HubJob[] }
 
 // ---- Cleaning what the scanner sends: known fields only, sizes capped ----
 function s(v: unknown, max = MAX_STR): string {
-  return typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' && isFinite(v) ? String(v) : '';
+  // eslint-disable-next-line no-control-regex
+  return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\ufffc\ufffd]/g, '').trim().slice(0, max) : typeof v === 'number' && isFinite(v) ? String(v) : '';
 }
 function n(v: unknown): number | null {
   return typeof v === 'number' && isFinite(v) ? Math.round(v) : null;
@@ -166,8 +167,9 @@ function hasFacts(h: HubJob): boolean {
 
 // A folder belongs to the job when its PO is on the job's card (P.O.
 // number), or when the customer matches and every word of the job's name
-// (numbers aside) is in the folder's name. Folders with nothing in them are
-// left out unless the PO links them.
+// (numbers aside) is in the folder's name. A folder with nothing in it is
+// shown only if it has a PO (a real job not designed yet); empty folders
+// without one are left out.
 export function hubJobsFor(job: Job, project: Project, hub: HubJob[]): HubJob[] {
   const pos = new Set<string>();
   cardsOf(project).filter((c) => c.jobId === job.id).forEach((c) => {
@@ -178,7 +180,7 @@ export function hubJobsFor(job: Job, project: Project, hub: HubJob[]): HubJob[] 
   const cust = norm(customerOf(job, project));
   const out = hub.filter((h) => {
     if (h.po && pos.has(h.po)) return true;
-    if (!nameWords.length || !hasFacts(h)) return false;
+    if (!nameWords.length || (!hasFacts(h) && !h.po)) return false;
     if (cust && norm(h.customer) !== cust) return false;
     const hw = new Set(words(h.name));
     return nameWords.every((w) => hw.has(w));
@@ -248,7 +250,7 @@ export function hubJobLines(h: HubJob): string[] {
     groupByFloor(h.stacking).forEach((fs, fl) => { parts.push(floorLabel(fl) + ' ' + fmtDay(fs[fs.length - 1].date)); });
     lines.push('  - Bunk / stack / trailer sheets made: ' + parts.join(', '));
   }
-  h.bunkOrganizer.forEach((b) => lines.push('  - Bunk Organizer: ' + floorLabel(b.floor) + ': ' + (b.bunks !== null ? b.bunks + ' bunks' : '?') + (b.walls !== null ? ', ' + b.walls + ' walls' : '') + (b.savedAt ? ' (saved ' + b.savedAt.slice(0, 10) + ')' : '')));
+  h.bunkOrganizer.filter((b) => b.bunks !== null || b.walls !== null).forEach((b) => lines.push('  - Bunk Organizer: ' + floorLabel(b.floor) + ': ' + (b.bunks !== null ? b.bunks + ' bunks' : '?') + (b.walls !== null ? ', ' + b.walls + ' walls' : '') + (b.savedAt ? ' (saved ' + b.savedAt.slice(0, 10) + ')' : '')));
   if (h.built.length) {
     h.built.forEach((b) => {
       if (b.sameAs && b.sameAs.length) {

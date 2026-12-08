@@ -53,7 +53,7 @@ const HL3 = {
   bunkOrganizer: [{ project: 'Highland #3', floor: '2', bunks: 62, walls: 437, savedAt: '2026-11-19 16:45' }], vertex: [{ project: 'Highland', changed: '2026-11-05' }],
 };
 const empty = (o) => Object.assign({ design: [], stacking: [], built: [], deliveries: [], bunkOrganizer: [], vertex: [], building: '', year: 2026, folder: 'Jobs/x' }, o);
-const HL4 = empty({ id: '2642', po: '2642', name: 'Highland Apartment 4', customer: 'Bludorn Builders', design: [{ file: 'HL41Ext.ehx', floor: '1', part: 'Ext', date: '2026-12-08', panels: 88, feet: 700 }] });
+const HL4 = empty({ id: '2642', po: '2642', name: 'Highland Apartment 4', customer: 'Bludorn Builders' });
 const GARAGES_EMPTY = empty({ id: '2026/Bludorn Builders/Highland 3 Garages', po: '', name: 'Highland 3 Garages', customer: 'Bludorn Builders' });
 const OTHER_CUSTOMER = empty({ id: '2599', po: '2599', name: 'Highland Lofts', customer: 'Someone Else', deliveries: [{ file: 'a.pdf', floor: '', part: '', date: '2026-01-01' }] });
 const WEBER = empty({ id: '2621', po: '2621', name: 'Weber', customer: 'Bludorn Builders' });
@@ -153,8 +153,9 @@ test('job_status: schedule by phase marked past / NOW / coming, beside the folde
   assert.match(r.text, /Built \(shop feet sheet ext lineal.xlsx\): 2,012 ft Ext over 2 days, last Dec 2/);
   assert.match(r.text, /Delivery tickets \(1\): Nov 12 Load 1/);
   assert.match(r.text, /Bunk Organizer: floor 2: 62 bunks, 437 walls/);
-  assert.match(r.text, /PO 2642 — Highland Apartment 4/);
-  assert.ok(!/Garages/.test(r.text), 'an empty folder is not shown');
+  assert.match(r.text, /PO 2642 — Highland Apartment 4[^\n]*\n  - Design exported: no .ehx files in the folder yet/);
+  assert.match(r.text, /Delivery tickets \(1\): Nov 12 Load 1/);
+  assert.ok(!/Garages/.test(r.text), 'an empty folder without a PO is not shown');
   assert.deepEqual(r.structured.folders.map((f) => f.po).sort(), ['2641', '2642']);
 });
 
