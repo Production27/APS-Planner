@@ -18,6 +18,9 @@ Code: `src/app/assistant.ts` (panel), `worker/src/assistant/` (server). Tests: `
 - Limits: `ASSISTANT_DAILY_LIMIT` questions per person per day (default 60), 6 tool rounds per answer, 3 changes per
   answer, the last 24 messages.
 
+It answers bunk, yard and truck questions too ("Which bunk is 3I-45 in?", "What's on truck 2 for Howard Lake?") from
+the plans Bunk Organizer sends (`bunk_plan`, see `docs/claude-connector.md`).
+
 ## Which AI answers
 
 | Setting (Worker) | Model |

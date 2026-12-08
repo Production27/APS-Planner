@@ -175,3 +175,68 @@ test('job_status: by jobId; no scan yet; no folder; several matches; visibility 
   r = await runTool(findTool('job_status'), ctx(env), {});
   assert.ok(r.isError);
 });
+
+// ---- Bunk Organizer plans (bunk-organizer/hub_export.py) ----
+const PLAN = {
+  version: 1, project: 'Highland #3', floor: '2', label: 'Highland #3 2nd floor', file: 'Highland Panels2.pdf', updatedAt: '2026-12-08T16:14',
+  bunks: [
+    { n: 1, type: 'EXT', unit: '', layers: [['2E-3'], ['2E-2'], ['2E-1']], weight: 1506.4, height: 16.5, flags: ['only 3 layers high (target 4)'] },
+    { n: 2, type: 'INT B', unit: '', layers: [['2I-10', '2I-11'], ['2I-12']], weight: 900, height: 11, flags: [] },
+    { n: 3, type: 'INT NB', unit: 'Unit 201', layers: [['2I-201', '2I-202']], weight: 400, height: 3.5, flags: [], evil: 'x' },
+  ],
+  precut: ['2I-99'],
+  yard: { placed: true, since: '2026-12-01 10:00', changed: false, columns: [{ name: 'A', piles: [{ name: 'A1', type: 'EXT', bunks: [1] }, { name: 'A2', type: 'INT', bunks: [2, 3] }] }] },
+  trucks: { hand: false, choice: 'dovetail', yardChanged: false, loads: [{ n: 1, trailer: 'dovetail', bunks: [1, 2], order: [2, 1], weight: 2406 }], notOnTruck: [3] },
+};
+const HL3_PLAN = Object.assign({}, HL3, { bunkOrganizer: [Object.assign({}, HL3.bunkOrganizer[0], { summary: PLAN })] });
+
+test('bunk plans: kept in their own rows, read back whole; job_status gives the short line', async () => {
+  const { env, state } = await setup();
+  const r0 = await sync(env, { scannedAt: '2026-12-08T16:00', source: 'test', jobs: [HL3_PLAN, HL4] });
+  assert.equal(r0.status, 200);
+  const keys = [...state._store.keys()].filter((k) => k.startsWith(HUB_PREFIX)).sort();
+  assert.deepEqual(keys, ['hub|b|2641|0', 'hub|j|2641', 'hub|j|2642', 'hub|meta']);
+  assert.equal(state._store.get('hub|j|2641').bunkOrganizer[0].plan, undefined, 'the record itself stays small');
+  assert.equal(state._store.get('hub|b|2641|0').bunks[2].evil, undefined, 'known fields only');
+  const r = await runTool(findTool('job_status'), ctx(env), { query: 'highland' });
+  assert.match(r.text, /Bunk Organizer, Highland #3 2nd floor \(updated Dec 8\): 3 bunks \(1 EXT, 1 INT B, 1 INT NB\), heaviest 1,506 lbs, 1 with notes; yard: put in the yard Dec 1; 1 trucks \(the automatic Dove Tail plan; 1 bunks not on a truck yet\) \(details: bunk_plan\)/);
+  // a sync without plans removes the old plan rows
+  await sync(env, { scannedAt: '2026-12-08T17:00', source: 'test', jobs: [HL3] });
+  assert.deepEqual([...state._store.keys()].filter((k) => k.startsWith('hub|b|')), []);
+});
+
+test('bunk_plan: whole floor, one wall, one bunk, one truck, wrong floor, nothing sent yet', async () => {
+  const { env } = await setup();
+  const tool = findTool('bunk_plan');
+  let r = await runTool(tool, ctx(env), { query: 'highland' });
+  assert.match(r.text, /not been received yet/);
+  await sync(env, { scannedAt: '2026-12-08T16:00', source: 'test', jobs: [HL3_PLAN, HL4] });
+  r = await runTool(tool, ctx(env), { query: 'highland' });
+  assert.ok(!r.isError, r.text);
+  assert.match(r.text, /- truck 1 \(Dove Tail, 2 bunks, 2,406 lbs\): bunks 1, 2/);
+  assert.match(r.text, /- not on a truck yet: bunks 3/);
+  assert.match(r.text, /- column A: A1 EXT \[1\] · A2 INT \[2, 3\]/);
+  assert.match(r.text, /- Bunk 2 \(INT B\): 2I-10 \+ 2I-11 \/ 2I-12 — 2 layers, 11" tall, 900 lbs, yard pile A2, on truck 1/);
+  assert.match(r.text, /- Bunk 1 \(EXT\): 2E-3 \/ 2E-2 \/ 2E-1 — 3 layers, 1'-4.5" tall, 1,506 lbs, yard pile A1, on truck 1 — notes: only 3 layers high/);
+  assert.match(r.text, /Precut parts \(not in bunks\): 2I-99/);
+  r = await runTool(tool, ctx(env), { query: 'highland', wall: '2i-12' });
+  assert.match(r.text, /Wall 2I-12 is in bunk 2, layer 2 of 2 \(counting from the bottom\)\./);
+  r = await runTool(tool, ctx(env), { query: 'highland', wall: '2I-99' });
+  assert.match(r.text, /Wall 2I-99 is a precut part/);
+  r = await runTool(tool, ctx(env), { query: 'highland', bunk: 3 });
+  assert.match(r.text, /Bunk 3 \(INT NB, Unit 201\): 2I-201 \+ 2I-202 — 1 layers, 3.5" tall, 400 lbs, yard pile A2, not on a truck yet/);
+  r = await runTool(tool, ctx(env), { query: 'highland', truck: 1 });
+  assert.match(r.text, /Truck 1 \(Dove Tail, 2 bunks, 2,406 lbs\), loaded in this order: 2, 1/);
+  r = await runTool(tool, ctx(env), { query: 'highland', truck: 2 });
+  assert.match(r.text, /There is no truck 2/);
+  r = await runTool(tool, ctx(env), { query: 'highland', floor: '2nd floor', bunk: 1 });
+  assert.match(r.text, /Bunk 1 \(EXT\)/);
+  r = await runTool(tool, ctx(env), { query: 'highland', floor: '3' });
+  assert.match(r.text, /no Bunk Organizer plan for floor "3"\. Plans: Highland #3 2nd floor\./);
+  r = await runTool(tool, ctx(env), { query: 'highland', bunk: 1.5 });
+  assert.ok(r.isError);
+  r = await runTool(tool, ctx(env), { projectId: 'p1', jobId: 'other' });
+  assert.match(r.text, /no Bunk Organizer plan has been sent for this job yet/);
+  r = await runTool(tool, ctx(env, 'viewer', 'vic'), { projectId: 'p1', jobId: 'hidden' });
+  assert.ok(r.isError, 'visibility like the app');
+});

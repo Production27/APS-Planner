@@ -21,7 +21,7 @@ import {
 } from './schedule.ts';
 import type { McpUser, ScheduleRow, StageDates, JobUnit } from './schedule.ts';
 import { isSafeIdString } from '../room-state.ts';
-import { hubJobsFor, jobStatusText } from '../hub.ts';
+import { hubJobsFor, jobStatusText, bunkPlanText } from '../hub.ts';
 import type { HubSnapshot } from '../hub.ts';
 import { todayUtc } from './schedule.ts';
 
@@ -123,6 +123,38 @@ interface EditOutcome {
   changes: AnyObj[];
   activity: string;
   summary: string;
+}
+
+// The job a hub tool is about: projectId + jobId, or a query (name,
+// customer or P.O. number) that matches exactly one active job you can see.
+function pickJob(state: RoomState, ctx: ToolContext, args: AnyObj): { projectId: string; jobId: string } | { matches: ToolResult } {
+  if (args.jobId !== undefined && args.jobId !== '') return { projectId: id(args, 'projectId'), jobId: id(args, 'jobId') };
+  const query = str(args, 'query', { required: true, max: 200 }).trim().toLowerCase();
+  if (!query) throw new ToolError('Give jobId (with projectId) or query.');
+  const found: AnyObj[] = [];
+  visibleProjectIds(state, ctx.user).forEach((pid) => {
+    const project = state.projects[pid];
+    if (isProjectArchived(project)) return;
+    Object.values(project.jobs || {}).forEach((job) => {
+      if (!job || job.archived || !isJobVisible(job, project, ctx.user)) return;
+      const cards = (Object.values(project.boardCards || {}) as AnyObj[]).filter((c) => c.jobId === job.id);
+      const hay = [job.name, customerOf(job, project)].concat(cards.map((c) => (c.customFields || {}).poNumber)).filter((x) => typeof x === 'string').join(' \u0001 ').toLowerCase();
+      if (hay.indexOf(query) !== -1) found.push({ projectId: pid, jobId: job.id, name: String(job.name || '') });
+    });
+  });
+  if (!found.length) throw new ToolError('No active job matches "' + query + '". Try search_jobs (it can include archived jobs).');
+  if (found.length > 1) {
+    return { matches: {
+      text: found.length + ' jobs match "' + query + '"; ask again with one jobId:\n' + found.slice(0, SEARCH_CAP).map((f) => '- ' + f.name + ' — jobId ' + f.jobId + ', projectId ' + f.projectId).join('\n'),
+      structured: { matches: found.slice(0, SEARCH_CAP) },
+    } };
+  }
+  return { projectId: found[0].projectId, jobId: found[0].jobId };
+}
+
+async function readHubFor(ctx: ToolContext, tool: string): Promise<HubSnapshot> {
+  if (!ctx.hub) return { meta: null, jobs: [] };
+  try { return await ctx.hub(); } catch (e) { console.error(tool + ': hub read failed:', e); return { meta: null, jobs: [] }; }
 }
 
 function roleError(user: McpUser, tier: string): ToolError {
@@ -368,46 +400,60 @@ export const TOOLS: ToolDef[] = [
     minTier: 'viewer',
     async run(ctx, args) {
       const state = await ctx.room.read();
-      let projectId = '', jobId = '';
-      if (args.jobId !== undefined && args.jobId !== '') {
-        projectId = id(args, 'projectId');
-        jobId = id(args, 'jobId');
-      } else {
-        const query = str(args, 'query', { required: true, max: 200 }).trim().toLowerCase();
-        if (!query) throw new ToolError('Give jobId (with projectId) or query.');
-        const found: AnyObj[] = [];
-        visibleProjectIds(state, ctx.user).forEach((pid) => {
-          const project = state.projects[pid];
-          if (isProjectArchived(project)) return;
-          Object.values(project.jobs || {}).forEach((job) => {
-            if (!job || job.archived || !isJobVisible(job, project, ctx.user)) return;
-            const cards = (Object.values(project.boardCards || {}) as AnyObj[]).filter((c) => c.jobId === job.id);
-            const hay = [job.name, customerOf(job, project)].concat(cards.map((c) => (c.customFields || {}).poNumber)).filter((x) => typeof x === 'string').join(' \u0001 ').toLowerCase();
-            if (hay.indexOf(query) !== -1) found.push({ projectId: pid, jobId: job.id, name: String(job.name || '') });
-          });
-        });
-        if (!found.length) throw new ToolError('No active job matches "' + query + '". Try search_jobs (it can include archived jobs).');
-        if (found.length > 1) {
-          return {
-            text: found.length + ' jobs match "' + query + '"; ask again with one jobId:\n' + found.slice(0, SEARCH_CAP).map((f) => '- ' + f.name + ' — jobId ' + f.jobId + ', projectId ' + f.projectId).join('\n'),
-            structured: { matches: found.slice(0, SEARCH_CAP) },
-          };
-        }
-        projectId = found[0].projectId;
-        jobId = found[0].jobId;
-      }
+      const pick = pickJob(state, ctx, args);
+      if ('matches' in pick) return pick.matches;
+      const { projectId, jobId } = pick;
       const project = getProject(state, ctx.user, projectId);
       const job = getJob(project, ctx.user, jobId);
-      let snap: HubSnapshot = { meta: null, jobs: [] };
-      if (ctx.hub) {
-        try { snap = await ctx.hub(); } catch (e) { console.error('job_status: hub read failed:', e); }
-      }
+      const snap = await readHubFor(ctx, 'job_status');
       const matches = hubJobsFor(job, project, snap.jobs || []);
       const today = todayUtc(ctx.now());
       return {
         text: jobStatusText(job, project, matches, snap.meta, today),
         structured: { projectId, jobId, name: String(job.name || ''), today, scannedAt: snap.meta ? snap.meta.scannedAt : null, folders: matches },
       };
+    },
+  },
+  {
+    name: 'bunk_plan',
+    title: 'Bunks, yard and trucks',
+    description: 'A job\'s bunk plan from Bunk Organizer, per floor: each bunk\'s walls layer by layer (bottom to top), weight, height and notes; where its piles stand in the yard; what goes on each truck and in what order. Ask about one wall (which bunk, layer and truck it is on), one bunk or one truck, or leave those out for the whole floor. Give projectId + jobId, or just query (job name, customer or P.O. number) when there is one match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: S.projectId, jobId: S.jobId,
+        query: { type: 'string', maxLength: 200, description: 'Job name, customer or P.O. number, used when jobId is not given.' },
+        floor: { type: 'string', maxLength: 40, description: 'Floor number or name, for example "3" or "3rd floor". Leave out for every floor.' },
+        wall: { type: 'string', maxLength: 20, description: 'One wall id, for example 3I-45: which bunk, layer and truck it is on.' },
+        bunk: { type: 'integer', minimum: 1, maximum: 999, description: 'One bunk number: its walls and where it goes.' },
+        truck: { type: 'integer', minimum: 1, maximum: 99, description: 'One truck number: its bunks in loading order.' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: 'Bunks, yard and trucks', ...READ },
+    minTier: 'viewer',
+    async run(ctx, args) {
+      const state = await ctx.room.read();
+      const pick = pickJob(state, ctx, args);
+      if ('matches' in pick) return pick.matches;
+      const project = getProject(state, ctx.user, pick.projectId);
+      const job = getJob(project, ctx.user, pick.jobId);
+      const whole = (k: string, max: number): number | undefined => {
+        if (args[k] === undefined || args[k] === null || args[k] === '') return undefined;
+        const v = args[k];
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > max) throw new ToolError(k + ' must be a whole number from 1 to ' + max + '.');
+        return v;
+      };
+      const ask = {
+        floor: args.floor !== undefined ? str(args, 'floor', { max: 40 }).trim() || undefined : undefined,
+        wall: args.wall !== undefined ? str(args, 'wall', { max: 20 }).trim() || undefined : undefined,
+        bunk: whole('bunk', 999), truck: whole('truck', 99),
+      };
+      const snap = await readHubFor(ctx, 'bunk_plan');
+      const folders = hubJobsFor(job, project, snap.jobs || []);
+      const saves = folders.flatMap((h) => h.bunkOrganizer || []);
+      const text = !snap.meta ? 'The shop record has not been received yet (the office PC sends it).' : bunkPlanText(String(job.name || 'Job'), saves, ask);
+      return { text, structured: { projectId: pick.projectId, jobId: pick.jobId, scannedAt: snap.meta ? snap.meta.scannedAt : null, plans: saves.filter((b) => b.plan).length } };
     },
   },
   {

@@ -111,6 +111,7 @@ before/after without saving. All except `add_job_comment` also take a short
 | `search_jobs` | viewer | Jobs by name, customer, P.O. number or location; id, customer, archived, date span |
 | `get_job` | viewer | One job: phases/sub-phases/tasks, custom fields, Board stage, attachment names, latest 20 comments |
 | `job_status` | viewer | "Where is this job at?": the schedule by phase (past / NOW / coming) beside the hub job record from the job folders (design files, bunk sheets, feet built, delivery tickets). By `jobId`, or `query` when one job matches |
+| `bunk_plan` | viewer | Bunk Organizer's plan per floor: each bunk's walls layer by layer, weight, height, notes; yard piles; trucks and loading order. One `wall` (which bunk / layer / truck), one `bunk`, one `truck`, or the whole floor; `floor` narrows it |
 | `update_task_dates` | editor | Set one task's start and finish (real dates, finish ≥ start) |
 | `shift_tasks` | editor | Move up to 50 tasks of one job by ±N days together |
 | `set_task_notes` | editor | Replace one task's notes |
@@ -128,6 +129,12 @@ apart from the schedule, and each sync replaces the whole set (it is a copy of t
 cleared). `job_status` links folders to a TeamSync job by the 4-digit PO in the job's P.O. number field, or by customer
 plus every word of the job's name; folders with nothing in them are left out unless the PO links them. Visibility is the
 job's: you only see a job's folders if you can see the job.
+
+**Bunk Organizer plans (`bunk_plan`).** A few seconds after a floor is organized or changed in Bunk Organizer (bunks,
+yard, trucks), it writes `saved_jobs/_hub/<job>_<floor>.json` (`bunk-organizer/hub_export.py`) and, on the office PC,
+starts the hub scan about 45 seconds later, so TeamSync has it within a minute. The scan sends it with the folder's
+record; the room keeps each plan in its own `hub|b|<folder id>|<i>` row so a record stays small. Trucks are the hand-set
+ones when the trucks were changed by hand, else the automatic Dove Tail plan.
 
 ## Setup (one time)
 
