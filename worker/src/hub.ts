@@ -37,7 +37,7 @@ declare global {
 }
 
 export interface HubFile { file: string; floor: string; part: string; date: string; folder?: string; panels?: number; feet?: number }
-export interface HubBuilt { file: string; part: string; date: string; feet: number; days: { date: string; feet: number }[] }
+export interface HubBuilt { file: string; part: string; date: string; feet: number; days: { date: string; feet: number }[]; sameAs?: string[] }
 export interface HubBunkSave { project: string; floor: string; bunks: number | null; walls: number | null; savedAt: string }
 export interface HubJob {
   id: string; po: string; name: string; customer: string; year: number; folder: string; building: string;
@@ -76,7 +76,11 @@ export function cleanHubJob(x: AnyObj): HubJob | null {
     id, po: /^\d{4}$/.test(s(x.po)) ? s(x.po) : '', name: s(x.name), customer: s(x.customer), year: n(x.year) || 0,
     folder: s(x.folder, 500), building: s(x.building, 20),
     design: list(x.design, cleanFile), stacking: list(x.stacking, cleanFile), deliveries: list(x.deliveries, cleanFile),
-    built: list(x.built, (b) => ({ file: s(b.file), part: s(b.part, 40), date: d(b.date), feet: n(b.feet) || 0, days: list(b.days, (y) => ({ date: d(y.date), feet: n(y.feet) || 0 })) })),
+    built: list(x.built, (b) => {
+      const out: HubBuilt = { file: s(b.file), part: s(b.part, 40), date: d(b.date), feet: n(b.feet) || 0, days: list(b.days, (y) => ({ date: d(y.date), feet: n(y.feet) || 0 })) };
+      if (Array.isArray(b.sameAs) && b.sameAs.length) out.sameAs = b.sameAs.slice(0, 5).map((v: unknown) => s(v)).filter(Boolean);
+      return out;
+    }),
     bunkOrganizer: list(x.bunkOrganizer, (b) => ({ project: s(b.project), floor: s(b.floor, 40), bunks: n(b.bunks), walls: n(b.walls), savedAt: s(b.savedAt, 20) })),
     vertex: list(x.vertex, (v) => ({ project: s(v.project), changed: d(v.changed) })),
   };
@@ -247,6 +251,10 @@ export function hubJobLines(h: HubJob): string[] {
   h.bunkOrganizer.forEach((b) => lines.push('  - Bunk Organizer: ' + floorLabel(b.floor) + ': ' + (b.bunks !== null ? b.bunks + ' bunks' : '?') + (b.walls !== null ? ', ' + b.walls + ' walls' : '') + (b.savedAt ? ' (saved ' + b.savedAt.slice(0, 10) + ')' : '')));
   if (h.built.length) {
     h.built.forEach((b) => {
+      if (b.sameAs && b.sameAs.length) {
+        lines.push('  - Shop feet sheet ' + b.file + ': the same numbers as ' + b.sameAs.join(', ') + ' (copied with the folder, so not counted as built)');
+        return;
+      }
       const dated = b.days.filter((x) => x.date);
       const last = dated.length ? dated[dated.length - 1].date : '';
       lines.push('  - Built (shop feet sheet ' + b.file + '): ' + b.feet.toLocaleString('en-US') + ' ft' + (b.part ? ' ' + b.part : '') +

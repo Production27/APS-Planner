@@ -8,7 +8,7 @@ import { ApsRoom } from './room-do.ts';
 import { makeFakeState } from './test-fakes.mjs';
 import { findTool, runTool } from './mcp/tools.ts';
 import { roomGateway } from './mcp/handler.ts';
-import { cleanHubSync, hubJobsFor, words, HUB_PREFIX } from './hub.ts';
+import { cleanHubSync, hubJobsFor, hubJobLines, words, HUB_PREFIX } from './hub.ts';
 
 const TOKEN = 'x'.repeat(40);
 const COLUMNS = [
@@ -57,6 +57,14 @@ const HL4 = empty({ id: '2642', po: '2642', name: 'Highland Apartment 4', custom
 const GARAGES_EMPTY = empty({ id: '2026/Bludorn Builders/Highland 3 Garages', po: '', name: 'Highland 3 Garages', customer: 'Bludorn Builders' });
 const OTHER_CUSTOMER = empty({ id: '2599', po: '2599', name: 'Highland Lofts', customer: 'Someone Else', deliveries: [{ file: 'a.pdf', floor: '', part: '', date: '2026-01-01' }] });
 const WEBER = empty({ id: '2621', po: '2621', name: 'Weber', customer: 'Bludorn Builders' });
+test('a feet sheet copied with another folder is shown as a copy, not as feet built', () => {
+  const copied = empty({ id: '2625', po: '2625', name: 'Mortenson', customer: 'X', built: [{ file: 'exterior lineal foot.xlsx', part: 'Ext', date: '2026-06-01', feet: 705, days: [{ date: '2026-03-01', feet: 705 }], sameAs: ['The Reserve Sales Center', 7] }] });
+  const c = cleanHubSync({ jobs: [copied] }).jobs[0];
+  assert.deepEqual(c.built[0].sameAs, ['The Reserve Sales Center', '7']);
+  const text = hubJobLines(c).join('\n');
+  assert.match(text, /same numbers as The Reserve Sales Center, 7 \(copied with the folder, so not counted as built\)/);
+  assert.ok(!/705 ft/.test(text));
+});
 
 async function setup(withToken = true) {
   const state = makeFakeState([]);
