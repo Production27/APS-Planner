@@ -13,6 +13,7 @@ import type { GrantProps } from './policy.ts';
 import type { McpUser } from './schedule.ts';
 import type { ToolContext, RoomGateway } from './tools.ts';
 import type { McpMessage } from '../room-do.ts';
+import type { HubSnapshot } from '../hub.ts';
 
 type ConnectorCtx = ExecutionContext & { props?: unknown; auth?: { token?: string } };
 
@@ -64,6 +65,11 @@ export function toolContext(env: Env, user: McpUser): ToolContext {
   return {
     user,
     room: roomGateway(env, user),
+    hub: async () => {
+      const res = await getRoomStub(env).fetch('https://internal/internal/hub-read', { method: 'POST' });
+      if (!res.ok) throw new Error('room hub-read answered ' + res.status);
+      return res.json() as Promise<HubSnapshot>;
+    },
     maintenance: () => getMaintenanceStatus(env),
     now: () => Date.now(),
     newId: () => crypto.randomUUID(),

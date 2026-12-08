@@ -110,11 +110,24 @@ before/after without saving. All except `add_job_comment` also take a short
 | `get_schedule` | viewer | Tasks overlapping `from`..`to` (optionally one project, optional `query`), sorted by start; up to 500 rows, says if cut off |
 | `search_jobs` | viewer | Jobs by name, customer, P.O. number or location; id, customer, archived, date span |
 | `get_job` | viewer | One job: phases/sub-phases/tasks, custom fields, Board stage, attachment names, latest 20 comments |
+| `job_status` | viewer | "Where is this job at?": the schedule by phase (past / NOW / coming) beside the hub job record from the job folders (design files, bunk sheets, feet built, delivery tickets). By `jobId`, or `query` when one job matches |
 | `update_task_dates` | editor | Set one task's start and finish (real dates, finish ≥ start) |
 | `shift_tasks` | editor | Move up to 50 tasks of one job by ±N days together |
 | `set_task_notes` | editor | Replace one task's notes |
 | `add_job_comment` | commenter | Comment as you; shown as "Name (via Claude)" |
 | `create_job` | projectAdmin | New job built like the job form: one task per Board stage, plus its Board card; optional existing customer, color and stage dates |
+
+## The hub job record (`job_status`)
+
+`worker/src/hub.ts`. The office PC runs `aps-hub/tools/hub_scan.py` every hour: it reads each job folder on the
+shared drive (Jobs\<year>\<customer>\<PO - name>) for the design files (.ehx, with panel counts and feet), the bunk /
+stack / trailer sheets, the shop's daily feet sheets (`*lineal*.xlsx`) and the delivery tickets, plus the Bunk Organizer
+saves and Vertex project folders, and sends it all to `POST /hub/sync` with `Authorization: Bearer <HUB_SYNC_TOKEN>`
+(a Worker secret; the PC keeps the same value in `aps-hub\.hub_token`). The room keeps it under its own `hub|` keys,
+apart from the schedule, and each sync replaces the whole set (it is a copy of the drive, so nothing is lost if it is
+cleared). `job_status` links folders to a TeamSync job by the 4-digit PO in the job's P.O. number field, or by customer
+plus every word of the job's name; folders with nothing in them are left out unless the PO links them. Visibility is the
+job's: you only see a job's folders if you can see the job.
 
 ## Setup (one time)
 

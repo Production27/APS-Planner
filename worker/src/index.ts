@@ -45,6 +45,7 @@ import { handleNotificationState } from './notifications.ts';
 import { handleAuthorize } from './mcp/authorize.ts';
 import { handleConnectedApps } from './mcp/connected-apps.ts';
 import { fetchWithConnector } from './mcp/oauth.ts';
+import { handleHubSync } from './hub.ts';
 export { ApsRoom } from './room-do.ts';
 
 // --- THE ROUTER --- every app route. The Worker's fetch (below) puts the
@@ -229,6 +230,11 @@ const router = {
     // Calendar themselves, so a plain GET with the secret in the path.
     if (url.pathname.startsWith("/cal/") && request.method === "GET") {
       return handleCalendarFeed(env, corsHeaders, url);
+    }
+    // The hub job record (hub.ts): the office PC's scanner sends what the
+    // job folders show. Bearer HUB_SYNC_TOKEN (a Worker secret), no cookies.
+    if (url.pathname === "/hub/sync" && request.method === "POST") {
+      return handleHubSync(request, env);
     }
     if (url.pathname === "/attachments/upload" && request.method === "POST") {
       return handleAttachmentUpload(request, env, corsHeaders, url);

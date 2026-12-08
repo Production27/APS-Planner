@@ -21,6 +21,9 @@ import {
 } from './schedule.ts';
 import type { McpUser, ScheduleRow, StageDates, JobUnit } from './schedule.ts';
 import { isSafeIdString } from '../room-state.ts';
+import { hubJobsFor, jobStatusText } from '../hub.ts';
+import type { HubSnapshot } from '../hub.ts';
+import { todayUtc } from './schedule.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type AnyObj = Record<string, any>;
@@ -34,6 +37,9 @@ export interface RoomGateway {
 export interface ToolContext {
   user: McpUser;
   room: RoomGateway;
+  // The hub job record (hub.ts); optional so a context without it still
+  // runs every other tool.
+  hub?(): Promise<HubSnapshot>;
   maintenance(): Promise<{ active: boolean; message: string }>;
   now(): number;
   newId(): string;
@@ -344,6 +350,61 @@ export const TOOLS: ToolDef[] = [
         d.comments.forEach((c: AnyObj) => lines.push('  - ' + (c.author || 'Someone') + (c.when ? ' (' + c.when.slice(0, 10) + ')' : '') + ': ' + c.text));
       }
       return { text: lines.join('\n'), structured: d };
+    },
+  },
+  {
+    name: 'job_status',
+    title: 'Where is a job at',
+    description: 'Answers "where is this job at?": the job\'s schedule by phase (Design, Cut, Panel, Deliver dates, marked past / NOW / coming) beside what its job folders on the shared drive show: design files exported per floor and part (with panel counts and feet), bunk and trailer sheets made, feet built per day from the shop\'s sheet, and delivery tickets. Give projectId + jobId, or just query (job name, customer or P.O. number) when there is one match.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: S.projectId, jobId: S.jobId, query: { type: 'string', maxLength: 200, description: 'Job name, customer or P.O. number, used when jobId is not given.' } },
+      additionalProperties: false,
+    },
+    annotations: { title: 'Where is a job at', ...READ },
+    minTier: 'viewer',
+    async run(ctx, args) {
+      const state = await ctx.room.read();
+      let projectId = '', jobId = '';
+      if (args.jobId !== undefined && args.jobId !== '') {
+        projectId = id(args, 'projectId');
+        jobId = id(args, 'jobId');
+      } else {
+        const query = str(args, 'query', { required: true, max: 200 }).trim().toLowerCase();
+        if (!query) throw new ToolError('Give jobId (with projectId) or query.');
+        const found: AnyObj[] = [];
+        visibleProjectIds(state, ctx.user).forEach((pid) => {
+          const project = state.projects[pid];
+          if (isProjectArchived(project)) return;
+          Object.values(project.jobs || {}).forEach((job) => {
+            if (!job || job.archived || !isJobVisible(job, project, ctx.user)) return;
+            const cards = (Object.values(project.boardCards || {}) as AnyObj[]).filter((c) => c.jobId === job.id);
+            const hay = [job.name, customerOf(job, project)].concat(cards.map((c) => (c.customFields || {}).poNumber)).filter((x) => typeof x === 'string').join(' \u0001 ').toLowerCase();
+            if (hay.indexOf(query) !== -1) found.push({ projectId: pid, jobId: job.id, name: String(job.name || '') });
+          });
+        });
+        if (!found.length) throw new ToolError('No active job matches "' + query + '". Try search_jobs (it can include archived jobs).');
+        if (found.length > 1) {
+          return {
+            text: found.length + ' jobs match "' + query + '"; ask again with one jobId:\n' + found.slice(0, SEARCH_CAP).map((f) => '- ' + f.name + ' — jobId ' + f.jobId + ', projectId ' + f.projectId).join('\n'),
+            structured: { matches: found.slice(0, SEARCH_CAP) },
+          };
+        }
+        projectId = found[0].projectId;
+        jobId = found[0].jobId;
+      }
+      const project = getProject(state, ctx.user, projectId);
+      const job = getJob(project, ctx.user, jobId);
+      let snap: HubSnapshot = { meta: null, jobs: [] };
+      if (ctx.hub) {
+        try { snap = await ctx.hub(); } catch (e) { console.error('job_status: hub read failed:', e); }
+      }
+      const matches = hubJobsFor(job, project, snap.jobs || []);
+      const today = todayUtc(ctx.now());
+      return {
+        text: jobStatusText(job, project, matches, snap.meta, today),
+        structured: { projectId, jobId, name: String(job.name || ''), today, scannedAt: snap.meta ? snap.meta.scannedAt : null, folders: matches },
+      };
     },
   },
   {

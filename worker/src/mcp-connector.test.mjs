@@ -180,17 +180,17 @@ test('GET /mcp is 405 (no server-to-client stream); oversized bodies are refused
   assert.equal(big.status, 413);
 });
 
-test('tools/list: exactly the nine v1 tools, each with a schema and annotations; reads are read-only, nothing is destructive', async () => {
+test('tools/list: exactly the ten tools, each with a schema and annotations; reads are read-only, nothing is destructive', async () => {
   const r = await handleRpcMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, async () => ({}));
   const names = r.result.tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ['add_job_comment', 'create_job', 'get_job', 'get_schedule', 'list_projects', 'search_jobs', 'set_task_notes', 'shift_tasks', 'update_task_dates']);
+  assert.deepEqual(names, ['add_job_comment', 'create_job', 'get_job', 'get_schedule', 'job_status', 'list_projects', 'search_jobs', 'set_task_notes', 'shift_tasks', 'update_task_dates']);
   for (const t of r.result.tools) {
     assert.equal(t.inputSchema.type, 'object', t.name);
     assert.equal(t.annotations.destructiveHint, false, t.name);
     assert.ok(t.description.length > 40, t.name);
   }
   const ro = r.result.tools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort();
-  assert.deepEqual(ro, ['get_job', 'get_schedule', 'list_projects', 'search_jobs']);
+  assert.deepEqual(ro, ['get_job', 'get_schedule', 'job_status', 'list_projects', 'search_jobs']);
   assert.ok(!names.some((n) => /delete|archive|user|role|backup|export|maintenance/.test(n)));
 });
 
@@ -744,7 +744,7 @@ test('mcp-read leaves out logo images and other heavy parts the connector never 
 });
 
 test('TOOLS is the single list the protocol serves', () => {
-  assert.equal(TOOLS.length, 9);
+  assert.equal(TOOLS.length, 10);
 });
 
 // ── Fixes from the review pass ──

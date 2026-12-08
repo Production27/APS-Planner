@@ -10,6 +10,8 @@ import {
 } from './room-state.ts';
 import { readItemizedRoom, writeFullRoom, writeRoomChange, migrateLegacyRoom, LEGACY_KEY } from './room-storage.ts';
 import type { KvStorage } from './room-storage.ts';
+import { writeHub, readHub } from './hub.ts';
+import type { HubJob } from './hub.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
 import type { RoomState, RoomMessage, Attachment } from './types.ts';
 import { describeChange, auditKey, AUDIT_PREFIX, AUDIT_RETENTION_DAYS } from './audit.ts';
@@ -303,6 +305,21 @@ export class ApsRoom {
       if (!body.attachment || typeof body.attachment.username !== 'string' || !Array.isArray(body.messages)) return new Response('missing attachment or messages', { status: 400 });
       const out = await this.applyMcpMessages(body.attachment, body.messages);
       return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // The hub job record (hub.ts): what the job folders show, sent by the
+    // office PC (POST /hub/sync, checked in the Worker) and read by the
+    // connector's job_status tool. Kept under its own 'hub|' prefix.
+    if (url.pathname === '/internal/hub-put' && request.method === 'POST') {
+      let body: { meta?: { scannedAt: string; source: string }; jobs?: HubJob[] };
+      try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
+      if (!body.meta || !Array.isArray(body.jobs)) return new Response('missing meta or jobs', { status: 400 });
+      await writeHub(this.state.storage as unknown as KvStorage, body.meta, body.jobs, Date.now());
+      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/internal/hub-read' && request.method === 'POST') {
+      const snap = await readHub(this.state.storage as unknown as KvStorage);
+      return new Response(JSON.stringify(snap), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (request.headers.get('Upgrade') === 'websocket') {
