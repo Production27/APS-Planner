@@ -33,21 +33,21 @@ export async function currentConnectorUser(env: Env, props: unknown): Promise<Mc
 
 // The identity connector writes carry into the room (see applyAsUser()):
 // the person, plus "(via Claude)" on the name everyone sees and in the audit.
-export function connectorAttachment(user: McpUser) {
+export function connectorAttachment(user: McpUser, via = 'Claude') {
   return {
     username: user.username,
-    displayName: user.displayName + ' (via Claude)',
+    displayName: user.displayName + ' (via ' + via + ')',
     role: user.role,
     assignedProjectId: user.assignedProjectId,
     ip: 'claude-connector',
-    via: 'Claude',
+    via,
     view: null,
     projectId: null,
   };
 }
 
-export function roomGateway(env: Env, user: McpUser): RoomGateway {
-  const attachment = connectorAttachment(user);
+export function roomGateway(env: Env, user: McpUser, via = 'Claude'): RoomGateway {
+  const attachment = connectorAttachment(user, via);
   const call = async (path: string, body: unknown) => {
     const res = await getRoomStub(env).fetch('https://internal/internal/' + path, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -61,10 +61,11 @@ export function roomGateway(env: Env, user: McpUser): RoomGateway {
   };
 }
 
-export function toolContext(env: Env, user: McpUser): ToolContext {
+export function toolContext(env: Env, user: McpUser, via = 'Claude'): ToolContext {
   return {
     user,
-    room: roomGateway(env, user),
+    via,
+    room: roomGateway(env, user, via),
     hub: async () => {
       const res = await getRoomStub(env).fetch('https://internal/internal/hub-read', { method: 'POST' });
       if (!res.ok) throw new Error('room hub-read answered ' + res.status);

@@ -36,6 +36,9 @@ export interface RoomGateway {
 
 export interface ToolContext {
   user: McpUser;
+  // Shown on comments and in the activity log: "Claude" for the connector,
+  // "Assistant" for the chat built into the app (worker/src/assistant/).
+  via?: string;
   room: RoomGateway;
   // The hub job record (hub.ts); optional so a context without it still
   // runs every other tool.
@@ -549,7 +552,8 @@ export const TOOLS: ToolDef[] = [
           if (!Array.isArray(job.comments)) job.comments = [];
           // `author` is overwritten by the room with the verified name
           // ("Karl Hendrickson (via Claude)", see sanitizeJobCommentAuthors).
-          const comment = { id: ctx.newId(), author: ctx.user.displayName + ' (via Claude)', by: ctx.user.username, text, when: ctx.now(), important: false, via: 'Claude' };
+          const via = ctx.via || 'Claude';
+          const comment = { id: ctx.newId(), author: ctx.user.displayName + ' (via ' + via + ')', by: ctx.user.username, text, when: ctx.now(), important: false, via };
           job.comments.push(comment);
           return {
             next: job,

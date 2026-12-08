@@ -46,6 +46,7 @@ import { handleAuthorize } from './mcp/authorize.ts';
 import { handleConnectedApps } from './mcp/connected-apps.ts';
 import { fetchWithConnector } from './mcp/oauth.ts';
 import { handleHubSync } from './hub.ts';
+import { handleAssistantChat, handleAssistantConfirm, handleAssistantProbe } from './assistant/chat.ts';
 export { ApsRoom } from './room-do.ts';
 
 // --- THE ROUTER --- every app route. The Worker's fetch (below) puts the
@@ -235,6 +236,17 @@ const router = {
     // job folders show. Bearer HUB_SYNC_TOKEN (a Worker secret), no cookies.
     if (url.pathname === "/hub/sync" && request.method === "POST") {
       return handleHubSync(request, env);
+    }
+    // The assistant built into the app (assistant/chat.ts): questions, the
+    // Confirm button for a change it previewed, and a read-only test run.
+    if (url.pathname === "/assistant/chat" && request.method === "POST") {
+      return handleAssistantChat(request, env, corsHeaders);
+    }
+    if (url.pathname === "/assistant/confirm" && request.method === "POST") {
+      return handleAssistantConfirm(request, env, corsHeaders);
+    }
+    if (url.pathname === "/assistant/probe" && request.method === "POST") {
+      return handleAssistantProbe(request, env);
     }
     if (url.pathname === "/attachments/upload" && request.method === "POST") {
       return handleAttachmentUpload(request, env, corsHeaders, url);

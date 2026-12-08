@@ -33,6 +33,10 @@
     "ApsRoom": { "type": "durable-object", "state": "created", "storage": "sqlite" }
   },
 
+  // Workers AI (assistant/workers-ai.ts): the free model behind the in-app
+  // assistant until an Anthropic key is added.
+  "ai": { "binding": "AI" },
+
   "r2_buckets": [
     { "binding": "BACKUP_BUCKET", "bucket_name": "aps-planner-backups" }
   ],
