@@ -8,8 +8,9 @@
      'unsafe-inline' is still needed for scripts: the page uses inline
      <script> blocks and onclick= attributes throughout. GitHub Pages can't
      send headers, so this is a <meta> tag; frame-ancestors (clickjacking
-     protection) only works as a header and can't be set here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://aps-planner-staging.production-db3.workers.dev; connect-src 'self' https://aps-planner-staging.production-db3.workers.dev wss://aps-planner-staging.production-db3.workers.dev; media-src 'self' blob: https://aps-planner-staging.production-db3.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
+     protection) only works as a header and can't be set here. Frames: only the
+     TeamSync server's own pages (the Bunk Organizer tab). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://aps-planner-staging.production-db3.workers.dev; connect-src 'self' https://aps-planner-staging.production-db3.workers.dev wss://aps-planner-staging.production-db3.workers.dev; media-src 'self' blob: https://aps-planner-staging.production-db3.workers.dev; frame-src https://aps-planner-staging.production-db3.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
 <!-- user-scalable=no — without it, iOS Safari/Android Chrome treat a
      2-finger touch as the page's OWN native pinch-zoom gesture first,
      which either consumes it outright or fights with the Gantt's custom
@@ -213,6 +214,8 @@
   /* Every view is named; Checklist and Board carry their counts (hidden
      at zero — see updateMyChecklistBadge() and renderBoard()). Jobs is
      phones-only: desktop keeps the rail's own › toggle. */
+  /* A tab that waits to be switched on (Bunks: src/app/bunk-organizer.ts). */
+  .nav-tab[hidden] { display: none !important; }
   .nav-tab {
     height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; flex-shrink: 0;
     display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -1747,6 +1750,11 @@
   .job-list-add-btn:hover { border-color: var(--primary-light); color: var(--primary); background: white; }
   body.dark-mode .job-list-add-btn { border-color: #3a3f4d; background: rgba(255,255,255,0.03); color: var(--text-light); }
   body.dark-mode .job-list-add-btn:hover { border-color: var(--primary-light); background: rgba(255,255,255,0.07); color: var(--primary-ondark); }
+  /* ===== BUNK ORGANIZER TAB (src/app/bunk-organizer.ts) ===== */
+  #bunksBody { height: 100%; }
+  .bunks-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+  .bunks-msg { margin: 40px auto; max-width: 520px; padding: 0 16px; font-size: 15px; color: var(--text-secondary, #555); text-align: center; }
+
   /* ===== REPORTS TAB (src/views/reports.tsx) ===== */
   /* Fallback stage colors for stages without their own board color: the
      validated 8-slot categorical palette (worst adjacent-pair colorblind
@@ -4249,6 +4257,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <button type="button" class="nav-tab" data-tab="gantt" id="tab-gantt" title="Gantt Chart" aria-label="Gantt Chart"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="10" height="3.5" rx="1" fill="#3949ab"/><rect x="3" y="10.2" width="16" height="3.5" rx="1" fill="#3949ab" opacity="0.75"/><rect x="3" y="16.5" width="7" height="3.5" rx="1" fill="#3949ab" opacity="0.5"/></svg><span class="nav-tab-label">Gantt Chart</span></button>
     <button type="button" class="nav-tab" data-tab="board" id="tab-board" title="Board" aria-label="Board"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V6z" fill="#f0ad4e"/></svg><span class="nav-tab-label">Board</span><span class="badge" id="boardCount">0</span></button>
     <button type="button" class="nav-tab" data-tab="reports" id="tab-reports" title="Reports" aria-label="Reports"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="4" y="12" width="4" height="8" rx="1" fill="#00897b"/><rect x="10" y="7" width="4" height="13" rx="1" fill="#00897b" opacity="0.75"/><rect x="16" y="4" width="4" height="16" rx="1" fill="#00897b" opacity="0.5"/></svg><span class="nav-tab-label">Reports</span></button>
+    <!-- Bunk Organizer (src/app/bunk-organizer.ts): the whole program, run on TeamSync's server. Hidden
+         until the server says it is on and you may use it (editor or above). -->
+    <button type="button" class="nav-tab" data-tab="bunks" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="5" y="10" width="14" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="7" y="5" width="10" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Bunks</span></button>
   </nav>
   <!-- Calendar's and Reports' own controls on wide screens
        (src/app/page-controls.ts); each slot shows only while its page is active. -->
@@ -4587,6 +4598,10 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     </div>
 
     <!-- BOARD TAB -->
+    <!-- BUNK ORGANIZER TAB — src/app/bunk-organizer.ts puts the program's frame in #bunksBody -->
+    <div class="tab-panel" id="panel-bunks">
+      <div id="bunksBody"></div>
+    </div>
     <!-- REPORTS TAB — rendered by src/views/reports.tsx -->
     <div class="tab-panel" id="panel-reports">
       <div id="reportsBody"></div>

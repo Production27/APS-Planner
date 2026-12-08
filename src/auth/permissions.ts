@@ -5,6 +5,7 @@
 // be correct in exactly one place.
 import { DISPLAY_NAME_KEY } from './session';
 import { loadNotificationState } from '../app/notifications';
+import { initBunkOrganizer } from '../app/bunk-organizer';
 import { checkMaintenanceStatus } from '../app/maintenance';
 import { refreshAdminNotices } from '../app/admin-notices';
 import { updateAccountButton } from '../app/account-nav';
@@ -69,4 +70,5 @@ export function applyIdentityFromTokenPayload(payload: any): void {
   checkMaintenanceStatus();
   refreshAdminNotices();
   loadNotificationState();
+  void initBunkOrganizer(currentUserRole, hasMinTier('editor'));
 }

@@ -50,6 +50,7 @@
 import type { BoardCard, BoardColumn, Job, WorkflowItem } from '../core/types';
 import { findJob, getJobPhases, getPhaseSubUnits } from '../core/models';
 import { renderJobListIfStale } from './job-list';
+import { showBunkOrganizer } from '../app/bunk-organizer';
 import { escapeHtml } from '../utils/html';
 import { toIsoDate, getDaysDiff, formatDate } from '../utils/date';
 import { tintedTextColor, ganttPastel, ganttPastelHex, softChip, boardColumnColors } from '../utils/color';
@@ -201,6 +202,7 @@ function switchTab(tab: string): void {
   else if (tab === 'calendar') { renderCalendar(); setTimeout(initCalendarDragHandlers, 100); }
   else if (tab === 'checklist') { renderMyChecklist(); }
   else if (tab === 'reports') { renderReports(); }
+  else if (tab === 'bunks') { void showBunkOrganizer(); }
   sendPresenceUpdate();
 }
 
@@ -283,6 +285,8 @@ function setMobileView(view: string): void {
     switchTab('board');
   } else if (view === 'reports') {
     switchTab('reports');
+  } else if (view === 'bunks') {
+    switchTab('bunks');
   } else if (view === 'gantt') {
     switchTab('gantt');
   } else if (view === 'calendar') {

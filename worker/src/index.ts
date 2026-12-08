@@ -47,6 +47,7 @@ import { handleConnectedApps } from './mcp/connected-apps.ts';
 import { fetchWithConnector } from './mcp/oauth.ts';
 import { handleHubSync } from './hub.ts';
 import { handleAssistantChat, handleAssistantConfirm, handleAssistantProbe } from './assistant/chat.ts';
+import { handleBunkOrganizerOpen, handleBunkOrganizerProxy } from './bunk-organizer.ts';
 export { ApsRoom } from './room-do.ts';
 
 // --- THE ROUTER --- every app route. The Worker's fetch (below) puts the
@@ -247,6 +248,14 @@ const router = {
     }
     if (url.pathname === "/assistant/probe" && request.method === "POST") {
       return handleAssistantProbe(request, env);
+    }
+    // The Bunk Organizer inside TeamSync (bunk-organizer.ts): the app asks
+    // for a link, then the page and its requests go through /bo/s/<pass>/.
+    if (url.pathname === "/bo/open" && request.method === "POST") {
+      return handleBunkOrganizerOpen(request, env, corsHeaders);
+    }
+    if (url.pathname.startsWith("/bo/s/")) {
+      return handleBunkOrganizerProxy(request, env, url);
     }
     if (url.pathname === "/attachments/upload" && request.method === "POST") {
       return handleAttachmentUpload(request, env, corsHeaders, url);
