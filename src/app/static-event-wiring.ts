@@ -19,6 +19,7 @@
 // `this`. Everywhere else uses an arrow for brevity.
 import { showSettingsTab } from './settings-menu';
 import { initNotifications, closeNotifications } from './notifications';
+import { initAssistant, closeAssistant } from './assistant';
 import { initMentionPicker } from './mention-picker';
 import { openProjectsModal, initProjectsModal } from './projects-admin';
 import { openExportModal, closeExportModal, runExport } from './export';
@@ -135,8 +136,9 @@ export function initStaticEventListeners(): void {
     });
   }
   initNotifications();
+  initAssistant();
   initMentionPicker();
-  on('helpBtn', () => { closeSettingsMenu(); closeNotifications(); toggleHelp(); });
+  on('helpBtn', () => { closeSettingsMenu(); closeNotifications(); closeAssistant(); toggleHelp(); });
   on('settingsBtn', () => toggleSettingsMenu());
   on('accountBtn', () => toggleAccountMenu());
 

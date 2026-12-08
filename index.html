@@ -339,6 +339,42 @@
   @media (max-width: 480px), (max-height: 480px) {
     .notify-panel { top: 0; right: 0; bottom: 0; width: 100vw; max-height: none; border-radius: 0; }
   }
+  /* The assistant's chat panel (src/app/assistant.ts); reuses the
+     notification panel's card and header. */
+  .assistant-panel { height: min(640px, calc(100vh - 80px)); }
+  .asst-model { font-size: var(--t-2xs); color: var(--text-light); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .asst-list { list-style: none; margin: 0; padding: var(--s-1) var(--s-3) var(--s-2); overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: var(--s-2); }
+  .asst-msg { max-width: 88%; }
+  .asst-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-sm); line-height: 1.45; padding: var(--s-2) var(--s-3); border-radius: 14px; }
+  .asst-user { align-self: flex-end; }
+  .asst-user .asst-text { background: var(--primary-light); color: #fff; border-bottom-right-radius: 4px; }
+  .asst-assistant { align-self: flex-start; }
+  .asst-assistant .asst-text { background: var(--chrome-hover); color: var(--text); border-bottom-left-radius: 4px; }
+  .asst-thinking { font-size: var(--t-sm); color: var(--text-light); padding: var(--s-1) var(--s-3); }
+  .asst-card { margin-top: var(--s-1-5); border: 1px solid var(--border); border-radius: 12px; padding: var(--s-2) var(--s-3); font-size: var(--t-sm); background: var(--card); }
+  .asst-card-title { font-weight: 700; font-size: var(--t-xs); color: var(--text-light); margin-bottom: 2px; }
+  .asst-card-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .asst-card-actions { display: flex; gap: var(--s-2); margin-top: var(--s-2); }
+  .asst-confirm, .asst-cancel { font: inherit; font-size: var(--t-sm); font-weight: 600; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+  .asst-confirm { border: 0; background: var(--primary-light); color: #fff; }
+  .asst-cancel { border: 1px solid var(--border); background: none; color: var(--text); }
+  .asst-confirm:disabled, .asst-cancel:disabled { opacity: 0.6; cursor: default; }
+  .asst-card-state { margin-top: var(--s-1-5); font-weight: 600; color: var(--text-light); }
+  .asst-card-state.ok { color: #2e7d32; }
+  .asst-card-state.bad { color: #c62828; }
+  .asst-empty { padding: var(--s-2) var(--s-4-5, 18px); flex: 1; font-size: var(--t-sm); color: var(--text-light); line-height: 1.5; }
+  .asst-empty p { margin: 0 0 var(--s-3); }
+  .asst-examples { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-1-5); }
+  .asst-example { font: inherit; font-size: var(--t-sm); border: 1px solid var(--border); background: none; color: var(--text); border-radius: 999px; padding: 6px 12px; cursor: pointer; text-align: left; }
+  .asst-example:hover { background: var(--chrome-hover); }
+  .asst-form { display: flex; gap: var(--s-2); align-items: flex-end; padding: var(--s-2) var(--s-3) var(--s-3); border-top: 1px solid var(--border); }
+  .asst-form textarea { flex: 1; resize: none; font: inherit; font-size: var(--t-sm); padding: var(--s-2); border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text); max-height: 120px; }
+  .asst-send { width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--primary-light); color: #fff; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
+  .asst-send:disabled { opacity: 0.5; cursor: default; }
+  .asst-note { margin: 0; padding: var(--s-3) var(--s-4-5, 18px); font-size: var(--t-sm); color: var(--text-light); border-top: 1px solid var(--border); }
+  @media (max-width: 480px), (max-height: 480px) {
+    .assistant-panel { height: auto; }
+  }
   /* @mention picker under the comment boxes (src/app/mention-picker.ts). */
   .mention-picker {
     position: fixed; z-index: 3000; list-style: none; margin: 0; padding: 4px; min-width: 180px; max-width: 280px;
@@ -3920,9 +3956,10 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     /* Menus open under a button near the right edge, so they align right. */
     .app-nav-ctl .rep-filter-menu { left: auto; right: 0; }
   }
-  /* Room for Calendar's controls on smaller laptops: the logo stays, the
-     "TeamSync" word goes. */
-  @media (min-width: 1000px) and (max-width: 1200px) and (min-height: 481px) {
+  /* Room for Calendar's and Reports' controls on smaller laptops: the logo
+     stays, the "TeamSync" word goes. 1320px since the Assistant button
+     joined the top bar (2026-12-08). */
+  @media (min-width: 1000px) and (max-width: 1320px) and (min-height: 481px) {
     .app-nav-brand { font-size: 0; gap: 0; }
   }
 
@@ -4193,6 +4230,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
      static-event-wiring.ts). -->
 <aside class="help-panel" id="helpPanel" role="dialog" aria-labelledby="helpTitle" hidden></aside>
 <section class="notify-panel" id="notifyPanel" role="dialog" aria-labelledby="notifyTitle" hidden></section>
+<section class="notify-panel assistant-panel" id="assistantPanel" role="dialog" aria-labelledby="assistantTitle" hidden></section>
 <header class="app-nav" id="appNav">
   <div class="app-nav-left">
     <!-- Gmail's ☰: shows or hides the job list (toggleJobRail()). -->
@@ -4220,6 +4258,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   </div>
   <div class="app-nav-right">
     <div class="presence-avatars" id="presenceAvatars"></div>
+    <!-- Assistant (src/app/assistant.ts): ask about any job in plain words;
+         changes it suggests wait for Confirm. -->
+    <button type="button" class="help-btn" id="assistantBtn" title="Assistant" aria-label="Assistant" aria-expanded="false" aria-controls="assistantPanel"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg></button>
     <!-- Notifications (src/app/notifications.ts): comments, @mentions,
          assignments and due dates on your jobs. -->
     <button type="button" class="help-btn notify-btn" id="notifyBtn" title="Notifications" aria-label="Notifications" aria-expanded="false" aria-controls="notifyPanel"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg><span class="notify-count" id="notifyCount" hidden></span></button>

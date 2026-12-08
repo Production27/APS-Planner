@@ -131,6 +131,7 @@ test('model choice: Claude once a key is set, otherwise the free model; none mea
   assert.equal(pickModel({ AI: {}, ANTHROPIC_API_KEY: 'k', ASSISTANT_PROVIDER: 'workers-ai' }).label, 'Free model');
   assert.equal(pickModel({}), null);
   assert.equal(pickModel({ AI: {}, ASSISTANT_MODEL: '@cf/x/y' }).id, '@cf/x/y');
+  assert.equal(pickModel({ AI: {} }).id, '@cf/qwen/qwen3.8-27b');
 });
 
 test('history is cleaned: trimmed, starts with a question, ends with one', () => {

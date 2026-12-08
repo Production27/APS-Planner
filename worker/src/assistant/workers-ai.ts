@@ -13,7 +13,10 @@ import { capText, STEPS_USED } from './types.ts';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type AnyObj = Record<string, any>;
 
-export const DEFAULT_WORKERS_AI_MODEL = '@cf/zai-org/glm-4.7-flash';
+// Picked 2026-12-08 on real questions (Highland, Howard Lake, this week's
+// deliveries) through /assistant/probe: Qwen 3.8 answered all correctly;
+// GLM 4.7 Flash (cheaper) got Howard Lake wrong and was slower.
+export const DEFAULT_WORKERS_AI_MODEL = '@cf/qwen/qwen3.8-27b';
 
 interface Call { id: string; name: string; args: Record<string, unknown> }
 
