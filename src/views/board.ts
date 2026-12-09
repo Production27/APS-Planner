@@ -128,7 +128,7 @@ export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
   { key: 'jobType', label: 'Job Type', type: 'select' },
   // The APS job system (Karl 2026-12-09): Claude fills these when a job is bid / sells
   // (connector tool update_job); kept here so saving the job form keeps them.
-  { key: 'jobFolder', label: 'Job Folder', type: 'link', linkText: 'Open folder' },
+  { key: 'jobFolder', label: 'Job Folder', type: 'link', linkText: 'Open job folder' },
   { key: 'bidHours', label: 'Bid Hours (Design / Cut / Panel)', type: 'text' },
   { key: 'timeframe', label: 'Timeframe', type: 'select' },
   { key: 'incentivePeriod', label: 'Incentive Period', type: 'select' },
@@ -1950,12 +1950,15 @@ function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: ()
     '</div>';
   }
   if (def.type === 'link') {
-    // A text box like any other (the job form saves it the same way), plus an Open link when it holds a web
-    // address (a Google Drive folder link). Only http(s) addresses become links.
+    // Karl 2026-12-09: the job shows only the link; the address itself is edited in the Edit window
+    // (renderManageFieldsBody). It rides along in a hidden input so saving the job keeps it.
+    // Only http(s) addresses become links.
     const v = typeof val === 'string' ? val.trim() : '';
     const href = /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : '';
-    return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><input type="text" data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '" value="' + escapeHtml(v) + '" placeholder="Paste a Drive folder link...">' +
-      (href ? '<a class="cf-link" href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(String(def.linkText || 'Open')) + ' ↗</a>' : '') + '</div>';
+    return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label>' +
+      '<input type="hidden" data-field="' + def.key + '" value="' + escapeHtml(v).replace(/"/g, '&quot;') + '">' +
+      (href ? '<a class="cf-link" href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(String(def.linkText || 'Open')) + ' ↗</a>'
+        : '<span class="cf-link-empty">' + (v ? escapeHtml(v) : 'No link yet') + '</span>') + '</div>';
   }
   return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><input type="text" data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '" value="' + escapeHtml(val as string) + '" placeholder="Add ' + escapeHtml(def.label) + '..."></div>';
 }
@@ -2169,6 +2172,18 @@ function openManageFields(): void {
 }
 
 function closeManageFields(): void {
+  // Copy this job's link fields back first (renderManageFieldsBody), firing 'change' so the job form saves them.
+  const target = linkFieldTarget();
+  if (target) {
+    CUSTOM_FIELD_DEFS.filter((d) => d.type === 'link').forEach((def) => {
+      const box = document.getElementById('mf_link_' + def.key) as HTMLInputElement | null;
+      const input = target.querySelector('input[data-field="' + def.key + '"]') as HTMLInputElement | null;
+      if (box && input && input.value !== box.value.trim()) {
+        input.value = box.value.trim();
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+  }
   closeModal('manageFieldsModal', function () {
     saveFieldOptions();
     // Both the card modal and Job Manager can have this open behind it —
@@ -2182,6 +2197,14 @@ function closeManageFields(): void {
   });
 }
 
+// Which open job's fields the Edit window's link boxes belong to: the card being edited, else the Job Manager.
+function linkFieldTarget(): HTMLElement | null {
+  const cardOpen = document.getElementById('cardModal');
+  if (cardOpen && cardOpen.classList.contains('show')) return document.getElementById('customFieldsGrid');
+  const jm = document.getElementById('jmCustomFieldsGrid');
+  return jm && jm.querySelector('input[data-field]') ? jm : null;
+}
+
 function renderManageFieldsBody(): void {
   const container = document.getElementById('manageFieldsBody')!;
   // 'multiselect' (Members) is deliberately excluded — it's backed by the
@@ -2190,7 +2213,15 @@ function renderManageFieldsBody(): void {
   // addable is managed via Manage Users instead.
   const selectDefs = CUSTOM_FIELD_DEFS.filter((d) => d.type === 'select');
   const groups = selectDefs.map((def) => buildManageFieldGroup(def.key, def.label));
-  container.innerHTML = groups.join('');
+  // This job's link fields (Job Folder): edited here, shown as a link on the job.
+  const target = linkFieldTarget();
+  const linkGroups = target ? CUSTOM_FIELD_DEFS.filter((d) => d.type === 'link').map((def) => {
+    const input = target.querySelector('input[data-field="' + def.key + '"]') as HTMLInputElement | null;
+    return '<div class="manage-field-group"><h5>' + escapeHtml(def.label) + ' link (this job)</h5>' +
+      '<div class="manage-field-add-row"><input type="text" id="mf_link_' + def.key + '" data-min-tier="editor" placeholder="Paste the Google Drive folder link..." value="' +
+      escapeHtml(input ? input.value : '').replace(/"/g, '&quot;') + '"></div></div>';
+  }) : [];
+  container.innerHTML = linkGroups.concat(groups).join('');
 }
 
 function buildManageFieldGroup(key: string, label: string): string {

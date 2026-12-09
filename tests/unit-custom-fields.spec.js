@@ -205,3 +205,35 @@ test('Job Folder: a web address shows an Open folder link; plain text or an unsa
   expect(out.plainLink).toBe(false);
   expect(out.badLink).toBe(false);
 });
+
+test('Job Folder: the job shows only the link; the Edit window edits this job\'s link and the job saves it', async ({ page }) => {
+  await seedSession(page, { role: 'admin' });
+  await mockRoomWebSocket(page);
+  await page.goto(APP_URL);
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  const jobId = await page.evaluate(() => jobs.find((j) => !j.phases || !j.phases.length).id);
+  await page.evaluate((id) => editJob(id), jobId);
+  await expect(page.locator('#formArea')).toHaveClass(/open/);
+  const grid = page.locator('#jmCustomFieldsGrid');
+  await expect(grid.locator('input[type="hidden"][data-field="jobFolder"]')).toHaveCount(1);
+  await expect(grid.locator('input[type="text"][data-field="jobFolder"]')).toHaveCount(0);
+  await expect(grid).toContainText('No link yet');
+
+  await page.locator('#jmOpenManageFieldsBtn').click();
+  await expect(page.locator('#manageFieldsModal')).toHaveClass(/show/);
+  await page.locator('#mf_link_jobFolder').fill('https://drive.google.com/drive/folders/abc123');
+  await page.evaluate(() => closeManageFields());
+  await expect(grid.locator('a.cf-link')).toHaveAttribute('href', 'https://drive.google.com/drive/folders/abc123');
+  await expect(grid.locator('a.cf-link')).toContainText('Open job folder');
+  await page.evaluate(() => flushAutoSaveJobForm());
+  const saved = await page.evaluate((id) => {
+    const job = jobs.find((j) => j.id === id);
+    const card = boardCards.find((c) => c.jobId === id && !c.phaseId);
+    return card && card.customFields && card.customFields.jobFolder;
+  }, jobId);
+  expect(saved).toBe('https://drive.google.com/drive/folders/abc123');
+
+  // reopening the Edit window shows the saved link in its box
+  await page.locator('#jmOpenManageFieldsBtn').click();
+  await expect(page.locator('#mf_link_jobFolder')).toHaveValue('https://drive.google.com/drive/folders/abc123');
+});
