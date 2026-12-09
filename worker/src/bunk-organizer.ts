@@ -67,7 +67,7 @@ export async function handleBunkOrganizerProxy(request: Request, env: Env, url: 
   if (!user || !tierAtLeast(user.role, BO_MIN_ROLE)) return page(403, 'You can\'t open the Bunk Organizer any more. Ask an admin.');
   if (!env.BUNK_ORGANIZER) return page(503, 'The Bunk Organizer isn\'t switched on in TeamSync yet.');
   const rest = m[2];
-  if (rest.startsWith('/_store/')) return page(404, 'Not found.');
+  if (rest.startsWith('/_store/') || rest.startsWith('/__')) return page(404, 'Not found.');
   const len = Number(request.headers.get('content-length') || 0);
   if (len > MAX_BODY) return page(413, 'That file is too big.');
   const headers = new Headers();
@@ -88,22 +88,27 @@ export async function handleBunkOrganizerProxy(request: Request, env: Env, url: 
   out.headers.set('Content-Security-Policy', 'frame-ancestors ' + BO_FRAME_ANCESTORS);
   out.headers.set('Referrer-Policy', 'no-referrer');
   out.headers.set('X-Content-Type-Options', 'nosniff');
-  if (!out.headers.has('Cache-Control')) out.headers.set('Cache-Control', 'no-store');
+  if (!out.headers.has('Cache-Control')) {
+    // the program's own files (scripts, styles, icons) may be kept by the browser for 10 minutes; anything else is fresh
+    const file = request.method === 'GET' && res.status === 200 && /\.(js|css|svg|png|ico)$/.test(rest);
+    out.headers.set('Cache-Control', file ? 'private, max-age=600' : 'no-store');
+  }
   return out;
 }
 
 // For checking it works without anyone's login: the office PC's hub key, a few read-only addresses only.
 //   GET /bo/probe?path=api/recent   Authorization: Bearer <HUB_SYNC_TOKEN>
-const PROBE_PATHS = ['api/ping', 'api/recent', 'api/version'];
+// __sync = copy changed saved jobs out to lasting storage now (__sync-full: every file), with a report.
+const PROBE_PATHS: Record<string, string> = { 'api/ping': 'api/ping', 'api/recent': 'api/recent', 'api/version': 'api/version', '__sync': '__sync', '__sync-full': '__sync?full=1' };
 export async function handleBunkOrganizerProbe(request: Request, env: Env, url: URL): Promise<Response> {
   const secret = env.HUB_SYNC_TOKEN || '';
   const auth = request.headers.get('Authorization') || '';
   const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   if (!secret || secret.length < 32 || !given || !timingSafeEqualStr(given, secret)) return new Response('unauthorized', { status: 401 });
   const path = url.searchParams.get('path') || '';
-  if (PROBE_PATHS.indexOf(path) === -1) return new Response('not allowed', { status: 400 });
+  if (!Object.prototype.hasOwnProperty.call(PROBE_PATHS, path)) return new Response('not allowed', { status: 400 });
   if (!env.BUNK_ORGANIZER) return new Response('not switched on', { status: 503 });
   const t = Date.now();
-  const res = await env.BUNK_ORGANIZER.fetch(new Request('http://bunk-organizer/' + path, { headers: { 'X-BO-User': 'probe' } }));
+  const res = await env.BUNK_ORGANIZER.fetch(new Request('http://bunk-organizer/' + PROBE_PATHS[path], { headers: { 'X-BO-User': 'probe' } }));
   return new Response(await res.text(), { status: res.status, headers: { 'Content-Type': 'application/json', 'X-BO-Ms': String(Date.now() - t) } });
 }

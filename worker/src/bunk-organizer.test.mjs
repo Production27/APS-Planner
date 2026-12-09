@@ -58,7 +58,11 @@ test('/bo/s/<pass>/...: passes the request on with the person, never TeamSync si
   assert.equal(r.status, 302, 'no trailing slash: sent to the folder so relative links work');
   r = await call(env, path + '_store/manifest');
   assert.equal(r.status, 404, 'the storage addresses are never reachable from outside');
-  assert.equal(seen.length, 1);
+  r = await call(env, path + '__sync');
+  assert.equal(r.status, 404, 'the copy-out check is only for the hub key');
+  r = await call(env, path + 'static.js');
+  assert.equal(r.headers.get('cache-control'), 'private, max-age=600');
+  assert.equal(seen.length, 2);
 });
 
 test('/bo/s/: a forged, expired or other-purpose pass, or a person demoted since, is refused', async () => {
@@ -88,4 +92,6 @@ test('/bo/probe: only with the hub key, only a few read-only addresses', async (
   assert.equal(r.status, 200);
   assert.equal(seen[0].url, 'http://bunk-organizer/api/recent');
   assert.equal(seen[0].method, 'GET');
+  await probe('__sync-full', 'h'.repeat(40));
+  assert.equal(seen[1].url, 'http://bunk-organizer/__sync?full=1');
 });
