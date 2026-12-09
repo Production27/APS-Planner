@@ -25,7 +25,7 @@ declare global {
 export const BO_MIN_ROLE = 'editor';
 const PASS_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_BODY = 100 * 1024 * 1024;
-export const BO_FRAME_ANCESTORS = "'self' https://app.useteamsync.com https://karlhendrickson27.github.io http://localhost:* http://127.0.0.1:*";
+export const BO_FRAME_ANCESTORS = "'self' https://app.useteamsync.com https://production27.github.io http://localhost:* http://127.0.0.1:*";
 
 function passKey(env: Env): string {
   return String(env.ROOM_TOKEN_SECRET || '') + '|bunk-organizer-pass';
