@@ -697,6 +697,43 @@ export const TOOLS: ToolDef[] = [
   },
   // ---- The APS job system (Karl 2026-12-09: "I want Claude to be able to do every part") ----
   {
+    name: 'list_jobs',
+    title: 'List every job in a project',
+    description: 'Lists every job in one project (up to 1000): jobId, name, customer, P.O. number, job folder, Board stage and first/last dates. Archived jobs only with includeArchived. Use it to go through all jobs; use search_jobs to find one.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: S.projectId, includeArchived: { type: 'boolean', default: false } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'List every job in a project', ...READ },
+    minTier: 'viewer',
+    async run(ctx, args) {
+      const state = await ctx.room.read();
+      const projectId = onlyProject(state, ctx.user, args);
+      const project = state.projects[projectId];
+      const withArchived = bool(args, 'includeArchived');
+      const columns = columnsOf(project);
+      const rows = Object.values(project.jobs || {})
+        .filter((job) => job && isJobVisible(job, project, ctx.user) && (withArchived || !job.archived))
+        .map((job) => {
+          const card = primaryCard(job, project);
+          const cf = (card && card.customFields) || {};
+          const col = card ? columns.find((c) => c.id === card.column) : undefined;
+          const span = jobSpan(job);
+          const t = (v: unknown) => (typeof v === 'string' ? v : '');
+          return { jobId: job.id, name: String(job.name || ''), customer: t(cf.customer), poNumber: t(cf.poNumber), jobFolder: t(cf.jobFolder), boardStage: col ? String(col.label || '') : '', archived: !!job.archived, start: span.start, finish: span.finish };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const shown = rows.slice(0, 1000);
+      return {
+        text: shown.length + ' job' + (shown.length === 1 ? '' : 's') + (rows.length > shown.length ? ' (first 1000 of ' + rows.length + ')' : '') + ':\n' +
+          shown.map((r) => '- ' + r.name + (r.poNumber ? ' (' + r.poNumber + ')' : '') + (r.customer ? ', ' + r.customer : '') + (r.boardStage ? ', ' + r.boardStage : '') + (r.archived ? ', archived' : '') + ' — jobId ' + r.jobId).join('\n'),
+        structured: { projectId, jobs: shown, total: rows.length },
+      };
+    },
+  },
+  {
     name: 'update_job',
     title: 'Change a job\'s details',
     description: 'Changes a job\'s name and/or its job details: P.O. number, customer, job type, location, timeframe, job folder (where its files are) and bid hours (written "Design / Cut / Panel", e.g. "33 / 62 / 182"). Give only what changes; "" clears a detail. customer, job type and timeframe must be one of the project\'s choices. Use dryRun true first.',

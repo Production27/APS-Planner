@@ -183,14 +183,14 @@ test('GET /mcp is 405 (no server-to-client stream); oversized bodies are refused
 test('tools/list: exactly the ten tools, each with a schema and annotations; reads are read-only, nothing is destructive', async () => {
   const r = await handleRpcMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, async () => ({}));
   const names = r.result.tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ['add_field_choice', 'add_job_comment', 'bunk_plan', 'create_job', 'get_job', 'get_job_checklist', 'get_schedule', 'job_status', 'list_projects', 'move_job_stage', 'search_jobs', 'set_stage_checklist', 'set_task_notes', 'shift_tasks', 'update_job', 'update_job_checklist', 'update_task_dates']);
+  assert.deepEqual(names, ['add_field_choice', 'add_job_comment', 'bunk_plan', 'create_job', 'get_job', 'get_job_checklist', 'get_schedule', 'job_status', 'list_jobs', 'list_projects', 'move_job_stage', 'search_jobs', 'set_stage_checklist', 'set_task_notes', 'shift_tasks', 'update_job', 'update_job_checklist', 'update_task_dates']);
   for (const t of r.result.tools) {
     assert.equal(t.inputSchema.type, 'object', t.name);
     assert.equal(t.annotations.destructiveHint, false, t.name);
     assert.ok(t.description.length > 40, t.name);
   }
   const ro = r.result.tools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort();
-  assert.deepEqual(ro, ['bunk_plan', 'get_job', 'get_job_checklist', 'get_schedule', 'job_status', 'list_projects', 'search_jobs']);
+  assert.deepEqual(ro, ['bunk_plan', 'get_job', 'get_job_checklist', 'get_schedule', 'job_status', 'list_jobs', 'list_projects', 'search_jobs']);
   assert.ok(!names.some((n) => /delete|archive|user|role|backup|export|maintenance/.test(n)));
 });
 
@@ -744,7 +744,7 @@ test('mcp-read leaves out logo images and other heavy parts the connector never 
 });
 
 test('TOOLS is the single list the protocol serves', () => {
-  assert.equal(TOOLS.length, 17);
+  assert.equal(TOOLS.length, 18);
 });
 
 // ── Fixes from the review pass ──
@@ -952,4 +952,19 @@ test('add_field_choice adds a customer once (project admins only) and keeps the 
   assert.match((await call(pam, 'add_field_choice', { projectId: 'p1', field: 'customer', value: 'new co' })).text, /already/);
   const ok = await call(ctxFor(env, 'ed'), 'update_job', { projectId: 'p1', jobId: 'members', fields: { customer: 'New Co' } });
   assert.ok(!ok.isError, ok.text);
+});
+
+test('list_jobs lists every visible job with its P.O., folder and stage; archived only on request', async () => {
+  const { env } = await setup();
+  const ed = ctxFor(env, 'ed');
+  await call(ed, 'update_job', { projectId: 'p1', jobId: 'members', fields: { poNumber: 'APS2656', jobFolder: 'https://drive.google.com/drive/folders/x' } });
+  let r = await call(ed, 'list_jobs', { projectId: 'p1' });
+  assert.ok(!r.isError, r.text);
+  const m = r.structured.jobs.find((j) => j.jobId === 'members');
+  assert.equal(m.poNumber, 'APS2656');
+  assert.equal(m.jobFolder, 'https://drive.google.com/drive/folders/x');
+  assert.equal(m.boardStage, 'Cut');
+  assert.ok(!r.structured.jobs.some((j) => j.jobId === 'old'));
+  r = await call(ctxFor(env, 'karl'), 'list_jobs', { projectId: 'p1', includeArchived: true });
+  assert.ok(r.structured.jobs.some((j) => j.jobId === 'old' && j.archived));
 });
