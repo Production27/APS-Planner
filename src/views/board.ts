@@ -59,6 +59,7 @@ import type { BoardCard, BoardColumn, WorkflowItem, Job, Task, Phase, CustomFiel
 import { findJob } from '../core/models';
 import { ensureJobTasksMatchColumns, setCardColumn, syncCardColumns } from '../core/jobs';
 import { escapeHtml } from '../utils/html';
+import { refreshFolderButtons, safeFolderLink } from './job-folder';
 import { genId } from '../utils/id';
 import { createAutosaveController } from '../utils/autosave';
 import { tintedTextColor, JOB_NAME_CONTRAST, BOARD_COLORS, boardColumnColors } from '../utils/color';
@@ -1438,7 +1439,7 @@ function buildCardEl(card: BoardCard, stalledFloors?: Record<string, number>): H
   const cf = card.customFields || {};
   const cfLines: string[] = [];
   CUSTOM_FIELD_DEFS.forEach((def) => {
-    if (def.key === 'members') return;
+    if (def.key === 'members' || def.type === 'link') return; // the folder is an icon below, never its address
     let val = cf[def.key] as string;
     if (!val) return;
     if (def.type === 'user-select') val = displayNameForUsername(val);
@@ -1475,6 +1476,8 @@ function buildCardEl(card: BoardCard, stalledFloors?: Record<string, number>): H
   }
 
   const attachments = card.attachments || [];
+  const folderHref = safeFolderLink(cf.jobFolder);
+  if (folderHref) badges.push('<a class="mini-badge board-card-folder" href="' + escapeHtml(folderHref).replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" draggable="false" title="Open the job folder" onclick="event.stopPropagation()"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px" xmlns="http://www.w3.org/2000/svg"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f5c04a" stroke="#d49a1f" stroke-width="1.2"/></svg></a>');
   if (attachments.length) badges.push('<span class="mini-badge"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M8 12.5V7a4 4 0 018 0v9a2.5 2.5 0 01-5 0V8.5" stroke="#78909c" stroke-width="2" fill="none" stroke-linecap="round"/></svg> ' + attachments.length + '</span>');
 
   el.innerHTML = overrideBadge +
@@ -1558,7 +1561,7 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
   const cf = card.customFields || {};
   const metaLines: CardMetaLine[] = [];
   CUSTOM_FIELD_DEFS.forEach((def) => {
-    if (def.key === 'members') return;
+    if (def.key === 'members' || def.type === 'link') return; // the folder is an icon (folderLink), never its address
     let val = cf[def.key] as string;
     if (!val) return;
     if (def.type === 'user-select') val = displayNameForUsername(val);
@@ -1623,6 +1626,7 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
     stalledBadge,
     checklistBadge,
     attachmentsLabel: attachments.length ? String(attachments.length) : null,
+    folderLink: safeFolderLink(cf.jobFolder) || undefined,
     moveSelectOptions: BOARD_COLUMNS.map((col) => ({ id: col.id, label: col.label })),
     moveSelectValue: card.column,
     onMoveChange: (newColumnId: string) => moveCardToColumn(card.id, newColumnId),
@@ -1950,15 +1954,11 @@ function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: ()
     '</div>';
   }
   if (def.type === 'link') {
-    // Karl 2026-12-09: the job shows only the link; the address itself is edited in the Edit window
-    // (renderManageFieldsBody). It rides along in a hidden input so saving the job keeps it.
-    // Only http(s) addresses become links.
+    // Karl 2026-12-09: the job folder isn't a custom field on screen any more: a folder button opens it and
+    // a link button sets it, both next to Duplicate (job-folder.ts). The value rides along in this hidden
+    // input so saving the job or card keeps it.
     const v = typeof val === 'string' ? val.trim() : '';
-    const href = /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : '';
-    return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label>' +
-      '<input type="hidden" data-field="' + def.key + '" value="' + escapeHtml(v).replace(/"/g, '&quot;') + '">' +
-      (href ? '<a class="cf-link" href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(String(def.linkText || 'Open')) + ' ↗</a>'
-        : '<span class="cf-link-empty">' + (v ? escapeHtml(v) : 'No link yet') + '</span>') + '</div>';
+    return '<input type="hidden" data-field="' + def.key + '" value="' + escapeHtml(v).replace(/"/g, '&quot;') + '">';
   }
   return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><input type="text" data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '" value="' + escapeHtml(val as string) + '" placeholder="Add ' + escapeHtml(def.label) + '..."></div>';
 }
@@ -1968,6 +1968,7 @@ function renderCustomFieldsGrid(values: Record<string, unknown>): void {
   const grid = document.getElementById('customFieldsGrid')!;
   const defs = CUSTOM_FIELD_DEFS.filter((d) => TEAM_FIELD_KEYS.indexOf(d.key) === -1);
   grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', function () { renderCustomFieldsGrid(collectCustomFieldValues()); }, '')).join('');
+  refreshFolderButtons(); // the folder / link buttons in the card window's title (job-folder.ts)
   applyPermissionGating(); // rebuilt on every card-modal open, outside renderAll()'s own sweep
 }
 
@@ -2172,18 +2173,6 @@ function openManageFields(): void {
 }
 
 function closeManageFields(): void {
-  // Copy this job's link fields back first (renderManageFieldsBody), firing 'change' so the job form saves them.
-  const target = linkFieldTarget();
-  if (target) {
-    CUSTOM_FIELD_DEFS.filter((d) => d.type === 'link').forEach((def) => {
-      const box = document.getElementById('mf_link_' + def.key) as HTMLInputElement | null;
-      const input = target.querySelector('input[data-field="' + def.key + '"]') as HTMLInputElement | null;
-      if (box && input && input.value !== box.value.trim()) {
-        input.value = box.value.trim();
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    });
-  }
   closeModal('manageFieldsModal', function () {
     saveFieldOptions();
     // Both the card modal and Job Manager can have this open behind it —
@@ -2197,14 +2186,6 @@ function closeManageFields(): void {
   });
 }
 
-// Which open job's fields the Edit window's link boxes belong to: the card being edited, else the Job Manager.
-function linkFieldTarget(): HTMLElement | null {
-  const cardOpen = document.getElementById('cardModal');
-  if (cardOpen && cardOpen.classList.contains('show')) return document.getElementById('customFieldsGrid');
-  const jm = document.getElementById('jmCustomFieldsGrid');
-  return jm && jm.querySelector('input[data-field]') ? jm : null;
-}
-
 function renderManageFieldsBody(): void {
   const container = document.getElementById('manageFieldsBody')!;
   // 'multiselect' (Members) is deliberately excluded — it's backed by the
@@ -2213,15 +2194,7 @@ function renderManageFieldsBody(): void {
   // addable is managed via Manage Users instead.
   const selectDefs = CUSTOM_FIELD_DEFS.filter((d) => d.type === 'select');
   const groups = selectDefs.map((def) => buildManageFieldGroup(def.key, def.label));
-  // This job's link fields (Job Folder): edited here, shown as a link on the job.
-  const target = linkFieldTarget();
-  const linkGroups = target ? CUSTOM_FIELD_DEFS.filter((d) => d.type === 'link').map((def) => {
-    const input = target.querySelector('input[data-field="' + def.key + '"]') as HTMLInputElement | null;
-    return '<div class="manage-field-group"><h5>' + escapeHtml(def.label) + ' link (this job)</h5>' +
-      '<div class="manage-field-add-row"><input type="text" id="mf_link_' + def.key + '" data-min-tier="editor" placeholder="Paste the Google Drive folder link..." value="' +
-      escapeHtml(input ? input.value : '').replace(/"/g, '&quot;') + '"></div></div>';
-  }) : [];
-  container.innerHTML = linkGroups.concat(groups).join('');
+  container.innerHTML = groups.join('');
 }
 
 function buildManageFieldGroup(key: string, label: string): string {

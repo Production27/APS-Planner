@@ -177,63 +177,101 @@ test('Manage Fields: adding and removing an option updates fieldOptions and refr
   expect(afterRemove).not.toContain('Custom Deck Build');
 });
 
-test('Job Folder: a web address shows an Open folder link; plain text or an unsafe value shows none; the value still saves', async ({ page }) => {
+test('Job Folder: not a custom field on screen; the value rides in a hidden input and still saves', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   const out = await page.evaluate(() => {
-    const def = { key: 'jobFolder', label: 'Job Folder', type: 'link', linkText: 'Open folder' };
+    const def = { key: 'jobFolder', label: 'Job Folder', type: 'link' };
     const box = document.createElement('div');
     box.innerHTML = renderFieldDefHtml(def, 'https://drive.google.com/drive/folders/1E9nGp', () => {}, '');
-    const a = box.querySelector('a.cf-link');
-    const plain = document.createElement('div');
-    plain.innerHTML = renderFieldDefHtml(def, 'G: Jobs 2026 folder', () => {}, '');
-    const bad = document.createElement('div');
-    bad.innerHTML = renderFieldDefHtml(def, 'javascript:alert(1)', () => {}, '');
-    return {
-      href: a && a.getAttribute('href'), target: a && a.getAttribute('target'), rel: a && a.getAttribute('rel'), text: a && a.textContent,
-      inputValue: box.querySelector('input[data-field="jobFolder"]').value,
-      plainLink: !!plain.querySelector('a'), badLink: !!bad.querySelector('a'),
-    };
+    return { html: box.innerHTML, value: box.querySelector('input[type="hidden"][data-field="jobFolder"]').value };
   });
-  expect(out.href).toBe('https://drive.google.com/drive/folders/1E9nGp');
-  expect(out.target).toBe('_blank');
-  expect(out.rel).toContain('noopener');
-  expect(out.text).toContain('Open folder');
-  expect(out.inputValue).toBe('https://drive.google.com/drive/folders/1E9nGp');
-  expect(out.plainLink).toBe(false);
-  expect(out.badLink).toBe(false);
+  expect(out.value).toBe('https://drive.google.com/drive/folders/1E9nGp');
+  expect(out.html).not.toContain('Job Folder');
+  expect(out.html).not.toContain('<a');
 });
 
-test('Job Folder: the job shows only the link; the Edit window edits this job\'s link and the job saves it', async ({ page }) => {
+const FOLDERS = [
+  { name: '2655 - ExcSawatzke', customer: 'Bludorn Builders', year: 2026, po: '2655', link: 'https://drive.google.com/drive/folders/1SawatzkeAbcdef' },
+  { name: '2641-Highland Apartments 3', customer: 'Bludorn Builders', year: 2026, po: '2641', link: 'https://drive.google.com/drive/folders/1HighlandAbcdef' },
+];
+
+async function openFirstJob(page) {
   await seedSession(page, { role: 'admin' });
+  await page.route(WORKER_ORIGIN + '/hub/folders', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ folders: FOLDERS }) }));
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   const jobId = await page.evaluate(() => jobs.find((j) => !j.phases || !j.phases.length).id);
   await page.evaluate((id) => editJob(id), jobId);
   await expect(page.locator('#formArea')).toHaveClass(/open/);
-  const grid = page.locator('#jmCustomFieldsGrid');
-  await expect(grid.locator('input[type="hidden"][data-field="jobFolder"]')).toHaveCount(1);
-  await expect(grid.locator('input[type="text"][data-field="jobFolder"]')).toHaveCount(0);
-  await expect(grid).toContainText('No link yet');
+  return jobId;
+}
+const savedFolder = (page, jobId) => page.evaluate((id) => {
+  const card = boardCards.find((c) => c.jobId === id && !c.phaseId);
+  return card && card.customFields && card.customFields.jobFolder;
+}, jobId);
 
-  await page.locator('#jmOpenManageFieldsBtn').click();
-  await expect(page.locator('#manageFieldsModal')).toHaveClass(/show/);
-  await page.locator('#mf_link_jobFolder').fill('https://drive.google.com/drive/folders/abc123');
-  await page.evaluate(() => closeManageFields());
-  await expect(grid.locator('a.cf-link')).toHaveAttribute('href', 'https://drive.google.com/drive/folders/abc123');
-  await expect(grid.locator('a.cf-link')).toContainText('Open job folder');
+test('Job Folder: the link button next to Duplicate picks the folder from the list; the folder button opens it; the job saves it', async ({ page }) => {
+  const jobId = await openFirstJob(page);
+  const open = page.locator('#jobFolderOpenBtn');
+  await expect(open).toBeHidden();
+  await expect(page.locator('#jmCustomFieldsGrid')).not.toContainText('Job Folder');
+
+  await page.locator('#jobFolderLinkBtn').click();
+  await expect(page.locator('#folderLinkModal')).toHaveClass(/show/);
+  await expect(page.locator('.folder-link-row')).toHaveCount(2);
+  await page.locator('#folderLinkSearch').fill('sawatzke');
+  await expect(page.locator('.folder-link-row')).toHaveCount(1);
+  await page.locator('.folder-link-row').click();
+  await expect(page.locator('#folderLinkModal')).not.toHaveClass(/show/);
+
+  await expect(open).toBeVisible();
+  await expect(open).toHaveAttribute('href', 'https://drive.google.com/drive/folders/1SawatzkeAbcdef');
+  await expect(open).toHaveAttribute('target', '_blank');
+  await expect(open).toHaveAttribute('rel', /noopener/);
   await page.evaluate(() => flushAutoSaveJobForm());
-  const saved = await page.evaluate((id) => {
-    const job = jobs.find((j) => j.id === id);
-    const card = boardCards.find((c) => c.jobId === id && !c.phaseId);
-    return card && card.customFields && card.customFields.jobFolder;
-  }, jobId);
-  expect(saved).toBe('https://drive.google.com/drive/folders/abc123');
+  expect(await savedFolder(page, jobId)).toBe('https://drive.google.com/drive/folders/1SawatzkeAbcdef');
 
-  // reopening the Edit window shows the saved link in its box
-  await page.locator('#jmOpenManageFieldsBtn').click();
-  await expect(page.locator('#mf_link_jobFolder')).toHaveValue('https://drive.google.com/drive/folders/abc123');
+  // Remove link clears it
+  await page.locator('#jobFolderLinkBtn').click();
+  await expect(page.locator('.folder-link-row.is-current')).toContainText('ExcSawatzke');
+  await page.locator('#folderLinkRemoveBtn').click();
+  await expect(open).toBeHidden();
+  await page.evaluate(() => flushAutoSaveJobForm());
+  expect(await savedFolder(page, jobId)).toBe('');
+});
+
+test('Job Folder: a pasted Drive link is used; something that isn\'t a web link is refused', async ({ page }) => {
+  const jobId = await openFirstJob(page);
+  await page.locator('#jobFolderLinkBtn').click();
+  await page.locator('#folderLinkPaste').fill('G:/Jobs/2026/some folder');
+  await page.locator('#folderLinkUseBtn').click();
+  await expect(page.locator('#folderLinkError')).toBeVisible();
+  await expect(page.locator('#folderLinkModal')).toHaveClass(/show/);
+  await page.locator('#folderLinkPaste').fill('https://drive.google.com/drive/folders/1PastedAbcdef');
+  await page.locator('#folderLinkUseBtn').click();
+  await expect(page.locator('#jobFolderOpenBtn')).toHaveAttribute('href', 'https://drive.google.com/drive/folders/1PastedAbcdef');
+  await page.evaluate(() => flushAutoSaveJobForm());
+  expect(await savedFolder(page, jobId)).toBe('https://drive.google.com/drive/folders/1PastedAbcdef');
+});
+
+test('Job Folder: a board card shows a folder icon that opens the folder, never the address', async ({ page }) => {
+  await seedSession(page, { role: 'admin' });
+  await mockRoomWebSocket(page);
+  await page.goto(APP_URL);
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  const cardId = await page.evaluate(() => {
+    const card = boardCards[0];
+    card.customFields = Object.assign({}, card.customFields, { jobFolder: 'https://drive.google.com/drive/folders/1CardAbcdef' });
+    switchTab('board');
+    renderBoard();
+    return String(card.id);
+  });
+  const el = page.locator('.board-card[data-id="' + cardId + '"]');
+  await expect(el.locator('a.board-card-folder')).toHaveAttribute('href', 'https://drive.google.com/drive/folders/1CardAbcdef');
+  await expect(el).not.toContainText('drive.google.com');
+  await expect(el).not.toContainText('Job Folder');
 });

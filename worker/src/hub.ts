@@ -16,7 +16,8 @@
 // losing it costs nothing: the next scan writes it again.
 import type { Project, Job } from './types.ts';
 import type { KvStorage } from './room-storage.ts';
-import { timingSafeEqualStr } from './users.ts';
+import { timingSafeEqualStr, resolveCaller, getUser } from './users.ts';
+import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 import { jobUnits, isRealTask, isRealDay, stageName, columnsOf, customerOf, cardsOf, fmtDay, fmtRange } from './mcp/schedule.ts';
 
@@ -54,6 +55,8 @@ export interface HubBunkPlan {
 export interface HubBunkSave { project: string; floor: string; bunks: number | null; walls: number | null; savedAt: string; plan?: HubBunkPlan; web?: boolean }
 export interface HubJob {
   id: string; po: string; name: string; customer: string; year: number; folder: string; building: string;
+  // The folder's Google Drive web address (aps-hub/tools/drive_links.py), for the job window's folder picker.
+  link?: string;
   design: HubFile[]; stacking: HubFile[]; built: HubBuilt[]; deliveries: HubFile[];
   bunkOrganizer: HubBunkSave[]; vertex: { project: string; changed: string }[];
 }
@@ -113,12 +116,19 @@ function cleanFile(x: AnyObj): HubFile {
   return out;
 }
 
+// Only a Google Drive folder address is kept as a folder's link.
+export function driveFolderLink(v: unknown): string {
+  const t = typeof v === 'string' ? v.trim() : '';
+  return /^https:\/\/drive\.google\.com\/drive\/(u\/\d+\/)?folders\/[A-Za-z0-9_-]{10,100}$/.test(t) ? t : '';
+}
+
 export function cleanHubJob(x: AnyObj): HubJob | null {
   const id = s(x.id);
   if (!id) return null;
   return {
     id, po: /^\d{4}$/.test(s(x.po)) ? s(x.po) : '', name: s(x.name), customer: s(x.customer), year: n(x.year) || 0,
     folder: s(x.folder, 500), building: s(x.building, 20),
+    ...(driveFolderLink(x.link) ? { link: driveFolderLink(x.link) } : {}),
     design: list(x.design, cleanFile), stacking: list(x.stacking, cleanFile), deliveries: list(x.deliveries, cleanFile),
     built: list(x.built, (b) => {
       const out: HubBuilt = { file: s(b.file), part: s(b.part, 40), date: d(b.date), feet: n(b.feet) || 0, days: list(b.days, (y) => ({ date: d(y.date), feet: n(y.feet) || 0 })) };
@@ -219,6 +229,29 @@ export async function handleHubSync(request: Request, env: Env): Promise<Respons
   });
   if (!res.ok) return json({ error: 'not saved' }, 500);
   return json({ ok: true, jobs: clean.jobs.length }, 200);
+}
+
+// ---- POST /hub/folders (the job window's link button) ----
+// The job folders the office PC last saw that have a Drive link, newest year first, for picking a job's
+// folder. Editors and above (the people who can set it); the names and links only, nothing else.
+export interface HubFolder { name: string; customer: string; year: number; po: string; link: string }
+export function folderList(jobs: HubJob[]): HubFolder[] {
+  return jobs.filter((j) => j.link).map((j) => ({
+    name: String(j.folder || '').split('/').pop() || j.name, customer: j.customer, year: j.year, po: j.po, link: j.link as string,
+  })).sort((a, b) => (b.year - a.year) || a.customer.localeCompare(b.customer) || a.name.localeCompare(b.name));
+}
+export async function handleHubFolders(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
+  const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
+  let body: { token?: string };
+  try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
+  const caller = await resolveCaller(env, body);
+  const user = caller ? await getUser(env, caller.username) : null;
+  if (!user) return json({ error: 'Invalid credentials' }, 401);
+  if (!tierAtLeast(user.role, 'editor')) return json({ error: 'Only people who can change jobs can link a folder.' }, 403);
+  const res = await getRoomStub(env).fetch('https://internal/internal/hub-read', { method: 'POST' });
+  if (!res.ok) return json({ error: 'not available' }, 500);
+  const snap = await res.json() as HubSnapshot;
+  return json({ folders: folderList(snap.jobs || []), scannedAt: snap.meta ? snap.meta.scannedAt : '' }, 200);
 }
 
 // ---- Which job folders belong to a TeamSync job ----

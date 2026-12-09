@@ -25,6 +25,7 @@ import { openProjectsModal, initProjectsModal } from './projects-admin';
 import { openExportModal, closeExportModal, runExport } from './export';
 import { openPrintModal, closePrintModal, syncPrintKind, runPrint } from './print';
 import { downloadIcs } from './ics';
+import { initJobFolderButtons } from '../views/job-folder';
 import { openSecurityModal, closeSecurityModal, downloadAuditLog, exportAllData, scheduleDeletion, cancelDeletion } from './compliance';
 import { openTwoStepModal, closeTwoStepModal, startTwoStepSetup, confirmTwoStepSetup, makeNewRecoveryCodes, turnOffTwoStep, setRequireTwoStep } from './two-step';
 import { saveGoogleSettings } from './sso-settings';
@@ -252,6 +253,8 @@ export function initStaticEventListeners(): void {
   });
   on('jobColorToggleRow', () => toggleJobColorPanel());
   on('jmOpenManageFieldsBtn', () => openManageFields());
+  // The job folder buttons next to Duplicate (and in the card window) + their picker.
+  initJobFolderButtons();
   on('jmAttachmentAddBtn', () => document.getElementById('jm_attachment_input')!.click());
   on('deleteBtn', () => confirmDelete());
   // archiveBtn is deliberately NOT wired here — job-form.ts's own

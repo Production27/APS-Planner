@@ -33,6 +33,7 @@ import { renderCalendar } from './calendar';
 import { renderBoard, renderFieldDefHtml, renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem } from './board';
 import { renderJobList, archiveJob, restoreJob } from './job-list';
 import { renderJobComments } from './job-comments';
+import { refreshFolderButtons } from './job-folder';
 import {
   ensureJobHasCards, ensureJobTasksMatchColumns, splitJobIntoPhases, addJobPhase, removeJobPhase,
   unsplitJobFromPhases, splitPhaseIntoSubPhases, addPhaseSubUnit, removePhaseSubUnit,
@@ -1223,6 +1224,7 @@ export function renderJobCustomFieldsGrid(values: Record<string, unknown>): void
   if (!grid) return;
   const defs = CUSTOM_FIELD_DEFS.filter((d) => TEAM_FIELD_KEYS.indexOf(d.key) === -1);
   grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', function () { renderJobCustomFieldsGrid(collectJobCustomFieldValues()); }, 'jm')).join('');
+  refreshFolderButtons(); // the folder / link buttons next to Duplicate (job-folder.ts)
   applyPermissionGating(); // rebuilt on every job-form open, outside renderAll()'s own sweep
 }
 

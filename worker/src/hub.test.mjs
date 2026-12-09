@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import worker from './index.ts';
 import { ApsRoom } from './room-do.ts';
 import { makeFakeState } from './test-fakes.mjs';
+import { signRoomToken } from './room-token.ts';
 import { findTool, runTool } from './mcp/tools.ts';
 import { roomGateway } from './mcp/handler.ts';
 import { cleanHubSync, hubJobsFor, hubJobLines, words, HUB_PREFIX } from './hub.ts';
@@ -265,4 +266,28 @@ test('plans from the Bunk Organizer inside TeamSync (R2) are matched to folders 
   // a newer desktop save stays
   const newer = Object.assign({}, HL3_PLAN, { bunkOrganizer: [Object.assign({}, HL3_PLAN.bunkOrganizer[0], { savedAt: '2026-12-10 08:00', plan: PLAN })] });
   assert.equal(mergeWebPlans([newer], web)[0].bunkOrganizer[0].web, undefined);
+});
+
+test('/hub/folders: editors get the job folders that have a Drive link, newest year first; viewers and bad sign-ins do not', async () => {
+  const { env } = await setup();
+  const m = new Map();
+  env.USERS_KV = { async get(k, t) { const v = m.has(k) ? m.get(k) : null; return v !== null && t === 'json' ? JSON.parse(v) : v; }, async put(k, v) { m.set(k, v); } };
+  for (const [u, role] of [['ed', 'editor'], ['vic', 'viewer']]) {
+    await env.USERS_KV.put('user:' + u, JSON.stringify({ username: u, displayName: u, role, assignedProjectId: null, salt: 's', passwordHash: 'x', createdAt: 1 }));
+  }
+  const link = 'https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp';
+  const old = empty({ id: '2025/A/Old', po: '', name: 'Old', customer: 'A', year: 2025, folder: 'Jobs/2025/A/Old', link: link + 'q' });
+  const bad = empty({ id: 'bad', po: '', name: 'Bad', customer: 'A', link: 'javascript:alert(1)' });
+  await sync(env, { jobs: [Object.assign({}, HL3, { link }), HL4, old, bad] });
+  const ask = async (token) => worker.fetch(new Request('https://w/hub/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }), env, { waitUntil() {} });
+  const tok = (u, role) => signRoomToken('s', { username: u, displayName: u, role, assignedProjectId: null });
+  let r = await ask(await tok('ed', 'editor'));
+  assert.equal(r.status, 200);
+  const { folders } = await r.json();
+  assert.deepEqual(folders, [
+    { name: '2641-Highland Apartments 3', customer: 'Bludorn Builders', year: 2026, po: '2641', link },
+    { name: 'Old', customer: 'A', year: 2025, po: '', link: link + 'q' },
+  ], 'only real Drive folder links; no link, no entry');
+  assert.equal((await ask(await tok('vic', 'viewer'))).status, 403);
+  assert.equal((await ask('nope')).status, 401);
 });
