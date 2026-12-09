@@ -203,7 +203,7 @@ export function scheduleRows(project: Project, projectId: string, user: McpUser,
 }
 
 // ---- Job detail (get_job) ----
-const CUSTOM_FIELD_KEYS = ['customer', 'poNumber', 'location', 'jobType', 'timeframe', 'incentivePeriod', 'pm', 'foreman', 'members'];
+export const CUSTOM_FIELD_KEYS = ['customer', 'poNumber', 'location', 'jobType', 'jobFolder', 'bidHours', 'timeframe', 'incentivePeriod', 'pm', 'foreman', 'members'];
 
 export function jobDetail(job: Job, project: Project, projectId: string, commentLimit: number): AnyObj {
   const columns = columnsOf(project);
@@ -301,7 +301,7 @@ export function deriveColumnForTasks(tasks: AnyObj[], columns: AnyObj[], today: 
 
 // The checklist automation a card runs when it lands in a column
 // (runColumnEntryActions() + getChecklistForStageInProject()).
-function runColumnEntryActions(card: AnyObj, columns: AnyObj[]): void {
+export function runColumnEntryActions(card: AnyObj, columns: AnyObj[]): void {
   const col = columns.find((c) => c.id === card.column);
   if (!col || !col.autoAssignChecklist) return;
   const items: AnyObj[] = card.checklists[col.id] = card.checklists[col.id] || [];

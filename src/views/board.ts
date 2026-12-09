@@ -126,6 +126,10 @@ export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
   { key: 'poNumber', label: 'Job / P.O. Number', type: 'text' },
   { key: 'location', label: 'Location', type: 'text' },
   { key: 'jobType', label: 'Job Type', type: 'select' },
+  // The APS job system (Karl 2026-12-09): Claude fills these when a job is bid / sells
+  // (connector tool update_job); kept here so saving the job form keeps them.
+  { key: 'jobFolder', label: 'Job Folder', type: 'text' },
+  { key: 'bidHours', label: 'Bid Hours (Design / Cut / Panel)', type: 'text' },
   { key: 'timeframe', label: 'Timeframe', type: 'select' },
   { key: 'incentivePeriod', label: 'Incentive Period', type: 'select' },
   // Unlike every field above (one value each), a job can have any number of

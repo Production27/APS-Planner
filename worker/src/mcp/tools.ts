@@ -12,12 +12,12 @@
 //
 // Deliberately NOT here: deleting or archiving anything, users, roles,
 // backups, sign-in settings, project admin, maintenance, exports.
-import type { RoomState, Project, Job } from '../types.ts';
+import type { RoomState, Project, Job, BoardCard } from '../types.ts';
 import type { ApplyAsUserResult, McpMessage } from '../room-do.ts';
 import {
   ToolError, isRealDay, addDays, fmtRange, getProject, getJob, visibleProjectIds, isProjectArchived,
   scheduleRows, jobDetail, jobSpan, customerOf, findTask, cloneJob, taskPath, columnsOf, buildNewJob,
-  canEditAtLeast, isJobVisible, stageName,
+  canEditAtLeast, isJobVisible, stageName, primaryCard, findColumn, runColumnEntryActions,
 } from './schedule.ts';
 import type { McpUser, ScheduleRow, StageDates, JobUnit } from './schedule.ts';
 import { isSafeIdString } from '../room-state.ts';
@@ -250,6 +250,17 @@ function requireTask(job: Job, taskId: string): { unit: JobUnit; task: AnyObj } 
   if (!found) throw new ToolError('No task with id "' + taskId + '" in "' + job.name + '". Use get_job to see its task ids.');
   return found;
 }
+
+// Job details update_job may set (all stored on the job's main Board card, like the app's job form).
+const JOB_FIELDS: Array<{ key: string; label: string; max: number; select?: boolean }> = [
+  { key: 'poNumber', label: 'Job / P.O. Number', max: 100 },
+  { key: 'customer', label: 'Customer', max: 200, select: true },
+  { key: 'jobType', label: 'Job Type', max: 200, select: true },
+  { key: 'location', label: 'Location', max: 500 },
+  { key: 'timeframe', label: 'Timeframe', max: 200, select: true },
+  { key: 'jobFolder', label: 'Job Folder', max: 1000 },
+  { key: 'bidHours', label: 'Bid Hours (Design / Cut / Panel)', max: 100 },
+];
 
 // ---- The tools ----
 export const TOOLS: ToolDef[] = [
@@ -684,7 +695,386 @@ export const TOOLS: ToolDef[] = [
       return { text: 'Created. ' + summary + ' (jobId ' + job.id + ')', structured: { dryRun: false, saved: true, projectId, jobId: job.id, job: preview } };
     },
   },
+  // ---- The APS job system (Karl 2026-12-09: "I want Claude to be able to do every part") ----
+  {
+    name: 'update_job',
+    title: 'Change a job\'s details',
+    description: 'Changes a job\'s name and/or its job details: P.O. number, customer, job type, location, timeframe, job folder (where its files are) and bid hours (written "Design / Cut / Panel", e.g. "33 / 62 / 182"). Give only what changes; "" clears a detail. customer, job type and timeframe must be one of the project\'s choices. Use dryRun true first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: S.projectId, jobId: S.jobId,
+        name: { type: 'string', minLength: 1, maxLength: MAX_NAME, description: 'New job name.' },
+        fields: {
+          type: 'object', additionalProperties: false, description: 'Job details to set.',
+          properties: Object.fromEntries(JOB_FIELDS.map((f) => [f.key, { type: 'string', maxLength: f.max, description: f.label }])),
+        },
+        dryRun: S.dryRun, reason: S.reason,
+      },
+      required: ['projectId', 'jobId'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Change a job\'s details', ...WRITE(true) },
+    minTier: 'editor',
+    async run(ctx, args) {
+      const name = args.name === undefined ? '' : str(args, 'name', { required: true, max: MAX_NAME }).trim();
+      const fieldsIn = args.fields === undefined ? {} : args.fields;
+      if (!fieldsIn || typeof fieldsIn !== 'object' || Array.isArray(fieldsIn)) throw new ToolError('fields must be an object like {"poNumber": "APS2656"}.');
+      const wanted: Array<{ key: string; label: string; value: string }> = [];
+      Object.keys(fieldsIn).forEach((k) => {
+        const def = JOB_FIELDS.find((f) => f.key === k);
+        if (!def) throw new ToolError('"' + k + '" is not a job detail Claude can set. Use: ' + JOB_FIELDS.map((f) => f.key).join(', ') + '.');
+        wanted.push({ key: k, label: def.label, value: str(fieldsIn, k, { max: def.max }).trim() });
+      });
+      if (!name && !wanted.length) throw new ToolError('Give a new name and/or fields to change.');
+      return editCard(ctx, args, {
+        tier: 'editor',
+        edit(job, card, project) {
+          const changes: AnyObj[] = [];
+          let renamed = false;
+          if (name && name !== job.name) {
+            changes.push({ field: 'name', before: job.name, after: name });
+            job.name = name; card.title = name; renamed = true;
+          }
+          const cf: AnyObj = card.customFields = Object.assign({}, card.customFields || {});
+          const options = (project.fieldOptions || {}) as AnyObj;
+          wanted.forEach((w) => {
+            let v = w.value;
+            const def = JOB_FIELDS.find((f) => f.key === w.key)!;
+            if (v && def.select) {
+              const opts = Array.isArray(options[w.key]) ? (options[w.key] as unknown[]).filter((o): o is string => typeof o === 'string') : [];
+              const match = opts.find((o) => o.toLowerCase() === v.toLowerCase());
+              if (!match) throw new ToolError('"' + v + '" isn\'t one of this project\'s ' + def.label + ' choices' + (opts.length ? ' (' + opts.slice(0, 40).join(', ') + ')' : '') + '. Use an existing one, or add it in TeamSync first.');
+              v = match;
+            }
+            if (w.key === 'bidHours' && v && !/^\s*\d+(\.\d+)?\s*\/\s*\d+(\.\d+)?\s*\/\s*\d+(\.\d+)?\s*$/.test(v)) throw new ToolError('bidHours is written "Design / Cut / Panel", like "33 / 62 / 182".');
+            const before = typeof cf[w.key] === 'string' ? cf[w.key] : '';
+            if (before === v) return;
+            changes.push({ field: w.key, before, after: v });
+            cf[w.key] = v;
+          });
+          if (!changes.length) throw new ToolError('Nothing to change: "' + job.name + '" already has those details.');
+          const text = changes.map((c) => (c.field === 'name' ? 'name' : (JOB_FIELDS.find((f) => f.key === c.field) || { label: c.field }).label) + ': ' + (c.before || '(blank)') + ' → ' + (c.after || '(blank)')).join('; ');
+          return { job: renamed ? job : null, card, changes, activity: 'changed "' + job.name + '": ' + text, summary: 'On "' + job.name + '": ' + text + '.' };
+        },
+      });
+    },
+  },
+  {
+    name: 'move_job_stage',
+    title: 'Move a job to another Board stage',
+    description: 'Moves a job\'s Board card to another stage (Board column), e.g. from Bid to Sold, the same as dragging it on the Board. Stages that are on the schedule hold the card there for 24 hours before its dates take over again, like a drag; holding stages (Bid, Sold) keep it until a scheduled date arrives. Says which checklist items were still open on the stage it leaves. Use dryRun true first.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: S.projectId, jobId: S.jobId, stage: { type: 'string', minLength: 1, maxLength: 200, description: 'Stage (Board column) name, e.g. Sold.' }, dryRun: S.dryRun, reason: S.reason },
+      required: ['projectId', 'jobId', 'stage'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Move a job to another Board stage', ...WRITE(true) },
+    minTier: 'editor',
+    async run(ctx, args) {
+      const stage = str(args, 'stage', { required: true, max: 200 });
+      return editCard(ctx, args, {
+        tier: 'editor',
+        edit(job, card, project) {
+          const columns = columnsOf(project);
+          const col = findColumn(columns, stage);
+          if (!col) throw new ToolError('No stage named "' + stage + '". Stages in this project: ' + columns.map((c) => c.label).join(', ') + '.');
+          const from = columns.find((c) => c.id === card.column);
+          if (card.column === col.id) throw new ToolError('"' + job.name + '" is already in ' + col.label + '.');
+          const open = from ? checklistView(card, from).filter((i) => !i.done).map((i) => i.text) : [];
+          card.column = String(col.id);
+          card.columnEnteredAt = ctx.now();
+          if (!card.checklists || typeof card.checklists !== 'object') card.checklists = {};
+          runColumnEntryActions(card, columns);
+          if (col.hideFromSchedule) { card.manualColumn = null; card.manualColumnUntil = null; } else { card.manualColumn = String(col.id); card.manualColumnUntil = ctx.now() + 24 * 60 * 60 * 1000; }
+          const left = from ? String(from.label || '') : '';
+          return {
+            job: null, card,
+            changes: [{ stage: { before: left, after: String(col.label || '') }, openOnStageLeft: open }],
+            activity: 'moved "' + job.name + '" to "' + col.label + '"',
+            summary: '"' + job.name + '" moved ' + (left ? 'from ' + left + ' ' : '') + 'to ' + col.label + '.' + (open.length ? ' Still open on ' + left + ': ' + open.join('; ') + '.' : ''),
+          };
+        },
+      });
+    },
+  },
+  {
+    name: 'get_job_checklist',
+    title: 'Read a job\'s checklist',
+    description: 'Shows a job\'s checklist for one Board stage (default: the stage it is in now): each item, done or not, with its subitems. The stage\'s standard items show even before anyone ticks them, as in the app.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: S.projectId, jobId: S.jobId, stage: { type: 'string', maxLength: 200, description: 'Stage name; default the job\'s current stage.' } },
+      required: ['projectId', 'jobId'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Read a job\'s checklist', ...READ },
+    minTier: 'viewer',
+    async run(ctx, args) {
+      const state = await ctx.room.read();
+      const projectId = onlyProject(state, ctx.user, args);
+      const project = state.projects[projectId];
+      const job = getJob(project, ctx.user, id(args, 'jobId'));
+      const card = primaryCard(job, project);
+      if (!card) throw new ToolError('"' + job.name + '" has no Board card.');
+      const columns = columnsOf(project);
+      const stage = str(args, 'stage', { max: 200 });
+      const col = stage ? findColumn(columns, stage) : columns.find((c) => c.id === card.column);
+      if (!col) throw new ToolError(stage ? 'No stage named "' + stage + '". Stages: ' + columns.map((c) => c.label).join(', ') + '.' : '"' + job.name + '" is not on a stage.');
+      const items = checklistView(card, col);
+      const lines = items.map((i) => '- [' + (i.done ? 'x' : ' ') + '] ' + i.text + (i.subItems.length ? '\n' + i.subItems.map((s) => '    - [' + (s.done ? 'x' : ' ') + '] ' + s.text).join('\n') : ''));
+      const current = col.id === card.column;
+      return {
+        text: '"' + job.name + '", ' + col.label + ' checklist' + (current ? ' (its current stage)' : '') + ':\n' + (lines.length ? lines.join('\n') : '(empty)'),
+        structured: { projectId, jobId: job.id, stage: String(col.label || ''), current, items },
+      };
+    },
+  },
+  {
+    name: 'update_job_checklist',
+    title: 'Tick or add checklist items on a job',
+    description: 'Ticks, unticks or adds items on a job\'s checklist for one Board stage (default: its current stage). Name an item by its text (or its start, when that picks out one item). add: true puts a new item on this job only; note: text is added as a subitem under the item (e.g. what was done, a file name). Use dryRun true first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: S.projectId, jobId: S.jobId,
+        stage: { type: 'string', maxLength: 200, description: 'Stage name; default the job\'s current stage.' },
+        items: {
+          type: 'array', minItems: 1, maxItems: 30,
+          items: { type: 'object', properties: { item: { type: 'string', minLength: 1, maxLength: 300, description: 'Item text.' }, done: { type: 'boolean' }, add: { type: 'boolean', description: 'true = add this item if the checklist doesn\'t have it.' }, note: { type: 'string', maxLength: 300, description: 'Added as a ticked subitem.' } }, required: ['item'], additionalProperties: false },
+        },
+        dryRun: S.dryRun, reason: S.reason,
+      },
+      required: ['projectId', 'jobId', 'items'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Tick or add checklist items on a job', ...WRITE(false) },
+    minTier: 'editor',
+    async run(ctx, args) {
+      const stage = str(args, 'stage', { max: 200 });
+      if (!Array.isArray(args.items) || !args.items.length || args.items.length > 30) throw new ToolError('items must be a list of 1 to 30 { item, done?, add?, note? }.');
+      const asks = (args.items as AnyObj[]).map((it, i) => {
+        if (!it || typeof it !== 'object') throw new ToolError('items[' + i + '] must be { item, done?, add?, note? }.');
+        const text = str(it, 'item', { required: true, max: 300 }).replace(/\s+/g, ' ').trim();
+        if (!text) throw new ToolError('items[' + i + '].item is required.');
+        const done = it.done === undefined ? undefined : bool(it, 'done');
+        const note = str(it, 'note', { max: 300 }).replace(/\s+/g, ' ').trim();
+        return { text, done, add: bool(it, 'add'), note };
+      });
+      return editCard(ctx, args, {
+        tier: 'editor',
+        edit(job, card, project) {
+          const columns = columnsOf(project);
+          const col = stage ? findColumn(columns, stage) : columns.find((c) => c.id === card.column);
+          if (!col) throw new ToolError(stage ? 'No stage named "' + stage + '". Stages: ' + columns.map((c) => c.label).join(', ') + '.' : '"' + job.name + '" is not on a stage.');
+          if (!card.checklists || typeof card.checklists !== 'object') card.checklists = {};
+          const stored: AnyObj[] = card.checklists[col.id] = Array.isArray(card.checklists[col.id]) ? card.checklists[col.id].map((x: AnyObj) => Object.assign({}, x)) : [];
+          const templ = (Array.isArray(col.defaultChecklist) ? col.defaultChecklist : []).filter((d: AnyObj) => d && typeof d.text === 'string');
+          const changes: AnyObj[] = [];
+          asks.forEach((a) => {
+            const view = checklistView(card, col);
+            const low = a.text.toLowerCase();
+            let hit = view.find((v) => v.text.toLowerCase() === low);
+            if (!hit) {
+              const starts = view.filter((v) => v.text.toLowerCase().startsWith(low));
+              if (starts.length === 1) hit = starts[0];
+              else if (starts.length > 1 && !a.add) throw new ToolError('"' + a.text + '" matches ' + starts.length + ' items on the ' + col.label + ' checklist: ' + starts.map((s) => s.text).join('; ') + '. Name one.');
+            }
+            let item: AnyObj | undefined;
+            if (hit) {
+              item = stored.find((s) => String(s.id) === hit!.id && !s.removed);
+              if (!item) {                         // a standard item nobody has touched yet: make it this card's own
+                const d = templ.find((t: AnyObj) => String(t.id) === hit!.id);
+                item = { id: d ? d.id : ctx.newId(), text: hit.text, done: false, assignee: '' };
+                stored.push(item);
+              }
+            } else if (a.add) {
+              item = { id: ctx.newId(), text: a.text, done: false, assignee: '' };
+              stored.push(item);
+              changes.push({ item: a.text, added: true });
+            } else {
+              throw new ToolError('No item "' + a.text + '" on "' + job.name + '"\'s ' + col.label + ' checklist' + (view.length ? ' (it has: ' + view.map((v) => v.text).join('; ') + ')' : ' (it is empty)') + '. Use add: true to add it.');
+            }
+            if (a.done !== undefined && !!item.done !== a.done) { changes.push({ item: item.text, done: a.done }); item.done = a.done; }
+            if (a.note) {
+              item.subItems = Array.isArray(item.subItems) ? item.subItems.slice() : [];
+              item.subItems.push({ id: ctx.newId(), text: a.note, done: true });
+              changes.push({ item: item.text, note: a.note });
+            }
+          });
+          if (!changes.length) throw new ToolError('Nothing to change: those items are already that way.');
+          const said = changes.map((c) => (c.added ? 'added "' + c.item + '"' : c.note ? 'noted on "' + c.item + '": ' + c.note : (c.done ? 'ticked "' : 'unticked "') + c.item + '"')).join('; ');
+          return { job: null, card, changes, activity: 'updated the ' + col.label + ' checklist on "' + job.name + '": ' + said, summary: col.label + ' checklist on "' + job.name + '": ' + said + '.' };
+        },
+      });
+    },
+  },
+  {
+    name: 'set_stage_checklist',
+    title: 'Set a stage\'s standard checklist',
+    description: 'Sets the standard checklist of one Board stage: the items every job shows while it is in that stage (as Manage Column Checklist does in the app). Give the full list in order; items keep their ticks on jobs when their text is unchanged. Needs Project Admin. Use dryRun true first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: S.projectId,
+        stage: { type: 'string', minLength: 1, maxLength: 200, description: 'Stage (Board column) name.' },
+        items: { type: 'array', maxItems: 40, items: { type: 'string', minLength: 1, maxLength: 300 }, description: 'The full list, in order.' },
+        dryRun: S.dryRun, reason: S.reason,
+      },
+      required: ['projectId', 'stage', 'items'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Set a stage\'s standard checklist', ...WRITE(true) },
+    minTier: 'projectAdmin',
+    async run(ctx, args) {
+      if (!canEditAtLeast(ctx.user, 'projectAdmin')) throw roleError(ctx.user, 'projectAdmin');
+      const stage = str(args, 'stage', { required: true, max: 200 });
+      if (!Array.isArray(args.items) || args.items.length > 40) throw new ToolError('items must be a list of at most 40 texts.');
+      const texts = (args.items as unknown[]).map((t, i) => {
+        if (typeof t !== 'string' || !t.trim() || t.length > 300) throw new ToolError('items[' + i + '] must be text (1 to 300 characters).');
+        return t.replace(/\s+/g, ' ').trim();
+      });
+      const dryRun = bool(args, 'dryRun');
+      const reason = str(args, 'reason', { max: MAX_REASON }).replace(/\s+/g, ' ').trim();
+      if (!dryRun) await refuseDuringMaintenance(ctx);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const state = await ctx.room.read();
+        const projectId = onlyProject(state, ctx.user, args);
+        const project = state.projects[projectId];
+        if (isProjectArchived(project)) throw new ToolError('That project is archived.');
+        const columns = columnsOf(project);
+        const col = findColumn(columns, stage);
+        if (!col) throw new ToolError('No stage named "' + stage + '". Stages in this project: ' + columns.map((c) => c.label).join(', ') + '.');
+        const before = (Array.isArray(col.defaultChecklist) ? col.defaultChecklist : []).filter((d: AnyObj) => d && typeof d.text === 'string') as AnyObj[];
+        const list = texts.map((t) => { const old = before.find((d) => d.text.toLowerCase() === t.toLowerCase()); return { id: old ? old.id : 'cl-' + ctx.newId(), text: t }; });
+        const summary = col.label + ' standard checklist: ' + (list.length ? list.map((d) => d.text).join('; ') : '(none)') + (before.length ? ' (was: ' + before.map((d) => d.text).join('; ') + ')' : '') + '.';
+        if (dryRun) return { text: 'Preview only, nothing saved. ' + summary + '\nRun the same call with dryRun false to save it.', structured: { dryRun: true, saved: false, projectId, stage: col.label, items: list.map((d) => d.text) } };
+        const nextCols = columns.map((c) => (c.id === col.id ? Object.assign({}, c, { defaultChecklist: list }) : c));
+        const rev = ((project.fieldRevisions || {}) as AnyObj).boardColumns || 0;
+        const res = await sendWrite(ctx, [
+          { type: 'setBoardColumns', projectId, baseFieldRevision: rev, value: nextCols },
+          { type: 'logActivity', projectId, what: withReason('set the ' + col.label + ' standard checklist', reason) },
+        ]);
+        if (res.limited) throw new ToolError(LIMIT_MESSAGE);
+        const r = res.result;
+        if (r && r.rejected && r.rejected.reason === 'stale' && attempt === 0) continue;
+        if (!r || !r.ok || !r.changed) throw new ToolError(friendlyApplyError(r));
+        return { text: 'Saved. ' + summary, structured: { dryRun: false, saved: true, projectId, stage: col.label, items: list.map((d) => d.text) } };
+      }
+      throw new ToolError('Someone changed the Board columns at the same moment, twice. Nothing was saved; try again.');
+    },
+  },
+  {
+    name: 'add_field_choice',
+    title: 'Add a customer, job type or timeframe choice',
+    description: 'Adds a new choice to one of the project\'s pick lists (customer, jobType or timeframe), e.g. a new customer before creating their first job. Existing choices are kept. Needs Project Admin. Use dryRun true first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: S.projectId,
+        field: { type: 'string', enum: ['customer', 'jobType', 'timeframe'] },
+        value: { type: 'string', minLength: 1, maxLength: 200 },
+        dryRun: S.dryRun, reason: S.reason,
+      },
+      required: ['projectId', 'field', 'value'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Add a pick-list choice', ...WRITE(true) },
+    minTier: 'projectAdmin',
+    async run(ctx, args) {
+      if (!canEditAtLeast(ctx.user, 'projectAdmin')) throw roleError(ctx.user, 'projectAdmin');
+      const field = str(args, 'field', { required: true, max: 20 });
+      if (['customer', 'jobType', 'timeframe'].indexOf(field) === -1) throw new ToolError('field must be customer, jobType or timeframe.');
+      const value = str(args, 'value', { required: true, max: 200 }).replace(/\s+/g, ' ').trim();
+      if (!value) throw new ToolError('value is required.');
+      const dryRun = bool(args, 'dryRun');
+      const reason = str(args, 'reason', { max: MAX_REASON }).replace(/\s+/g, ' ').trim();
+      if (!dryRun) await refuseDuringMaintenance(ctx);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const state = await ctx.room.read();
+        const projectId = onlyProject(state, ctx.user, args);
+        const project = state.projects[projectId];
+        if (isProjectArchived(project)) throw new ToolError('That project is archived.');
+        const all = Object.assign({}, (project.fieldOptions || {}) as AnyObj);
+        const list = Array.isArray(all[field]) ? (all[field] as unknown[]).filter((o): o is string => typeof o === 'string') : [];
+        const have = list.find((o) => o.toLowerCase() === value.toLowerCase());
+        if (have) return { text: '"' + have + '" is already a ' + field + ' choice. Nothing changed.', structured: { dryRun, saved: false, projectId, field, value: have } };
+        const summary = 'Added "' + value + '" to the ' + field + ' choices.';
+        if (dryRun) return { text: 'Preview only, nothing saved. ' + summary, structured: { dryRun: true, saved: false, projectId, field, value } };
+        all[field] = list.concat([value]);
+        const rev = ((project.fieldRevisions || {}) as AnyObj).fieldOptions || 0;
+        const res = await sendWrite(ctx, [
+          { type: 'setFieldOptions', projectId, baseFieldRevision: rev, value: all },
+          { type: 'logActivity', projectId, what: withReason('added "' + value + '" to the ' + field + ' choices', reason) },
+        ]);
+        if (res.limited) throw new ToolError(LIMIT_MESSAGE);
+        const r = res.result;
+        if (r && r.rejected && r.rejected.reason === 'stale' && attempt === 0) continue;
+        if (!r || !r.ok || !r.changed) throw new ToolError(friendlyApplyError(r));
+        return { text: 'Saved. ' + summary, structured: { dryRun: false, saved: true, projectId, field, value } };
+      }
+      throw new ToolError('Someone changed the choices at the same moment, twice. Nothing was saved; try again.');
+    },
+  },
 ];
+
+
+
+interface ChecklistRow { id: string; text: string; done: boolean; subItems: Array<{ text: string; done: boolean }> }
+// A stage's checklist as the app shows it: the card's own items (not removed), then the stage's standard
+// items it hasn't got yet (getOpenChecklistItemsForCard() / getChecklistForStageInProject()).
+function checklistView(card: AnyObj, col: AnyObj): ChecklistRow[] {
+  const stored = (card.checklists && Array.isArray(card.checklists[col.id]) ? card.checklists[col.id] : []).filter((i: AnyObj) => i && typeof i.text === 'string');
+  const ids = stored.map((i: AnyObj) => String(i.id));
+  const templ = (Array.isArray(col.defaultChecklist) ? col.defaultChecklist : []).filter((d: AnyObj) => d && typeof d.text === 'string' && ids.indexOf(String(d.id)) === -1);
+  return stored.filter((i: AnyObj) => !i.removed).map((i: AnyObj) => ({
+    id: String(i.id), text: i.text, done: !!i.done,
+    subItems: (Array.isArray(i.subItems) ? i.subItems : []).filter((s: AnyObj) => s && typeof s.text === 'string').map((s: AnyObj) => ({ text: s.text, done: !!s.done })),
+  })).concat(templ.map((d: AnyObj) => ({ id: String(d.id), text: d.text, done: false, subItems: [] })));
+}
+
+// Like editJob, for changes on a job's main Board card (and, when renamed, the job itself).
+async function editCard(ctx: ToolContext, args: AnyObj, opts: { tier: string; edit: (job: Job, card: AnyObj, project: Project) => { job: Job | null; card: AnyObj; changes: AnyObj[]; activity: string; summary: string } }): Promise<ToolResult> {
+  if (!canEditAtLeast(ctx.user, opts.tier)) throw roleError(ctx.user, opts.tier);
+  const projectId = id(args, 'projectId');
+  const jobId = id(args, 'jobId');
+  const dryRun = bool(args, 'dryRun');
+  const reason = str(args, 'reason', { max: MAX_REASON }).replace(/\s+/g, ' ').trim();
+  if (!dryRun) await refuseDuringMaintenance(ctx);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const state = await ctx.room.read();
+    const project = getProject(state, ctx.user, projectId);
+    const job = getJob(project, ctx.user, jobId);
+    if (isProjectArchived(project)) throw new ToolError('That project is archived. Restore it in TeamSync before changing it.');
+    if (job.archived) throw new ToolError('"' + job.name + '" is archived. Restore it in TeamSync before changing it.');
+    const card = primaryCard(job, project);
+    if (!card) throw new ToolError('"' + job.name + '" has no Board card. Open it once in TeamSync so the app makes one.');
+    const out = opts.edit(cloneJob(job), JSON.parse(JSON.stringify(card)), project);
+    if (dryRun) return { text: 'Preview only, nothing saved. ' + out.summary + '\nRun the same call with dryRun false to save it.', structured: { dryRun: true, saved: false, projectId, jobId, changes: out.changes } };
+    const expect = { projectId, jobId, updatedAt: job.updatedAt || 0 };
+    out.card.updatedAt = Math.max(ctx.now(), (card.updatedAt || 0) + 1);
+    const msgs: McpMessage[] = [];
+    if (out.job) {
+      out.job.updatedAt = Math.max(ctx.now(), (job.updatedAt || 0) + 1);
+      msgs.push({ type: 'upsertJob', projectId, job: out.job, expect });
+      msgs.push({ type: 'upsertCard', projectId, card: out.card as BoardCard });
+    } else {
+      msgs.push({ type: 'upsertCard', projectId, card: out.card as BoardCard, expect });
+    }
+    msgs.push({ type: 'logActivity', projectId, what: withReason(out.activity, reason) });
+    const res = await sendWrite(ctx, msgs);
+    if (res.limited) throw new ToolError(LIMIT_MESSAGE);
+    const r = res.result;
+    if (r && r.rejected && r.rejected.reason === 'stale') {
+      if (attempt === 0) continue;
+      throw new ToolError('Someone else changed this job at the same moment, twice. Nothing was saved. Read it again with get_job and retry.');
+    }
+    if (!r || !r.ok || !r.changed) throw new ToolError(friendlyApplyError(r));
+    return { text: 'Saved. ' + out.summary + ' Anyone with TeamSync open sees it now.', structured: { dryRun: false, saved: true, projectId, jobId, changes: out.changes } };
+  }
+  throw new ToolError('Nothing was saved.');
+}
 
 export function findTool(name: string): ToolDef | undefined {
   return TOOLS.find((t) => t.name === name);

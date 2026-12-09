@@ -183,14 +183,14 @@ test('GET /mcp is 405 (no server-to-client stream); oversized bodies are refused
 test('tools/list: exactly the ten tools, each with a schema and annotations; reads are read-only, nothing is destructive', async () => {
   const r = await handleRpcMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, async () => ({}));
   const names = r.result.tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ['add_job_comment', 'bunk_plan', 'create_job', 'get_job', 'get_schedule', 'job_status', 'list_projects', 'search_jobs', 'set_task_notes', 'shift_tasks', 'update_task_dates']);
+  assert.deepEqual(names, ['add_field_choice', 'add_job_comment', 'bunk_plan', 'create_job', 'get_job', 'get_job_checklist', 'get_schedule', 'job_status', 'list_projects', 'move_job_stage', 'search_jobs', 'set_stage_checklist', 'set_task_notes', 'shift_tasks', 'update_job', 'update_job_checklist', 'update_task_dates']);
   for (const t of r.result.tools) {
     assert.equal(t.inputSchema.type, 'object', t.name);
     assert.equal(t.annotations.destructiveHint, false, t.name);
     assert.ok(t.description.length > 40, t.name);
   }
   const ro = r.result.tools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort();
-  assert.deepEqual(ro, ['bunk_plan', 'get_job', 'get_schedule', 'job_status', 'list_projects', 'search_jobs']);
+  assert.deepEqual(ro, ['bunk_plan', 'get_job', 'get_job_checklist', 'get_schedule', 'job_status', 'list_projects', 'search_jobs']);
   assert.ok(!names.some((n) => /delete|archive|user|role|backup|export|maintenance/.test(n)));
 });
 
@@ -744,7 +744,7 @@ test('mcp-read leaves out logo images and other heavy parts the connector never 
 });
 
 test('TOOLS is the single list the protocol serves', () => {
-  assert.equal(TOOLS.length, 11);
+  assert.equal(TOOLS.length, 17);
 });
 
 // ── Fixes from the review pass ──
@@ -860,4 +860,96 @@ test('"Delete all company data" also clears the connector\'s sign-in storage', a
   await usersKv.put(DELETION_KV_KEY, JSON.stringify({ requestedBy: 'karl', requestedAt: 1, executeAt: 2 }));
   assert.equal(await runDueDeletion(env, 3), true);
   assert.equal(env.OAUTH_KV._store.size, 0);
+});
+
+// ── The APS job system tools (2026-12-09) ──
+
+async function card(room, pid, id) {
+  return (await room.loadRoomState()).projects[pid].boardCards[id];
+}
+
+test('update_job sets the P.O. number, job folder and bid hours on the main card, and renames job + card', async () => {
+  const { env, room } = await setup();
+  const ed = ctxFor(env, 'ed');
+  const prev = await call(ed, 'update_job', { projectId: 'p1', jobId: 'members', fields: { poNumber: 'APS2656', bidHours: '33 / 62 / 182' }, dryRun: true });
+  assert.ok(!prev.isError, prev.text);
+  assert.equal((await card(room, 'p1', 'c2')).customFields.poNumber, undefined);
+  const r = await call(ed, 'update_job', { projectId: 'p1', jobId: 'members', name: '2656 - Members', fields: { poNumber: 'APS2656', jobFolder: 'G:/Jobs/2026/APS/2656 - Members', bidHours: '33 / 62 / 182', customer: 'acme homes' } });
+  assert.ok(!r.isError, r.text);
+  const c = await card(room, 'p1', 'c2');
+  assert.equal(c.customFields.poNumber, 'APS2656');
+  assert.equal(c.customFields.bidHours, '33 / 62 / 182');
+  assert.equal(c.customFields.customer, 'Acme Homes');
+  assert.deepEqual(c.customFields.members, ['ed', 'cora', 'vic']);
+  assert.equal(c.title, '2656 - Members');
+  assert.equal((await job(room, 'p1', 'members')).name, '2656 - Members');
+  const g = await call(ed, 'get_job', { projectId: 'p1', jobId: 'members' });
+  assert.match(JSON.stringify(g.structured), /33 \/ 62 \/ 182/);
+});
+
+test('update_job refuses unknown fields, bad bid hours, a customer not on the list, and viewers', async () => {
+  const { env } = await setup();
+  const ed = ctxFor(env, 'ed');
+  assert.match((await call(ed, 'update_job', { projectId: 'p1', jobId: 'members', fields: { members: 'x' } })).text, /not a job detail/);
+  assert.match((await call(ed, 'update_job', { projectId: 'p1', jobId: 'members', fields: { bidHours: 'lots' } })).text, /Design \/ Cut \/ Panel/);
+  assert.match((await call(ed, 'update_job', { projectId: 'p1', jobId: 'members', fields: { customer: 'Nobody' } })).text, /isn't one of/);
+  assert.ok((await call(ctxFor(env, 'vic'), 'update_job', { projectId: 'p1', jobId: 'members', fields: { poNumber: '1' } })).isError);
+});
+
+test('move_job_stage: to a holding stage without an override, to a scheduled stage with a 24 h override; runs the stage checklist automation', async () => {
+  const { env, room } = await setup();
+  const ed = ctxFor(env, 'ed');
+  let r = await call(ed, 'move_job_stage', { projectId: 'p1', jobId: 'members', stage: 'bid' });
+  assert.ok(!r.isError, r.text);
+  let c = await card(room, 'p1', 'c2');
+  assert.equal(c.column, 'bid');
+  assert.equal(c.manualColumn, null);
+  r = await call(ed, 'move_job_stage', { projectId: 'p1', jobId: 'members', stage: 'Panel' });
+  assert.ok(!r.isError, r.text);
+  c = await card(room, 'p1', 'c2');
+  assert.equal(c.column, 'panel');
+  assert.equal(c.manualColumn, 'panel');
+  assert.equal(c.manualColumnUntil, Date.UTC(2026, 10, 21, 12) + 24 * 3600 * 1000);
+  assert.deepEqual(c.checklists.panel.map((i) => [i.text, i.assignee]), [['Check lumber', 'karl']]);
+  r = await call(ed, 'move_job_stage', { projectId: 'p1', jobId: 'members', stage: 'Deliver' });
+  assert.match(r.text, /Still open on Panel: Check lumber/);
+  assert.match((await call(ed, 'move_job_stage', { projectId: 'p1', jobId: 'members', stage: 'Nowhere' })).text, /No stage named/);
+});
+
+test('job checklists: standard items show before they are ticked; tick by start of text, add, note; set_stage_checklist keeps ids', async () => {
+  const { env, room } = await setup();
+  const pam = ctxFor(env, 'pam');
+  const ed = ctxFor(env, 'ed');
+  assert.ok((await call(ed, 'set_stage_checklist', { projectId: 'p1', stage: 'Cut', items: ['x'] })).isError, 'editors cannot');
+  let r = await call(pam, 'set_stage_checklist', { projectId: 'p1', stage: 'Cut', items: ['Cut list printed', 'Saw files sent'] });
+  assert.ok(!r.isError, r.text);
+  const idsBefore = (await room.loadRoomState()).projects.p1.boardColumns.find((c) => c.id === 'cut').defaultChecklist.map((d) => d.id);
+  r = await call(ed, 'get_job_checklist', { projectId: 'p1', jobId: 'members' });
+  assert.match(r.text, /\[ \] Cut list printed/);
+  r = await call(ed, 'update_job_checklist', { projectId: 'p1', jobId: 'members', items: [{ item: 'cut list', done: true, note: 'printed 12/09' }, { item: 'Call the framer', add: true }] });
+  assert.ok(!r.isError, r.text);
+  const items = (await card(room, 'p1', 'c2')).checklists.cut;
+  assert.deepEqual(items.map((i) => [i.text, !!i.done]), [['Cut list printed', true], ['Call the framer', false]]);
+  assert.equal(items[0].id, idsBefore[0]);
+  assert.equal(items[0].subItems[0].text, 'printed 12/09');
+  r = await call(ed, 'get_job_checklist', { projectId: 'p1', jobId: 'members' });
+  assert.match(r.text, /\[x\] Cut list printed[\s\S]*\[ \] Call the framer[\s\S]*\[ \] Saw files sent/);
+  assert.match((await call(ed, 'update_job_checklist', { projectId: 'p1', jobId: 'members', items: [{ item: 'Nope' }] })).text, /No item "Nope"/);
+  r = await call(pam, 'set_stage_checklist', { projectId: 'p1', stage: 'Cut', items: ['Saw files sent', 'Cut list printed', 'Lumber pulled'] });
+  assert.ok(!r.isError, r.text);
+  const after = (await room.loadRoomState()).projects.p1.boardColumns.find((c) => c.id === 'cut').defaultChecklist;
+  assert.equal(after.find((d) => d.text === 'Cut list printed').id, idsBefore[0]);
+  assert.equal(after.length, 3);
+});
+
+test('add_field_choice adds a customer once (project admins only) and keeps the others', async () => {
+  const { env, room } = await setup();
+  assert.ok((await call(ctxFor(env, 'ed'), 'add_field_choice', { projectId: 'p1', field: 'customer', value: 'New Co' })).isError);
+  const pam = ctxFor(env, 'pam');
+  const r = await call(pam, 'add_field_choice', { projectId: 'p1', field: 'customer', value: 'New Co' });
+  assert.ok(!r.isError, r.text);
+  assert.deepEqual((await room.loadRoomState()).projects.p1.fieldOptions.customer, ['Smith, Inc.', 'Acme Homes', 'New Co']);
+  assert.match((await call(pam, 'add_field_choice', { projectId: 'p1', field: 'customer', value: 'new co' })).text, /already/);
+  const ok = await call(ctxFor(env, 'ed'), 'update_job', { projectId: 'p1', jobId: 'members', fields: { customer: 'New Co' } });
+  assert.ok(!ok.isError, ok.text);
 });
