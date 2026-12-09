@@ -90,7 +90,7 @@ export async function handleBunkOrganizerProxy(request: Request, env: Env, url: 
   out.headers.set('X-Content-Type-Options', 'nosniff');
   if (!out.headers.has('Cache-Control')) {
     // the program's own files (scripts, styles, icons) may be kept by the browser for 10 minutes; anything else is fresh
-    const file = request.method === 'GET' && res.status === 200 && /\.(js|css|svg|png|ico)$/.test(rest);
+    const file = request.method === 'GET' && res.status === 200 && !rest.startsWith('/api/') && /\.(js|css|svg|png|ico)$/.test(rest);
     out.headers.set('Cache-Control', file ? 'private, max-age=600' : 'no-store');
   }
   return out;
