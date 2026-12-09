@@ -284,8 +284,11 @@ test('Job Folder: the Jobs list menu opens the folder, or offers to link one', a
   const name = await page.evaluate((id) => jobs.find((j) => j.id === id).name, jobId);
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const card = page.locator('#jobList .job-card').filter({ has: page.locator('.job-card-title', { hasText: new RegExp('^' + esc + '$') }) }).first();
-  await card.locator('.job-card-menu-btn').click();
-  await expect(page.locator('.job-card-menu-item').first()).toHaveText('Link job folder…');
+  // the Jobs list slides open and re-renders; open the menu again if a re-render closed it
+  await expect(async () => {
+    if (!(await page.locator('.job-card-menu').count())) await card.locator('.job-card-menu-btn').click();
+    await expect(page.locator('.job-card-menu-item').first()).toHaveText('Link job folder…', { timeout: 1000 });
+  }).toPass();
   await page.locator('.job-card-menu-item').first().click();
   await expect(page.locator('#folderLinkModal')).toHaveClass(/show/);
   await page.locator('#folderLinkSearch').fill('highland');
@@ -294,8 +297,11 @@ test('Job Folder: the Jobs list menu opens the folder, or offers to link one', a
   expect(await savedFolder(page, jobId)).toBe('https://drive.google.com/drive/folders/1HighlandAbcdef');
 
   await page.route('https://drive.google.com/**', (route) => route.fulfill({ status: 200, body: 'drive' }));
-  await card.locator('.job-card-menu-btn').click();
-  await expect(page.locator('.job-card-menu-item').first()).toHaveText('Open job folder');
+  // the Jobs list slides open and re-renders; open the menu again if a re-render closed it
+  await expect(async () => {
+    if (!(await page.locator('.job-card-menu').count())) await card.locator('.job-card-menu-btn').click();
+    await expect(page.locator('.job-card-menu-item').first()).toHaveText('Open job folder', { timeout: 1000 });
+  }).toPass();
   const popup = page.waitForEvent('popup');
   await page.locator('.job-card-menu-item').first().click();
   expect((await popup).url()).toBe('https://drive.google.com/drive/folders/1HighlandAbcdef');
