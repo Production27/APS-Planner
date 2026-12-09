@@ -41,6 +41,10 @@ export interface JobCardProps {
   onActivate: () => void;
   onDuplicate: (e: Event) => void;
   onDelete: (e: Event) => void;
+  // The job's Drive folder (job-folder.ts): "Open job folder" in the menu; without one, editors get
+  // "Link job folder…" (opens the job and its folder picker).
+  folderLink?: string;
+  onLinkFolder?: (e: Event) => void;
 }
 
 function JobCard(p: JobCardProps) {
@@ -131,6 +135,12 @@ function openJobCardMenu(anchor: HTMLElement, p: JobCardProps): void {
     menu.appendChild(b);
     return b;
   };
+  if (p.folderLink) {
+    const link = p.folderLink;
+    addItem('Open job folder', '', () => { window.open(link, '_blank', 'noopener,noreferrer'); });
+  } else if (p.onLinkFolder) {
+    addItem('Link job folder…', '', p.onLinkFolder);
+  }
   addItem('Duplicate job', '', p.onDuplicate);
   const sep = document.createElement('div');
   sep.className = 'job-card-menu-sep';

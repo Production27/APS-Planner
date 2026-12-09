@@ -258,7 +258,7 @@ test('Job Folder: a pasted Drive link is used; something that isn\'t a web link 
   expect(await savedFolder(page, jobId)).toBe('https://drive.google.com/drive/folders/1PastedAbcdef');
 });
 
-test('Job Folder: a board card shows a folder icon that opens the folder, never the address', async ({ page }) => {
+test('Job Folder: board cards show no folder icon and never the address', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
@@ -271,7 +271,32 @@ test('Job Folder: a board card shows a folder icon that opens the folder, never 
     return String(card.id);
   });
   const el = page.locator('.board-card[data-id="' + cardId + '"]');
-  await expect(el.locator('a.board-card-folder')).toHaveAttribute('href', 'https://drive.google.com/drive/folders/1CardAbcdef');
+  await expect(el).toBeVisible();
+  await expect(el.locator('a')).toHaveCount(0);
   await expect(el).not.toContainText('drive.google.com');
   await expect(el).not.toContainText('Job Folder');
+});
+
+test('Job Folder: the Jobs list menu opens the folder, or offers to link one', async ({ page }) => {
+  const jobId = await openFirstJob(page);
+  await page.evaluate(() => cancelEdit());
+  await page.evaluate(() => toggleJobRail()); // the Jobs list is closed until opened
+  const name = await page.evaluate((id) => jobs.find((j) => j.id === id).name, jobId);
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const card = page.locator('#jobList .job-card').filter({ has: page.locator('.job-card-title', { hasText: new RegExp('^' + esc + '$') }) }).first();
+  await card.locator('.job-card-menu-btn').click();
+  await expect(page.locator('.job-card-menu-item').first()).toHaveText('Link job folder…');
+  await page.locator('.job-card-menu-item').first().click();
+  await expect(page.locator('#folderLinkModal')).toHaveClass(/show/);
+  await page.locator('#folderLinkSearch').fill('highland');
+  await page.locator('.folder-link-row').click();
+  await page.evaluate(() => flushAutoSaveJobForm());
+  expect(await savedFolder(page, jobId)).toBe('https://drive.google.com/drive/folders/1HighlandAbcdef');
+
+  await page.route('https://drive.google.com/**', (route) => route.fulfill({ status: 200, body: 'drive' }));
+  await card.locator('.job-card-menu-btn').click();
+  await expect(page.locator('.job-card-menu-item').first()).toHaveText('Open job folder');
+  const popup = page.waitForEvent('popup');
+  await page.locator('.job-card-menu-item').first().click();
+  expect((await popup).url()).toBe('https://drive.google.com/drive/folders/1HighlandAbcdef');
 });

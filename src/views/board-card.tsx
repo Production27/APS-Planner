@@ -26,7 +26,6 @@ const OVERRIDE_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" style="ve
 const DUE_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="5" width="18" height="16" rx="2" fill="#fff" stroke="#e53935" stroke-width="1.5"/><rect x="3" y="5" width="18" height="4" rx="2" fill="#e53935"/><rect x="6" y="13" width="3" height="3" fill="#e53935"/><rect x="10.5" y="13" width="3" height="3" fill="#e53935"/><rect x="15" y="13" width="3" height="3" fill="#e53935"/></svg>';
 const STALLED_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="13" r="8" fill="#fff" stroke="#e53935" stroke-width="1.5"/><path d="M12 9v4l3 2" stroke="#e53935" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const CHECKLIST_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const FOLDER_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px" xmlns="http://www.w3.org/2000/svg"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f5c04a" stroke="#d49a1f" stroke-width="1.2"/></svg>';
 const ATTACHMENT_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M8 12.5V7a4 4 0 018 0v9a2.5 2.5 0 01-5 0V8.5" stroke="#78909c" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
 
 function Icon({ svg }: { svg: string }) {
@@ -76,8 +75,6 @@ export interface BoardCardProps {
   stalledBadge: CardStalledBadge | null;
   checklistBadge: CardChecklistBadge | null;
   attachmentsLabel: string | null;
-  // The job's Drive folder (customFields.jobFolder): a small folder icon that opens it, never the address.
-  folderLink?: string;
   moveSelectOptions: { id: string; label: string }[];
   moveSelectValue: string;
   onMoveChange: (newColumnId: string) => void;
@@ -92,7 +89,7 @@ function BoardCard(p: BoardCardProps) {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); p.overrideBadge!.onClick(); }
   };
   const hasMeta = p.metaLines.length > 0;
-  const hasBadges = !!(p.dueBadge || p.stalledBadge || p.checklistBadge || p.attachmentsLabel || p.folderLink);
+  const hasBadges = !!(p.dueBadge || p.stalledBadge || p.checklistBadge || p.attachmentsLabel);
   return (
     <div
       class={'board-card' + (p.manualOverride ? ' manual-override' : '')}
@@ -142,18 +139,6 @@ function BoardCard(p: BoardCardProps) {
           ) : null}
           {p.attachmentsLabel ? (
             <span class="mini-badge"><Icon svg={ATTACHMENT_ICON} /> {p.attachmentsLabel}</span>
-          ) : null}
-          {p.folderLink ? (
-            <a
-              class="mini-badge board-card-folder"
-              href={p.folderLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Open the job folder"
-              aria-label={'Open the job folder for ' + (p.cardTitle || 'this job')}
-              draggable={false}
-              onClick={(e: MouseEvent) => e.stopPropagation()}
-            ><Icon svg={FOLDER_ICON} /></a>
           ) : null}
         </div>
       ) : null}

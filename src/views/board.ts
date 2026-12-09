@@ -59,7 +59,7 @@ import type { BoardCard, BoardColumn, WorkflowItem, Job, Task, Phase, CustomFiel
 import { findJob } from '../core/models';
 import { ensureJobTasksMatchColumns, setCardColumn, syncCardColumns } from '../core/jobs';
 import { escapeHtml } from '../utils/html';
-import { refreshFolderButtons, safeFolderLink } from './job-folder';
+import { refreshFolderButtons } from './job-folder';
 import { genId } from '../utils/id';
 import { createAutosaveController } from '../utils/autosave';
 import { tintedTextColor, JOB_NAME_CONTRAST, BOARD_COLORS, boardColumnColors } from '../utils/color';
@@ -1439,7 +1439,7 @@ function buildCardEl(card: BoardCard, stalledFloors?: Record<string, number>): H
   const cf = card.customFields || {};
   const cfLines: string[] = [];
   CUSTOM_FIELD_DEFS.forEach((def) => {
-    if (def.key === 'members' || def.type === 'link') return; // the folder is an icon below, never its address
+    if (def.key === 'members' || def.type === 'link') return; // the folder opens from the job window and the Jobs list menu
     let val = cf[def.key] as string;
     if (!val) return;
     if (def.type === 'user-select') val = displayNameForUsername(val);
@@ -1476,8 +1476,6 @@ function buildCardEl(card: BoardCard, stalledFloors?: Record<string, number>): H
   }
 
   const attachments = card.attachments || [];
-  const folderHref = safeFolderLink(cf.jobFolder);
-  if (folderHref) badges.push('<a class="mini-badge board-card-folder" href="' + escapeHtml(folderHref).replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" draggable="false" title="Open the job folder" onclick="event.stopPropagation()"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px" xmlns="http://www.w3.org/2000/svg"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f5c04a" stroke="#d49a1f" stroke-width="1.2"/></svg></a>');
   if (attachments.length) badges.push('<span class="mini-badge"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M8 12.5V7a4 4 0 018 0v9a2.5 2.5 0 01-5 0V8.5" stroke="#78909c" stroke-width="2" fill="none" stroke-linecap="round"/></svg> ' + attachments.length + '</span>');
 
   el.innerHTML = overrideBadge +
@@ -1561,7 +1559,7 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
   const cf = card.customFields || {};
   const metaLines: CardMetaLine[] = [];
   CUSTOM_FIELD_DEFS.forEach((def) => {
-    if (def.key === 'members' || def.type === 'link') return; // the folder is an icon (folderLink), never its address
+    if (def.key === 'members' || def.type === 'link') return; // the folder opens from the job window and the Jobs list menu
     let val = cf[def.key] as string;
     if (!val) return;
     if (def.type === 'user-select') val = displayNameForUsername(val);
@@ -1626,7 +1624,6 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
     stalledBadge,
     checklistBadge,
     attachmentsLabel: attachments.length ? String(attachments.length) : null,
-    folderLink: safeFolderLink(cf.jobFolder) || undefined,
     moveSelectOptions: BOARD_COLUMNS.map((col) => ({ id: col.id, label: col.label })),
     moveSelectValue: card.column,
     onMoveChange: (newColumnId: string) => moveCardToColumn(card.id, newColumnId),

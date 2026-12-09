@@ -22,6 +22,7 @@ import { renderBoard } from './board';
 import { getVisibleJobs, isJobFinished, ensureJobHasCards, syncCardColumns } from '../core/jobs';
 import { renderJobListInto, type JobCardProps, type JobBoardDotProps, type JobGroupProps } from './job-list-card';
 import { renderArchivedJobsListInto } from './job-list-archived';
+import { safeFolderLink, openFolderPicker } from './job-folder';
 
 // editJob()/cancelEdit() are already declared ambient (identically) by
 // gantt.ts/home.ts — not repeated here (TypeScript's ambient declaration
@@ -155,6 +156,8 @@ export function renderJobList(): void {
     }
 
     const comments = job.comments as any[] | undefined;
+    const primary = getPrimaryPhaseCard(job);
+    const folderLink = safeFolderLink(primary && primary.customFields ? primary.customFields.jobFolder : '');
     const groupKey = jobGroupKey(job);
     (cardsByGroup[groupKey] = cardsByGroup[groupKey] || []).push({
       jobKey: job.id,
@@ -177,6 +180,8 @@ export function renderJobList(): void {
       onActivate: function () { if (editingJobId === job.id) cancelEdit(); else editJob(job.id); },
       onDuplicate: function (e: Event) { duplicateJob(job.id, e); },
       onDelete: function (e: Event) { e.stopPropagation(); promptDeleteJob(job.id); },
+      folderLink: folderLink || undefined,
+      onLinkFolder: hasMinTier('editor') ? function () { if (editingJobId !== job.id) editJob(job.id); openFolderPicker('job'); } : undefined,
     });
   });
 
