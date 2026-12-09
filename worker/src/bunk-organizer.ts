@@ -15,12 +15,9 @@
 import { signRoomToken, verifyRoomToken } from './room-token.ts';
 import { resolveCaller, getUser } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
+import { timingSafeEqualStr } from './users.ts';
 
-declare global {
-  interface Env {
-    BUNK_ORGANIZER?: Fetcher;
-  }
-}
+// env.BUNK_ORGANIZER (the service binding) comes from wrangler.jsonc via `wrangler types`; missing = switched off.
 
 export const BO_MIN_ROLE = 'editor';
 const PASS_TTL_MS = 12 * 60 * 60 * 1000;
@@ -93,4 +90,20 @@ export async function handleBunkOrganizerProxy(request: Request, env: Env, url: 
   out.headers.set('X-Content-Type-Options', 'nosniff');
   if (!out.headers.has('Cache-Control')) out.headers.set('Cache-Control', 'no-store');
   return out;
+}
+
+// For checking it works without anyone's login: the office PC's hub key, a few read-only addresses only.
+//   GET /bo/probe?path=api/recent   Authorization: Bearer <HUB_SYNC_TOKEN>
+const PROBE_PATHS = ['api/ping', 'api/recent', 'api/version'];
+export async function handleBunkOrganizerProbe(request: Request, env: Env, url: URL): Promise<Response> {
+  const secret = env.HUB_SYNC_TOKEN || '';
+  const auth = request.headers.get('Authorization') || '';
+  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (!secret || secret.length < 32 || !given || !timingSafeEqualStr(given, secret)) return new Response('unauthorized', { status: 401 });
+  const path = url.searchParams.get('path') || '';
+  if (PROBE_PATHS.indexOf(path) === -1) return new Response('not allowed', { status: 400 });
+  if (!env.BUNK_ORGANIZER) return new Response('not switched on', { status: 503 });
+  const t = Date.now();
+  const res = await env.BUNK_ORGANIZER.fetch(new Request('http://bunk-organizer/' + path, { headers: { 'X-BO-User': 'probe' } }));
+  return new Response(await res.text(), { status: res.status, headers: { 'Content-Type': 'application/json', 'X-BO-Ms': String(Date.now() - t) } });
 }

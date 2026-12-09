@@ -37,6 +37,12 @@
   // assistant until an Anthropic key is added.
   "ai": { "binding": "AI" },
 
+  // The Bunk Organizer (repo Documents/bunk-organizer, cloud/): reached only through this Worker
+  // (worker/src/bunk-organizer.ts), after the sign-in check.
+  "services": [
+    { "binding": "BUNK_ORGANIZER", "service": "aps-bunk-organizer" }
+  ],
+
   "r2_buckets": [
     { "binding": "BACKUP_BUCKET", "bucket_name": "aps-planner-backups" }
   ],

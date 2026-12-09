@@ -75,3 +75,17 @@ test('/bo/s/: a forged, expired or other-purpose pass, or a person demoted since
   assert.equal((await call(env, path)).status, 403);
   assert.equal(seen.length, 0);
 });
+
+test('/bo/probe: only with the hub key, only a few read-only addresses', async () => {
+  const { env, seen } = await setup();
+  env.HUB_SYNC_TOKEN = 'h'.repeat(40);
+  const probe = (q, key) => call(env, '/bo/probe?path=' + q, { headers: key ? { Authorization: 'Bearer ' + key } : {} });
+  assert.equal((await probe('api/recent')).status, 401);
+  assert.equal((await probe('api/recent', 'x'.repeat(40))).status, 401);
+  assert.equal((await probe('api/organize', 'h'.repeat(40))).status, 400);
+  assert.equal((await probe('_store/manifest', 'h'.repeat(40))).status, 400);
+  const r = await probe('api/recent', 'h'.repeat(40));
+  assert.equal(r.status, 200);
+  assert.equal(seen[0].url, 'http://bunk-organizer/api/recent');
+  assert.equal(seen[0].method, 'GET');
+});

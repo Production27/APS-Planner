@@ -47,7 +47,7 @@ import { handleConnectedApps } from './mcp/connected-apps.ts';
 import { fetchWithConnector } from './mcp/oauth.ts';
 import { handleHubSync } from './hub.ts';
 import { handleAssistantChat, handleAssistantConfirm, handleAssistantProbe } from './assistant/chat.ts';
-import { handleBunkOrganizerOpen, handleBunkOrganizerProxy } from './bunk-organizer.ts';
+import { handleBunkOrganizerOpen, handleBunkOrganizerProxy, handleBunkOrganizerProbe } from './bunk-organizer.ts';
 export { ApsRoom } from './room-do.ts';
 
 // --- THE ROUTER --- every app route. The Worker's fetch (below) puts the
@@ -253,6 +253,9 @@ const router = {
     // for a link, then the page and its requests go through /bo/s/<pass>/.
     if (url.pathname === "/bo/open" && request.method === "POST") {
       return handleBunkOrganizerOpen(request, env, corsHeaders);
+    }
+    if (url.pathname === "/bo/probe" && request.method === "GET") {
+      return handleBunkOrganizerProbe(request, env, url);
     }
     if (url.pathname.startsWith("/bo/s/")) {
       return handleBunkOrganizerProxy(request, env, url);
