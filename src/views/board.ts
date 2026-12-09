@@ -128,7 +128,7 @@ export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
   { key: 'jobType', label: 'Job Type', type: 'select' },
   // The APS job system (Karl 2026-12-09): Claude fills these when a job is bid / sells
   // (connector tool update_job); kept here so saving the job form keeps them.
-  { key: 'jobFolder', label: 'Job Folder', type: 'text' },
+  { key: 'jobFolder', label: 'Job Folder', type: 'link', linkText: 'Open folder' },
   { key: 'bidHours', label: 'Bid Hours (Design / Cut / Panel)', type: 'text' },
   { key: 'timeframe', label: 'Timeframe', type: 'select' },
   { key: 'incentivePeriod', label: 'Incentive Period', type: 'select' },
@@ -1948,6 +1948,14 @@ function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: ()
         '</div>' +
       '</div>' +
     '</div>';
+  }
+  if (def.type === 'link') {
+    // A text box like any other (the job form saves it the same way), plus an Open link when it holds a web
+    // address (a Google Drive folder link). Only http(s) addresses become links.
+    const v = typeof val === 'string' ? val.trim() : '';
+    const href = /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : '';
+    return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><input type="text" data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '" value="' + escapeHtml(v) + '" placeholder="Paste a Drive folder link...">' +
+      (href ? '<a class="cf-link" href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(String(def.linkText || 'Open')) + ' ↗</a>' : '') + '</div>';
   }
   return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><input type="text" data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '" value="' + escapeHtml(val as string) + '" placeholder="Add ' + escapeHtml(def.label) + '..."></div>';
 }

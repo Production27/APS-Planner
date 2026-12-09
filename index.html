@@ -2135,6 +2135,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   .custom-fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3-5) var(--s-4); }
   .cf-field label { display: block; font-size: var(--t-2xs); font-weight: 700; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.3px; margin-bottom: var(--s-1); }
   .cf-field select, .cf-field input { width: 100%; padding: var(--s-1-75) var(--s-2-5); border: 1px solid var(--border); border-radius: 6px; font-size: var(--t-sm); font-family: inherit; background: white; outline: none; }
+  .cf-field .cf-link { display: inline-block; margin-top: var(--s-1); font-size: var(--t-sm); color: var(--primary); font-weight: 600; text-decoration: none; }
+  .cf-field .cf-link:hover { text-decoration: underline; }
   .cf-field select:focus, .cf-field input:focus { border-color: var(--primary-light); box-shadow: 0 0 0 2px rgba(57,73,171,0.1); }
   /* Members — a 'multiselect' custom field (see CUSTOM_FIELD_DEFS), rendered
      as checkboxes instead of a dropdown since more than one can be set.

@@ -176,3 +176,32 @@ test('Manage Fields: adding and removing an option updates fieldOptions and refr
   const afterRemove = await page.evaluate(() => fieldOptions.jobType);
   expect(afterRemove).not.toContain('Custom Deck Build');
 });
+
+test('Job Folder: a web address shows an Open folder link; plain text or an unsafe value shows none; the value still saves', async ({ page }) => {
+  await seedSession(page, { role: 'admin' });
+  await mockRoomWebSocket(page);
+  await page.goto(APP_URL);
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  const out = await page.evaluate(() => {
+    const def = { key: 'jobFolder', label: 'Job Folder', type: 'link', linkText: 'Open folder' };
+    const box = document.createElement('div');
+    box.innerHTML = renderFieldDefHtml(def, 'https://drive.google.com/drive/folders/1E9nGp', () => {}, '');
+    const a = box.querySelector('a.cf-link');
+    const plain = document.createElement('div');
+    plain.innerHTML = renderFieldDefHtml(def, 'G: Jobs 2026 folder', () => {}, '');
+    const bad = document.createElement('div');
+    bad.innerHTML = renderFieldDefHtml(def, 'javascript:alert(1)', () => {}, '');
+    return {
+      href: a && a.getAttribute('href'), target: a && a.getAttribute('target'), rel: a && a.getAttribute('rel'), text: a && a.textContent,
+      inputValue: box.querySelector('input[data-field="jobFolder"]').value,
+      plainLink: !!plain.querySelector('a'), badLink: !!bad.querySelector('a'),
+    };
+  });
+  expect(out.href).toBe('https://drive.google.com/drive/folders/1E9nGp');
+  expect(out.target).toBe('_blank');
+  expect(out.rel).toContain('noopener');
+  expect(out.text).toContain('Open folder');
+  expect(out.inputValue).toBe('https://drive.google.com/drive/folders/1E9nGp');
+  expect(out.plainLink).toBe(false);
+  expect(out.badLink).toBe(false);
+});
