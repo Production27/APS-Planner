@@ -240,3 +240,29 @@ test('bunk_plan: whole floor, one wall, one bunk, one truck, wrong floor, nothin
   r = await runTool(tool, ctx(env, 'viewer', 'vic'), { projectId: 'p1', jobId: 'hidden' });
   assert.ok(r.isError, 'visibility like the app');
 });
+
+test('plans from the Bunk Organizer inside TeamSync (R2) are matched to folders and win over older desktop saves', async () => {
+  const { mergeWebPlans, readWebPlans, WEB_PLAN_PREFIX } = await import('./hub.ts');
+  const files = new Map([
+    [WEB_PLAN_PREFIX + 'Highland3_2.json', JSON.stringify(Object.assign({}, PLAN, { updatedAt: '2026-12-09T09:00' }))],
+    [WEB_PLAN_PREFIX + 'Other_1.json', JSON.stringify(Object.assign({}, PLAN, { project: 'Weber', floor: '1', label: 'Weber 1st floor' }))],
+    [WEB_PLAN_PREFIX + 'broken.json', '{nope'],
+  ]);
+  const bucket = {
+    async list({ prefix }) { return { objects: [...files.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })), truncated: false }; },
+    async get(k) { return files.has(k) ? { text: async () => files.get(k) } : null; },
+  };
+  const web = await readWebPlans(bucket);
+  assert.equal(web.length, 2, 'the broken file is skipped');
+  assert.equal(await readWebPlans(undefined).then((x) => x.length), 0);
+  const garages = Object.assign({}, GARAGES_EMPTY, { design: [{ file: 'g.ehx', floor: '1', part: 'Ext', date: '2026-10-01' }] });
+  const [hl3, g, weber] = mergeWebPlans([HL3_PLAN, garages, WEBER], web);
+  assert.equal(hl3.bunkOrganizer.length, 1, 'the same job and floor: one plan');
+  assert.equal(hl3.bunkOrganizer[0].web, true);
+  assert.equal(hl3.bunkOrganizer[0].savedAt, '2026-12-09 09:00');
+  assert.equal(g.bunkOrganizer.length, 0, 'not on the garages folder');
+  assert.equal(weber.bunkOrganizer[0].plan.label, 'Weber 1st floor');
+  // a newer desktop save stays
+  const newer = Object.assign({}, HL3_PLAN, { bunkOrganizer: [Object.assign({}, HL3_PLAN.bunkOrganizer[0], { savedAt: '2026-12-10 08:00', plan: PLAN })] });
+  assert.equal(mergeWebPlans([newer], web)[0].bunkOrganizer[0].web, undefined);
+});

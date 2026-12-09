@@ -14,6 +14,7 @@ import type { McpUser } from './schedule.ts';
 import type { ToolContext, RoomGateway } from './tools.ts';
 import type { McpMessage } from '../room-do.ts';
 import type { HubSnapshot } from '../hub.ts';
+import { mergeWebPlans, readWebPlans } from '../hub.ts';
 
 type ConnectorCtx = ExecutionContext & { props?: unknown; auth?: { token?: string } };
 
@@ -69,7 +70,10 @@ export function toolContext(env: Env, user: McpUser, via = 'Claude'): ToolContex
     hub: async () => {
       const res = await getRoomStub(env).fetch('https://internal/internal/hub-read', { method: 'POST' });
       if (!res.ok) throw new Error('room hub-read answered ' + res.status);
-      return res.json() as Promise<HubSnapshot>;
+      const snap = await res.json() as HubSnapshot;
+      // plans saved in the Bunk Organizer inside TeamSync (R2) beside the office PC's scan
+      try { snap.jobs = mergeWebPlans(snap.jobs || [], await readWebPlans(env.BACKUP_BUCKET)); } catch (e) { console.error('web bunk plans:', e); }
+      return snap;
     },
     maintenance: () => getMaintenanceStatus(env),
     now: () => Date.now(),

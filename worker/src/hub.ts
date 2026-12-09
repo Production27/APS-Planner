@@ -51,7 +51,7 @@ export interface HubBunkPlan {
   yard: { placed: boolean; since: string; changed: boolean; columns: { name: string; piles: { name: string; type: string; bunks: number[] }[] }[] } | null;
   trucks: { hand: boolean; choice: string; yardChanged: boolean; loads: HubTruck[]; notOnTruck: number[] } | null;
 }
-export interface HubBunkSave { project: string; floor: string; bunks: number | null; walls: number | null; savedAt: string; plan?: HubBunkPlan }
+export interface HubBunkSave { project: string; floor: string; bunks: number | null; walls: number | null; savedAt: string; plan?: HubBunkPlan; web?: boolean }
 export interface HubJob {
   id: string; po: string; name: string; customer: string; year: number; folder: string; building: string;
   design: HubFile[]; stacking: HubFile[]; built: HubBuilt[]; deliveries: HubFile[];
@@ -449,6 +449,57 @@ export function bunkPlanText(name: string, saves: HubBunkSave[], ask: BunkAsk): 
     if (p.precut.length) out.push('Precut parts (not in bunks): ' + p.precut.join(', '));
   });
   return out.join('\n');
+}
+
+// ---- Plans from the Bunk Organizer inside TeamSync ----
+// The web copy (bunk-organizer cloud/) writes the same summaries into R2 (BACKUP_BUCKET,
+// bunk-organizer/saved_jobs/_hub/<job>_<floor>.json) and copies them out within a minute. They are
+// matched to job folders the way the office PC's scan matches desktop saves (every word of the save's
+// name in the folder's name; a garage / shed folder only when the save says so) and win over a
+// desktop save of the same name and floor, unless the desktop one is newer.
+export const WEB_PLAN_PREFIX = 'bunk-organizer/saved_jobs/_hub/';
+const SIDE = new Set(['garage', 'garages', 'shed', 'sheds', 'carport', 'carports']);
+
+export async function readWebPlans(bucket: R2Bucket | undefined): Promise<HubBunkSave[]> {
+  if (!bucket) return [];
+  const out: HubBunkSave[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ prefix: WEB_PLAN_PREFIX, cursor });
+    for (const o of page.objects.slice(0, 200)) {
+      if (!/\.json$/.test(o.key)) continue;
+      const obj = await bucket.get(o.key);
+      if (!obj) continue;
+      let raw: AnyObj;
+      try { raw = JSON.parse(await obj.text()); } catch (e) { continue; }
+      const plan = cleanBunkPlan(raw);
+      if (!plan) continue;
+      out.push({ project: s(raw.project), floor: s(raw.floor, 40), bunks: plan.bunks.length, walls: null, savedAt: plan.updatedAt.replace('T', ' '), plan, web: true });
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor && out.length < 200);
+  return out;
+}
+
+export function mergeWebPlans(jobs: HubJob[], web: HubBunkSave[]): HubJob[] {
+  if (!web.length) return jobs;
+  return jobs.map((h) => {
+    const jw = new Set(words(h.name));
+    const mine = web.filter((b) => {
+      const bw = words(b.project);
+      if (!bw.length || !bw.every((w) => jw.has(w))) return false;
+      return !Array.from(jw).some((w) => SIDE.has(w) && bw.indexOf(w) === -1);
+    });
+    if (!mine.length) return h;
+    const key = (b: HubBunkSave) => words(b.project).join(' ') + '|' + (b.floor || '');
+    const merged = (h.bunkOrganizer || []).slice();
+    mine.forEach((b) => {
+      const i = merged.findIndex((x) => key(x) === key(b));
+      if (i === -1) merged.push(b);
+      else if (!merged[i].plan || (b.savedAt || '') >= (merged[i].savedAt || '')) merged[i] = b;
+    });
+    return Object.assign({}, h, { bunkOrganizer: merged });
+  });
 }
 
 export function jobStatusText(job: Job, project: Project, matches: HubJob[], meta: HubMeta | null, today: string): string {
