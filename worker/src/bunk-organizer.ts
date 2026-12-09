@@ -99,7 +99,7 @@ export async function handleBunkOrganizerProxy(request: Request, env: Env, url: 
 // For checking it works without anyone's login: the office PC's hub key, a few read-only addresses only.
 //   GET /bo/probe?path=api/recent   Authorization: Bearer <HUB_SYNC_TOKEN>
 // __sync = copy changed saved jobs out to lasting storage now (__sync-full: every file), with a report.
-const PROBE_PATHS: Record<string, string> = { 'api/ping': 'api/ping', 'api/recent': 'api/recent', 'api/version': 'api/version', '__sync': '__sync', '__sync-full': '__sync?full=1' };
+const PROBE_PATHS: Record<string, string> = { 'api/ping': 'api/ping', 'api/recent': 'api/recent', 'api/version': 'api/version', '__sync': '__sync', '__sync-full': '__sync?full=1', 'api/reopen': 'api/reopen', 'api/status': 'api/status' };
 export async function handleBunkOrganizerProbe(request: Request, env: Env, url: URL): Promise<Response> {
   const secret = env.HUB_SYNC_TOKEN || '';
   const auth = request.headers.get('Authorization') || '';
@@ -109,6 +109,11 @@ export async function handleBunkOrganizerProbe(request: Request, env: Env, url: 
   if (!Object.prototype.hasOwnProperty.call(PROBE_PATHS, path)) return new Response('not allowed', { status: 400 });
   if (!env.BUNK_ORGANIZER) return new Response('not switched on', { status: 503 });
   const t = Date.now();
-  const res = await env.BUNK_ORGANIZER.fetch(new Request('http://bunk-organizer/' + PROBE_PATHS[path], { headers: { 'X-BO-User': 'probe' } }));
+  let target = 'http://bunk-organizer/' + PROBE_PATHS[path];
+  let init: RequestInit = { headers: { 'X-BO-User': 'probe' } };
+  // opening a saved job and reading its status (with its saved file) change nothing in it
+  if (path === 'api/reopen') init = { method: 'POST', headers: { 'X-BO-User': 'probe', 'Content-Type': 'application/json' }, body: JSON.stringify({ key: url.searchParams.get('key') || '' }) };
+  if (path === 'api/status') target += '?job=' + encodeURIComponent(url.searchParams.get('job') || '');
+  const res = await env.BUNK_ORGANIZER.fetch(new Request(target, init));
   return new Response(await res.text(), { status: res.status, headers: { 'Content-Type': 'application/json', 'X-BO-Ms': String(Date.now() - t) } });
 }
