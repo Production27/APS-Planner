@@ -258,7 +258,7 @@ test('Job Folder: a pasted Drive link is used; something that isn\'t a web link 
   expect(await savedFolder(page, jobId)).toBe('https://drive.google.com/drive/folders/1PastedAbcdef');
 });
 
-test('Job Folder: board cards show no folder icon and never the address', async ({ page }) => {
+test('Job Folder: a board card shows a folder icon that opens the folder, never the address', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
@@ -271,8 +271,7 @@ test('Job Folder: board cards show no folder icon and never the address', async 
     return String(card.id);
   });
   const el = page.locator('.board-card[data-id="' + cardId + '"]');
-  await expect(el).toBeVisible();
-  await expect(el.locator('a')).toHaveCount(0);
+  await expect(el.locator('a.board-card-folder')).toHaveAttribute('href', 'https://drive.google.com/drive/folders/1CardAbcdef');
   await expect(el).not.toContainText('drive.google.com');
   await expect(el).not.toContainText('Job Folder');
 });
@@ -305,4 +304,15 @@ test('Job Folder: the Jobs list menu opens the folder, or offers to link one', a
   const popup = page.waitForEvent('popup');
   await page.locator('.job-card-menu-item').first().click();
   expect((await popup).url()).toBe('https://drive.google.com/drive/folders/1HighlandAbcdef');
+});
+
+test('Job Folder: the card window has only the folder button; the job window has the link button beside its title', async ({ page }) => {
+  await openFirstJob(page);
+  expect(await page.evaluate(() => {
+    const t = document.getElementById('formTitle');
+    return t.nextElementSibling && t.nextElementSibling.id;
+  })).toBe('jobFolderLinkBtn');
+  expect(await page.evaluate(() => !!document.querySelector('.title-actions #duplicateJobBtn + #jobFolderOpenBtn'))).toBe(true);
+  await expect(page.locator('#cardFolderLinkBtn')).toHaveCount(0);
+  await expect(page.locator('#cardFolderOpenBtn')).toHaveCount(1);
 });
