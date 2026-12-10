@@ -32,13 +32,17 @@ function seed() {
           hours: { id: 'hours', name: 'Hours House', archived: false, updatedAt: 1, tasks: [t('h1', 'design', '2026-12-01', '2026-12-05'), t('h2', 'panel', '2026-12-07', '2026-12-12')] },
           old: { id: 'old', name: 'Old Job', archived: false, updatedAt: 1, tasks: [t('o1', 'deliver', '2026-10-01', '2026-10-01')] },
           done: { id: 'done', name: 'Done Job', archived: false, updatedAt: 1, tasks: [t('x1', 'deliver', '2026-12-05', '2026-12-05')] },
+          stale: { id: 'stale', name: 'Stale Bid', archived: false, updatedAt: 1, tasks: [] },
+          fresh: { id: 'fresh', name: 'Fresh Sale', archived: false, updatedAt: 1, tasks: [] },
           gone: { id: 'gone', name: 'Archived Job', archived: true, updatedAt: 1, tasks: [t('a1', 'cut', '2026-12-08', '2026-12-09')] },
         },
         boardCards: {
           c1: { id: 'c1', jobId: 'garage', phaseId: null, column: 'design', columnEnteredAt: NOW - 5 * 86400000, due: '2026-12-01', customFields: { customer: 'Bludorn Builders', poNumber: 'APS2700' },
-            checklists: { sold: [{ id: 's1', text: 'Bid hours entered', done: false }], design: [{ id: 'd1', text: 'Panel review', done: false, subItems: [{ id: 'n', text: '2 questions, Dec 7', done: true }] }] } },
+            checklists: { sold: [{ id: 's1', text: 'Bid hours entered', done: false }, { id: 's2', text: 'P.O. assigned', done: true }], design: [{ id: 'd1', text: 'Panel review', done: false, subItems: [{ id: 'n', text: '2 questions, Dec 7', done: true }] }] } },
           c2: { id: 'c2', jobId: 'hours', phaseId: null, column: 'panel', customFields: { poNumber: '2701', bidHours: '10 / 10 / 40' } },
           c3: { id: 'c3', jobId: 'old', phaseId: null, column: 'deliver', customFields: {} },
+          c6: { id: 'c6', jobId: 'stale', phaseId: null, column: 'sold', columnEnteredAt: NOW - 90 * 86400000, customFields: {} },
+          c7: { id: 'c7', jobId: 'fresh', phaseId: null, column: 'sold', columnEnteredAt: NOW - 3 * 86400000, customFields: {}, checklists: { sold: [{ id: 's1', text: 'Bid hours entered', done: false }] } },
           c4: { id: 'c4', jobId: 'done', phaseId: null, column: 'done', customFields: {} },
           c5: { id: 'c5', jobId: 'gone', phaseId: null, column: 'cut', customFields: {} },
         },
@@ -132,7 +136,9 @@ test('report_facts: every open job with schedule, checklist, hours, folder facts
   assert.match(hours, /design hours are over the bid: 15 worked, 10 bid/);
   assert.doesNotMatch(hours, /cut hours are over/, '9 of 10 is inside the bid');
   assert.match(hours, /NEW since Dec 5: design files saved: HH1\.ehx Dec 7/);
-  assert.match(text, /Quiet jobs .*: Done Job, Complete; Old Job, Deliver/);
+  assert.match(text, /Quiet jobs .*: Done Job, Complete; Old Job, Deliver; Stale Bid, Sold/);
+  assert.match(text, /## Fresh Sale, no P\.O\. — stage: Sold for 3 days/);
+  assert.match(text, /Open on the Sold checklist: Bid hours entered/);
   assert.doesNotMatch(text, /Archived Job/);
   assert.doesNotMatch(text, /## Old Job/);
   assert.ok(text.indexOf('## Garage') < text.indexOf('## Hours House'), 'the job with more flags comes first');

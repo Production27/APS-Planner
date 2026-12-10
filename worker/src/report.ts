@@ -134,6 +134,7 @@ export async function handleHubReport(request: Request, env: Env, cors: Record<s
 const QUIET_AFTER_DAYS = 21;       // a job whose last date is older than this, with nothing new, is listed in one line
 const NEW_WITHIN_DAYS = 3;         // "new" folder facts and comments
 const SOON_DAYS = 7;
+const WAITING_DAYS = 30;        // an undated job (bid, sold) stays in the facts this long after entering its stage
 
 function isFinishedCol(col: AnyObj | undefined): boolean {
   if (!col) return false;
@@ -234,8 +235,11 @@ function jobFacts(job: Job, project: Project, projectId: string, hub: HubJob[], 
     else if ((Array.isArray(col.defaultChecklist) && col.defaultChecklist.length) || (card.checklists && card.checklists[col.id])) lines.push(stage + ' checklist: all ticked');
     // items left open on stages the job has already passed
     const at = columns.indexOf(col);
+    // (only where the list was in use on this job: something on it is ticked; a list nobody ever
+    // touched, like on jobs older than the checklists, says nothing)
     columns.slice(0, at).forEach((c) => {
       if (!card.checklists || !Array.isArray(card.checklists[c.id])) return;
+      if (!card.checklists[c.id].some((i: AnyObj) => i && !i.removed && i.done)) return;
       const left = openChecklist(card, c);
       if (left.length) flags.push('left open on the ' + c.label + ' checklist: ' + left.join('; '));
     });
@@ -265,7 +269,7 @@ function jobFacts(job: Job, project: Project, projectId: string, hub: HubJob[], 
   }
 
   const comments = (Array.isArray(job.comments) ? job.comments as AnyObj[] : []).filter((c) => c && typeof c.when === 'number' && c.when >= now - NEW_WITHIN_DAYS * 86400000);
-  comments.slice(-4).forEach((c) => lines.push('Comment ' + fmtDay(shopDay(c.when)) + ' by ' + txt(c.author, 60) + ': ' + txt(c.text, 500)));
+  comments.slice(-3).forEach((c) => lines.push('Comment ' + fmtDay(shopDay(c.when)) + ' by ' + txt(c.author, 60) + ': ' + txt(c.text, 1200)));
 
   // ---- Flags: the crisp ones only; judgement is Claude's ----
   const hasDesign = folders.some((h) => h.design.length);
@@ -282,8 +286,9 @@ function jobFacts(job: Job, project: Project, projectId: string, hub: HubJob[], 
 
   const newest = folders.map(newestHubDate).sort().pop() || '';
   const quietLine = addDays(today, -QUIET_AFTER_DAYS);
-  const undated = !lastDate;
-  const live = !isFinishedCol(col) && (undated || lastDate >= quietLine || newest >= addDays(today, -14) || comments.length > 0);
+  // A job with no dates (a bid, a sold job waiting) counts while it is fresh in its stage.
+  const waiting = !lastDate && (daysIn === null || daysIn <= WAITING_DAYS);
+  const live = !isFinishedCol(col) && (waiting || lastDate >= quietLine || newest >= addDays(today, -14) || comments.length > 0);
   return { live, lines, name: name + (po ? ' (' + po + ')' : '') + (stage ? ', ' + stage : ''), flags: flags.length };
 }
 
@@ -308,7 +313,7 @@ export function reportFactsText(state: RoomState, user: McpUser, hub: HubSnapsho
     live.sort((a, b) => b.flags - a.flags || a.name.localeCompare(b.name));
     live.forEach((f) => { out.push('', ...f.lines); });
     liveCount += live.length;
-    if (quiet.length) out.push('', 'Quiet jobs (finished stage, or last date over ' + QUIET_AFTER_DAYS + ' days ago with nothing new; not looked at further): ' + quiet.sort().join('; '));
+    if (quiet.length) out.push('', 'Quiet jobs (finished stage, last date over ' + QUIET_AFTER_DAYS + ' days ago with nothing new, or no dates and over ' + WAITING_DAYS + ' days in the same stage; not looked at further): ' + quiet.sort().join('; '));
   });
   if (!liveCount) out.push('', 'No open jobs.');
   if (last) out.push('', '# The last report, for comparison (say what changed; do not repeat an item word for word unless it is still waiting)', reportText(last));

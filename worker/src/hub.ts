@@ -279,7 +279,7 @@ function hasFacts(h: HubJob): boolean {
 }
 
 // A folder belongs to the job when its PO is on the job's card (P.O.
-// number), or when the customer matches and every word of the job's name
+// number); with no PO match, when the customer matches and every word of the job's name
 // (numbers aside) is in the folder's name. A folder with nothing in it is
 // shown only if it has a PO (a real job not designed yet); empty folders
 // without one are left out.
@@ -291,8 +291,9 @@ export function hubJobsFor(job: Job, project: Project, hub: HubJob[]): HubJob[] 
   });
   const nameWords = words(String(job.name || '').replace(/\([^)]*\)/g, ' ')).filter((w) => !/^\d+$/.test(w));
   const cust = norm(customerOf(job, project));
-  const out = hub.filter((h) => {
-    if (h.po && pos.has(h.po)) return true;
+  // A job that names its P.O. gets exactly those folders; the name is only a fallback.
+  const byPo = hub.filter((h) => h.po && pos.has(h.po));
+  const out = byPo.length ? byPo : hub.filter((h) => {
     if (!nameWords.length || (!hasFacts(h) && !h.po)) return false;
     if (cust && norm(h.customer) !== cust) return false;
     const hw = new Set(words(h.name));
