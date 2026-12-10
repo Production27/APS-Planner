@@ -586,6 +586,6 @@ export function jobStatusText(job: Job, project: Project, matches: HubJob[], met
   lines.push('');
   const bid = bidHoursOf(job, project);
   if (bid) lines.push('Bid hours (Design / Cut / Panel): ' + bid + '. Compare with the real hours above; the real hours are only as fresh as their "through" date.');
-  lines.push('Not tracked yet: saw cut progress. Delivery-ticket and sheet dates are the day the file was saved to the drive.');
+  lines.push('Cut lines come from the saws after each run; a file with no cut line was not run on a saw in the last 45 days. Delivery-ticket and sheet dates are the day the file was saved to the drive.');
   return lines.join('\n');
 }

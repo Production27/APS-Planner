@@ -72,13 +72,14 @@ export async function readSaws(storage: KvStorage): Promise<SawRow[]> {
 // A saw job belongs to the job folder that holds the design file of the same
 // name ("HL32IntNB" <- "HL32IntNB.ehx"). When a saw has the same file in two
 // batches, the one with the newest cut (then the newest save) counts.
-const stem = (file: string) => file.replace(/^.*[\\/]/, '').replace(/\.ehx$/i, '').trim().toLowerCase();
+// A file downloaded twice reaches the saw as "Howard_Lake3Ext (1)": the " (1)" is not part of the name.
+const stem = (file: string) => file.replace(/^.*[\\/]/, '').replace(/\.ehx$/i, '').replace(/\s*\(\d+\)\s*$/, '').trim().toLowerCase();
 export function attachCuts(jobs: HubJob[], saws: SawRow[]): void {
   const byName = new Map<string, HubCut[]>();
   saws.forEach((row) => {
     const newest = new Map<string, SawJob>();
     row.jobs.forEach((j) => {
-      const k = j.job.toLowerCase(), have = newest.get(k);
+      const k = stem(j.job), have = newest.get(k);
       if (!have || (j.last || j.savedAt) > (have.last || have.savedAt)) newest.set(k, j);
     });
     newest.forEach((j, k) => { byName.set(k, (byName.get(k) || []).concat([Object.assign({ saw: row.saw }, j)])); });
@@ -102,7 +103,25 @@ function clock(t: string): string {
   const h = Number(t.slice(11, 13)), m = t.slice(14, 16);
   return fmtDay(t.slice(0, 10)) + ' ' + ((h % 12) || 12) + ':' + m + (h < 12 ? ' AM' : ' PM');
 }
+// The same file loaded on two saws: each saw counts only its own cuts and the saws never cut the
+// same pieces (Karl, 2026-12-10), so the two add up against the one piece total.
+export function cutTotals(cuts: HubCut[]): string[] {
+  const by = new Map<string, HubCut[]>();
+  cuts.forEach((c) => { const k = stem(c.job); by.set(k, (by.get(k) || []).concat([c])); });
+  const out: string[] = [];
+  Array.from(by.values()).filter((g) => g.length > 1).sort((a, b) => a[0].job.localeCompare(b[0].job)).forEach((g) => {
+    const pieces = Math.max(...g.map((c) => c.pieces));
+    const cut = Math.min(g.reduce((s, c) => s + c.cut, 0), pieces);
+    if (g.filter((c) => c.cut > 0).length < 2) return;
+    const n = (v: number) => v.toLocaleString('en-US');
+    out.push('  - Cut on both saws together, ' + g[0].job + ': ' + n(cut) + ' of ' + n(pieces) + ' pieces (' + Math.floor((cut / pieces) * 100) + '%)');
+  });
+  return out;
+}
 export function cutLines(cuts: HubCut[]): string[] {
+  return cutLinesEach(cuts).concat(cutTotals(cuts));
+}
+function cutLinesEach(cuts: HubCut[]): string[] {
   return cuts.slice().sort((a, b) => a.job.localeCompare(b.job) || a.saw.localeCompare(b.saw)).map((c) => {
     const n = (v: number) => v.toLocaleString('en-US');
     const pct = Math.floor((c.cut / c.pieces) * 100);
@@ -111,6 +130,20 @@ export function cutLines(cuts: HubCut[]): string[] {
     if (c.cut >= c.pieces) return '  - Cut on ' + c.saw + ', ' + c.job + ': all ' + n(c.pieces) + ' pieces cut, finished ' + clock(c.last);
     return '  - Cut on ' + c.saw + ', ' + c.job + ': ' + n(c.cut) + ' of ' + n(c.pieces) + ' pieces (' + pct + '%)' + panels + ', last cut ' + clock(c.last);
   });
+}
+
+// ---- GET /hub/saw (office PC, Bearer HUB_SYNC_TOKEN) ----
+// Everything the saws last sent, as sent: for finding saw jobs that matched no job folder.
+export async function handleSawList(request: Request, env: Env): Promise<Response> {
+  const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+  const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
+  const auth = request.headers.get('Authorization') || '';
+  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (!secret || secret.length < 32) return json({ error: 'hub sync is not set up' }, 503);
+  if (!given || !timingSafeEqualStr(given, secret)) return json({ error: 'unauthorized' }, 401);
+  const res = await getRoomStub(env).fetch('https://internal/internal/saw-list');
+  if (!res.ok) return json({ error: 'not read' }, 500);
+  return json(await res.json(), 200);
 }
 
 // ---- POST /hub/saw ----

@@ -15,7 +15,7 @@ import type { HubJob } from './hub.ts';
 import { writeReport, readReport } from './report.ts';
 import type { DailyReport } from './report.ts';
 import { putMail, listMail, doneMail } from './claude-mail.ts';
-import { writeSaw } from './saw.ts';
+import { writeSaw, readSaws } from './saw.ts';
 import type { SawJob } from './saw.ts';
 import type { InMail } from './claude-mail.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
@@ -328,6 +328,14 @@ export class ApsRoom {
       return new Response(JSON.stringify(snap), { headers: { 'Content-Type': 'application/json' } });
     }
 
+    if (url.pathname === '/internal/saw-list') {
+      const saws = await readSaws(this.state.storage as unknown as KvStorage);
+      // which saw jobs landed on a job folder (the rest matched no design file)
+      const hub = await readHub(this.state.storage as unknown as KvStorage);
+      const matched: Record<string, string> = {};
+      hub.jobs.forEach((h) => (h.cut || []).forEach((c) => { matched[c.job.toLowerCase()] = (h.po ? h.po + ' ' : '') + h.name; }));
+      return new Response(JSON.stringify({ saws, matched }), { headers: { 'Content-Type': 'application/json' } });
+    }
     // Cut progress from a saw (saw.ts), one row per saw under 'saw|'.
     if (url.pathname === '/internal/saw-put' && request.method === 'POST') {
       let body: { saw?: string; jobs?: SawJob[] };

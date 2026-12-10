@@ -33,6 +33,13 @@ test('a saw job lands on the folder with the design file of that name; the newes
     '  - Cut on Saw 2, HL32IntNB: 943 of 3,045 pieces (30%), 71 of 250 panels fully cut, last cut Nov 18 7:30 AM',
   ]);
   assert.ok(hubJobLines(jobs[0]).includes(lines[2]));
+  // a file downloaded twice ("name (1)") is still that file
+  const twice = [folder(['Howard_Lake3Ext.ehx'])];
+  attachCuts(twice, [{ saw: 'Saw 1', receivedAt: 1, jobs: cleanSawSync({ saw: 'Saw 1', jobs: [job({ job: 'Howard_Lake3Ext (1)' })] }).jobs }]);
+  assert.equal(twice[0].cut.length, 1);
+  // the same file cut on both saws adds up (the saws never cut the same pieces)
+  const both = [{ saw: 'Saw 1', ...job({ pieces: 1376, cut: 426 }) }, { saw: 'Saw 2', ...job({ pieces: 1376, cut: 76 }) }];
+  assert.equal(cutLines(both)[2], '  - Cut on both saws together, HL32IntNB: 502 of 1,376 pieces (36%)');
   assert.ok(!hubJobLines(jobs[1]).some((l) => /Cut on/.test(l)));
 });
 
