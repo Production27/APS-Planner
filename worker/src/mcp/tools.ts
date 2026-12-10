@@ -260,6 +260,7 @@ const JOB_FIELDS: Array<{ key: string; label: string; max: number; select?: bool
   { key: 'timeframe', label: 'Timeframe', max: 200, select: true },
   { key: 'jobFolder', label: 'Job Folder', max: 1000 },
   { key: 'bidHours', label: 'Bid Hours (Design / Cut / Panel)', max: 100 },
+  { key: 'realHours', label: 'Real Hours (Design / Cut / Panel)', max: 100 },
 ];
 
 // ---- The tools ----
@@ -736,7 +737,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'update_job',
     title: 'Change a job\'s details',
-    description: 'Changes a job\'s name and/or its job details: P.O. number, customer, job type, location, timeframe, job folder (where its files are) and bid hours (written "Design / Cut / Panel", e.g. "33 / 62 / 182"). Give only what changes; "" clears a detail. customer, job type and timeframe must be one of the project\'s choices. Use dryRun true first.',
+    description: 'Changes a job\'s name and/or its job details: P.O. number, customer, job type, location, timeframe, job folder (where its files are) bid hours (written "Design / Cut / Panel", e.g. "33 / 62 / 182") and real hours (realHours: the hours really worked, same order, with the date they run through, e.g. "21 / 14 / 8 (thru 12/10)"). Give only what changes; "" clears a detail. customer, job type and timeframe must be one of the project\'s choices. Use dryRun true first.',
     inputSchema: {
       type: 'object',
       properties: {

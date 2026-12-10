@@ -291,3 +291,18 @@ test('/hub/folders: editors get the job folders that have a Drive link, newest y
   assert.equal((await ask(await tok('vic', 'viewer'))).status, 403);
   assert.equal((await ask('nope')).status, 401);
 });
+
+test('real hours: kept per job when they add up to something, shown in the job record; junk dropped', () => {
+  const sync = cleanHubSync({ scannedAt: '2026-12-10T08:00', source: 't', jobs: [
+    { id: '2026/A/2649 - Modern Roots', po: '2649', name: 'Modern Roots', customer: 'A', year: 2026, folder: 'Jobs/2026/A/2649 - Modern Roots',
+      hours: { design: 20.6, cut: 13.9, panel: 7.7, delivery: 0, other: 2.3, total: 44.5, first: '2026-11-21', last: '2026-12-09', through: '2026-12-10' } },
+    { id: '2026/A/2650 - None', po: '2650', name: 'None', customer: 'A', year: 2026, folder: 'x', hours: { design: 'lots', total: 0 } },
+    { id: '2026/A/2651 - Bad', po: '2651', name: 'Bad', customer: 'A', year: 2026, folder: 'x', hours: 'many' },
+  ] });
+  assert.deepEqual(sync.jobs[0].hours, { design: 20.6, cut: 13.9, panel: 7.7, delivery: 0, other: 2.3, total: 44.5, first: '2026-11-21', last: '2026-12-09', through: '2026-12-10' });
+  assert.equal(sync.jobs[1].hours, undefined);
+  assert.equal(sync.jobs[2].hours, undefined);
+  const text = hubJobLines(sync.jobs[0]).join('\n');
+  assert.match(text, /Real hours \(QuickBooks Time, through .*\): design 20\.6 \/ cut 13\.9 \/ panel 7\.7, other 2\.3, total 44\.5/);
+  assert.doesNotMatch(hubJobLines(sync.jobs[1]).join('\n'), /Real hours/);
+});

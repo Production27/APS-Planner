@@ -203,7 +203,7 @@ export function scheduleRows(project: Project, projectId: string, user: McpUser,
 }
 
 // ---- Job detail (get_job) ----
-export const CUSTOM_FIELD_KEYS = ['customer', 'poNumber', 'location', 'jobType', 'jobFolder', 'bidHours', 'timeframe', 'incentivePeriod', 'pm', 'foreman', 'members'];
+export const CUSTOM_FIELD_KEYS = ['customer', 'poNumber', 'location', 'jobType', 'jobFolder', 'bidHours', 'realHours', 'timeframe', 'incentivePeriod', 'pm', 'foreman', 'members'];
 
 export function jobDetail(job: Job, project: Project, projectId: string, commentLimit: number): AnyObj {
   const columns = columnsOf(project);

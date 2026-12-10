@@ -19,7 +19,7 @@ import type { KvStorage } from './room-storage.ts';
 import { timingSafeEqualStr, resolveCaller, getUser } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
-import { jobUnits, isRealTask, isRealDay, stageName, columnsOf, customerOf, cardsOf, fmtDay, fmtRange } from './mcp/schedule.ts';
+import { jobUnits, isRealTask, isRealDay, stageName, columnsOf, customerOf, cardsOf, fmtDay, fmtRange, primaryCard } from './mcp/schedule.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type AnyObj = Record<string, any>;
@@ -59,7 +59,10 @@ export interface HubJob {
   link?: string;
   design: HubFile[]; stacking: HubFile[]; built: HubBuilt[]; deliveries: HubFile[];
   bunkOrganizer: HubBunkSave[]; vertex: { project: string; changed: string }[];
+  // Hours really worked, from the QuickBooks Time export (aps-hub tools/real_hours.py), matched by P.O.
+  hours?: HubHours;
 }
+export interface HubHours { design: number; cut: number; panel: number; delivery: number; other: number; total: number; first: string; last: string; through: string }
 export interface HubMeta { scannedAt: string; source: string; receivedAt: number; count: number }
 export interface HubSnapshot { meta: HubMeta | null; jobs: HubJob[] }
 
@@ -142,7 +145,16 @@ export function cleanHubJob(x: AnyObj): HubJob | null {
       return out;
     }).slice(0, 12),
     vertex: list(x.vertex, (v) => ({ project: s(v.project), changed: d(v.changed) })),
+    ...(cleanHours(x.hours) ? { hours: cleanHours(x.hours) as HubHours } : {}),
   };
+}
+
+function cleanHours(x: unknown): HubHours | null {
+  if (!x || typeof x !== 'object') return null;
+  const h = x as AnyObj;
+  const v = (k: string) => Math.max(0, num1(h[k]) || 0);
+  const out: HubHours = { design: v('design'), cut: v('cut'), panel: v('panel'), delivery: v('delivery'), other: v('other'), total: v('total'), first: d(h.first), last: d(h.last), through: d(h.through) };
+  return out.total > 0 ? out : null;
 }
 
 export function cleanHubSync(body: unknown): { meta: { scannedAt: string; source: string }; jobs: HubJob[] } | { error: string } {
@@ -337,8 +349,16 @@ function groupByFloor<T extends { floor: string }>(items: T[]): Map<string, T[]>
   return new Map(Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })));
 }
 
+export function hoursLine(x: HubHours): string {
+  const r = (v: number) => String(Math.round(v * 10) / 10);
+  return 'Real hours (QuickBooks Time, through ' + fmtDay(x.through) + '): design ' + r(x.design) + ' / cut ' + r(x.cut) + ' / panel ' + r(x.panel)
+    + (x.delivery ? ', delivery ' + r(x.delivery) : '') + (x.other ? ', other ' + r(x.other) : '') + ', total ' + r(x.total)
+    + (x.first ? ' (' + fmtDay(x.first) + ' to ' + fmtDay(x.last) + ')' : '');
+}
+
 export function hubJobLines(h: HubJob): string[] {
   const lines: string[] = ['PO ' + (h.po || '(none)') + ' — ' + h.name + ' [' + h.customer + '] (' + h.folder + ')'];
+  if (h.hours) lines.push('  - ' + hoursLine(h.hours));
   if (h.design.length) {
     const parts: string[] = [];
     groupByFloor(h.design).forEach((fs, fl) => {
@@ -535,6 +555,12 @@ export function mergeWebPlans(jobs: HubJob[], web: HubBunkSave[]): HubJob[] {
   });
 }
 
+function bidHoursOf(job: Job, project: Project): string {
+  const card = primaryCard(job, project);
+  const v = card && card.customFields ? card.customFields.bidHours : '';
+  return typeof v === 'string' ? v.trim().slice(0, 100) : '';
+}
+
 export function jobStatusText(job: Job, project: Project, matches: HubJob[], meta: HubMeta | null, today: string): string {
   const lines: string[] = [String(job.name || 'Job') + (customerOf(job, project) ? ' [' + customerOf(job, project) + ']' : '') + ' — today is ' + fmtDay(today)];
   lines.push('Schedule in TeamSync (dates only; TeamSync does not record when a stage is finished):');
@@ -550,6 +576,8 @@ export function jobStatusText(job: Job, project: Project, matches: HubJob[], met
     matches.forEach((h) => lines.push(...hubJobLines(h)));
   }
   lines.push('');
-  lines.push('Not tracked yet: saw cut progress and hours worked. Delivery-ticket and sheet dates are the day the file was saved to the drive.');
+  const bid = bidHoursOf(job, project);
+  if (bid) lines.push('Bid hours (Design / Cut / Panel): ' + bid + '. Compare with the real hours above; the real hours are only as fresh as their "through" date.');
+  lines.push('Not tracked yet: saw cut progress. Delivery-ticket and sheet dates are the day the file was saved to the drive.');
   return lines.join('\n');
 }

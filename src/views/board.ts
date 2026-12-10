@@ -131,6 +131,8 @@ export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
   // (connector tool update_job); kept here so saving the job form keeps them.
   { key: 'jobFolder', label: 'Job Folder', type: 'link', linkText: 'Open job folder' },
   { key: 'bidHours', label: 'Bid Hours (Design / Cut / Panel)', type: 'text' },
+  // Hours really worked, from the QuickBooks Time export (aps-hub tools/real_hours.py; Claude writes it).
+  { key: 'realHours', label: 'Real Hours (Design / Cut / Panel)', type: 'text' },
   { key: 'timeframe', label: 'Timeframe', type: 'select' },
   { key: 'incentivePeriod', label: 'Incentive Period', type: 'select' },
   // Unlike every field above (one value each), a job can have any number of
