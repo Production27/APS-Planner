@@ -14,6 +14,8 @@ import { writeHub, readHub } from './hub.ts';
 import type { HubJob } from './hub.ts';
 import { writeReport, readReport } from './report.ts';
 import type { DailyReport } from './report.ts';
+import { putMail, listMail, doneMail } from './claude-mail.ts';
+import type { InMail } from './claude-mail.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
 import type { RoomState, RoomMessage, Attachment } from './types.ts';
 import { describeChange, auditKey, AUDIT_PREFIX, AUDIT_RETENTION_DAYS } from './audit.ts';
@@ -339,6 +341,34 @@ export class ApsRoom {
       return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
     }
 
+    // Claude's mailbox (claude-mail.ts). Only ever called on the separate
+    // 'aps-claude-mail' instance, whose sockets are the office PC's listener.
+    if (url.pathname === '/internal/mail-put' && request.method === 'POST') {
+      let body: { mail?: InMail };
+      try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
+      if (!body.mail || typeof body.mail.id !== 'string') return new Response('missing mail', { status: 400 });
+      await putMail(this.state.storage as unknown as KvStorage, body.mail);
+      for (const ws of this.state.getWebSockets()) { try { ws.send('{"type":"mail"}'); } catch (e) { /* dead socket */ } }
+      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/internal/mail-list' && request.method === 'POST') {
+      return new Response(JSON.stringify({ mail: await listMail(this.state.storage as unknown as KvStorage) }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/internal/mail-done' && request.method === 'POST') {
+      let body: { id?: string } = {};
+      try { body = await request.json(); } catch (e) { /* nothing to do */ }
+      await doneMail(this.state.storage as unknown as KvStorage, String(body.id || ''));
+      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/internal/mail-listen' && request.headers.get('Upgrade') === 'websocket') {
+      const pair = new WebSocketPair();
+      this.state.acceptWebSocket(pair[1]);
+      pair[1].serializeAttachment({ mail: true, username: 'office-pc', displayName: 'Office PC', role: 'viewer', assignedProjectId: null, view: null, projectId: null });
+      // "ping" is answered "pong" without waking this object.
+      this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+
     if (request.headers.get('Upgrade') === 'websocket') {
       return this.handleWebSocketUpgrade(request);
     }
@@ -436,6 +466,8 @@ export class ApsRoom {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    // The mailbox listener (claude-mail.ts) only listens.
+    if (((ws.deserializeAttachment() || {}) as RoomAttachment).mail) return;
     let msg: RoomMessage;
     try {
       const text = typeof message === 'string' ? message : new TextDecoder().decode(message);

@@ -47,6 +47,7 @@ import { handleConnectedApps } from './mcp/connected-apps.ts';
 import { fetchWithConnector } from './mcp/oauth.ts';
 import { handleHubSync, handleHubFolders } from './hub.ts';
 import { handleHubReport } from './report.ts';
+import { handleHubMail, handleInboundEmail } from './claude-mail.ts';
 import { handleAssistantChat, handleAssistantConfirm, handleAssistantProbe } from './assistant/chat.ts';
 import { handleBunkOrganizerOpen, handleBunkOrganizerProxy, handleBunkOrganizerProbe } from './bunk-organizer.ts';
 export { ApsRoom } from './room-do.ts';
@@ -243,7 +244,12 @@ const router = {
     if (url.pathname === "/hub/folders" && request.method === "POST") {
       return handleHubFolders(request, env, corsHeaders);
     }
-    // Claude's morning report (report.ts), shown on the Reports page.
+    // Claude's mailbox (claude-mail.ts): the office PC sends the daily update and
+    // replies, and listens for the owner's mail. Bearer HUB_SYNC_TOKEN.
+    if (url.pathname.startsWith("/hub/mail/")) {
+      return handleHubMail(request, env, url.pathname.slice("/hub/mail/".length));
+    }
+    // Claude's morning report (report.ts).
     if (url.pathname === "/hub/report" && request.method === "POST") {
       return handleHubReport(request, env, corsHeaders);
     }
@@ -302,5 +308,10 @@ export default {
 
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     return fetchWithConnector(request, env, ctx, router);
+  },
+
+  // Mail to claude@useteamsync.com (claude-mail.ts).
+  async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
+    await handleInboundEmail(message as unknown as Parameters<typeof handleInboundEmail>[0], env);
   }
 };

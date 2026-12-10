@@ -43,6 +43,13 @@
     { "binding": "BUNK_ORGANIZER", "service": "aps-bunk-organizer" }
   ],
 
+  // Claude's mailbox (src/claude-mail.ts): mail FROM claude@useteamsync.com can go to this
+  // one address and nowhere else. Mail TO it reaches email() in index.ts through the
+  // Email Routing rule on useteamsync.com (set with `wrangler email routing rules`).
+  "send_email": [
+    { "name": "CLAUDE_MAIL", "destination_address": "production@aps-cut.com" }
+  ],
+
   "r2_buckets": [
     { "binding": "BACKUP_BUCKET", "bucket_name": "aps-planner-backups" }
   ],

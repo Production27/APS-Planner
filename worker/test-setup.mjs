@@ -14,6 +14,9 @@ registerHooks({
     if (specifier === 'cloudflare:workers') {
       return { url: 'data:text/javascript,' + encodeURIComponent(STUB), shortCircuit: true };
     }
+    if (specifier === 'cloudflare:email') {
+      return { url: 'data:text/javascript,' + encodeURIComponent('export class EmailMessage { constructor(from, to, raw) { this.from = from; this.to = to; this.raw = raw; } }'), shortCircuit: true };
+    }
     return nextResolve(specifier, context);
   },
 });
