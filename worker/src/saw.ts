@@ -28,13 +28,34 @@ declare global {
 type AnyObj = Record<string, any>;
 
 export const SAW_PREFIX = 'saw|';
-const MAX_BODY = 512 * 1024;
+const MAX_BODY = 2 * 1024 * 1024;
 const MAX_JOBS = 400;
 
 // One .ehx as the saw has it. first/last = the saw's own clock, "YYYY-MM-DDTHH:MM".
-export interface SawJob { job: string; batch: string; pieces: number; cut: number; panels: number; panelsDone: number; first: string; last: string; savedAt: string }
+// open (newer readers) = the pieces not cut, by kind and length: { t: "Stud", l: 92.625, n: 544 }.
+export interface SawOpen { t: string; l: number; n: number }
+export interface SawJob { job: string; batch: string; pieces: number; cut: number; panels: number; panelsDone: number; first: string; last: string; savedAt: string; batches?: number; open?: SawOpen[] }
 export interface SawRow { saw: string; receivedAt: number; jobs: SawJob[] }
-export interface HubCut extends SawJob { saw: string }
+// toCut = the pieces that really go on the saw (see toCut below); pct = cut / toCut, whole percent.
+export interface HubCut extends SawJob { saw: string; toCut?: number; pct?: number }
+
+// A batch lists every piece of a panel, but a good part never goes on the saw: sheathing, precut
+// studs (kings and jacks of the same length too), slivers under an inch. Finished jobs stood at
+// 43-59% of "all pieces" and at 97-100% once those are left out (both saws' batches, Nov 2026).
+// A piece that WAS cut always counts, whatever its kind.
+const NEVER_KINDS = new Set(['sheet', 'sub-assembly', 'roughopening']);
+const STUD_KINDS = new Set(['stud', 'king', 'jack']);
+const PRECUT_LENGTHS = new Set([88.625, 92.25, 92.625, 104.25, 104.625, 116.25, 116.625, 140.625]);
+export function neverCut(o: SawOpen): boolean {
+  const t = o.t.toLowerCase();
+  return NEVER_KINDS.has(t) || (o.l > 0 && o.l < 1) || (STUD_KINDS.has(t) && PRECUT_LENGTHS.has(o.l));
+}
+export function toCut(j: SawJob): number {
+  if (!j.open) return j.pieces;   // an older reader: all pieces is the best it knows
+  return j.cut + j.open.reduce((s, o) => s + (neverCut(o) ? 0 : o.n), 0);
+}
+// Whole percent, never 100 while something is left.
+export const pctOf = (cut: number, of: number) => (of <= 0 ? 0 : cut >= of ? 100 : Math.min(99, Math.floor((cut / of) * 100)));
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v : '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
 const int = (v: unknown) => (typeof v === 'number' && isFinite(v) && v >= 0 ? Math.min(Math.round(v), 10000000) : 0);
@@ -55,7 +76,15 @@ export function cleanSawSync(body: unknown): { saw: string; jobs: SawJob[] } | {
     const pieces = int(o.pieces);
     if (!job || !pieces) return;
     const panels = int(o.panels);
-    jobs.push({ job, batch: str(o.batch, 80), pieces, cut: Math.min(int(o.cut), pieces), panels, panelsDone: Math.min(int(o.panelsDone), panels), first: stamp(o.first), last: stamp(o.last), savedAt: stamp(o.savedAt) });
+    const row: SawJob = { job, batch: str(o.batch, 80), pieces, cut: Math.min(int(o.cut), pieces), panels, panelsDone: Math.min(int(o.panelsDone), panels), first: stamp(o.first), last: stamp(o.last), savedAt: stamp(o.savedAt) };
+    if (Array.isArray(o.open)) {
+      row.batches = int(o.batches) || 1;
+      row.open = (o.open as unknown[]).slice(0, 60).map((g) => {
+        const q = (g && typeof g === 'object' ? g : {}) as AnyObj;
+        return { t: str(q.t, 40), l: typeof q.l === 'number' && isFinite(q.l) && q.l > 0 ? Math.round(q.l * 1000) / 1000 : 0, n: int(q.n) };
+      }).filter((g) => g.t && g.n > 0);
+    }
+    jobs.push(row);
   });
   return { saw, jobs };
 }
@@ -82,7 +111,11 @@ export function attachCuts(jobs: HubJob[], saws: SawRow[]): void {
       const k = stem(j.job), have = newest.get(k);
       if (!have || (j.last || j.savedAt) > (have.last || have.savedAt)) newest.set(k, j);
     });
-    newest.forEach((j, k) => { byName.set(k, (byName.get(k) || []).concat([Object.assign({ saw: row.saw }, j)])); });
+    newest.forEach((j, k) => {
+      const c: HubCut = Object.assign({ saw: row.saw }, j);
+      if (j.open) { c.toCut = toCut(j); c.pct = pctOf(j.cut, c.toCut); delete c.open; }
+      byName.set(k, (byName.get(k) || []).concat([c]));
+    });
   });
   if (!byName.size) return;
   jobs.forEach((h) => {
@@ -105,18 +138,32 @@ function clock(t: string): string {
 }
 // The same file loaded on two saws: each saw counts only its own cuts and the saws never cut the
 // same pieces (Karl, 2026-12-10), so the two add up against the one piece total.
+const goal = (c: HubCut) => c.toCut || c.pieces;
+// One file's cut across the saws: [cut, to cut]. Capped, so two saws can never read over 100%.
+export function cutOfFile(g: HubCut[]): [number, number] {
+  const of = Math.max(...g.map(goal));
+  return [Math.min(g.reduce((s, c) => s + c.cut, 0), of), of];
+}
 export function cutTotals(cuts: HubCut[]): string[] {
   const by = new Map<string, HubCut[]>();
   cuts.forEach((c) => { const k = stem(c.job); by.set(k, (by.get(k) || []).concat([c])); });
   const out: string[] = [];
   Array.from(by.values()).filter((g) => g.length > 1).sort((a, b) => a[0].job.localeCompare(b[0].job)).forEach((g) => {
-    const pieces = Math.max(...g.map((c) => c.pieces));
-    const cut = Math.min(g.reduce((s, c) => s + c.cut, 0), pieces);
     if (g.filter((c) => c.cut > 0).length < 2) return;
+    const [cut, of] = cutOfFile(g);
     const n = (v: number) => v.toLocaleString('en-US');
-    out.push('  - Cut on both saws together, ' + g[0].job + ': ' + n(cut) + ' of ' + n(pieces) + ' pieces (' + Math.floor((cut / pieces) * 100) + '%)');
+    out.push('  - Cut on both saws together, ' + g[0].job + ': ' + n(cut) + ' of ' + n(of) + ' pieces' + (g.some((c) => c.toCut) ? ' to cut' : '') + ' (' + pctOf(cut, of) + '%)');
   });
   return out;
+}
+// The whole job: every design file that has been on a saw, added up. null when none has.
+export function cutOfJob(cuts: HubCut[] | undefined): { cut: number; toCut: number; pct: number; last: string } | null {
+  if (!cuts || !cuts.length) return null;
+  const by = new Map<string, HubCut[]>();
+  cuts.forEach((c) => { const k = stem(c.job); by.set(k, (by.get(k) || []).concat([c])); });
+  let cut = 0, of = 0, last = '';
+  by.forEach((g) => { const [c, o] = cutOfFile(g); cut += c; of += o; g.forEach((x) => { if (x.last > last) last = x.last; }); });
+  return { cut, toCut: of, pct: pctOf(cut, of), last };
 }
 export function cutLines(cuts: HubCut[]): string[] {
   return cutLinesEach(cuts).concat(cutTotals(cuts));
@@ -124,11 +171,11 @@ export function cutLines(cuts: HubCut[]): string[] {
 function cutLinesEach(cuts: HubCut[]): string[] {
   return cuts.slice().sort((a, b) => a.job.localeCompare(b.job) || a.saw.localeCompare(b.saw)).map((c) => {
     const n = (v: number) => v.toLocaleString('en-US');
-    const pct = Math.floor((c.cut / c.pieces) * 100);
-    const panels = c.panels ? ', ' + n(c.panelsDone) + ' of ' + n(c.panels) + ' panels fully cut' : '';
-    if (!c.cut) return '  - Cut on ' + c.saw + ', ' + c.job + ': loaded, nothing cut yet (' + n(c.pieces) + ' pieces)';
-    if (c.cut >= c.pieces) return '  - Cut on ' + c.saw + ', ' + c.job + ': all ' + n(c.pieces) + ' pieces cut, finished ' + clock(c.last);
-    return '  - Cut on ' + c.saw + ', ' + c.job + ': ' + n(c.cut) + ' of ' + n(c.pieces) + ' pieces (' + pct + '%)' + panels + ', last cut ' + clock(c.last);
+    const of = goal(c), what = c.toCut ? ' pieces to cut' : ' pieces';
+    const panels = !c.toCut && c.panels ? ', ' + n(c.panelsDone) + ' of ' + n(c.panels) + ' panels fully cut' : '';
+    if (!c.cut) return '  - Cut on ' + c.saw + ', ' + c.job + ': loaded, nothing cut yet (' + n(of) + what + ')';
+    if (c.cut >= of) return '  - Cut on ' + c.saw + ', ' + c.job + ': all ' + n(of) + what.replace(' to cut', '') + ' cut, finished ' + clock(c.last);
+    return '  - Cut on ' + c.saw + ', ' + c.job + ': ' + n(c.cut) + ' of ' + n(of) + what + ' (' + pctOf(c.cut, of) + '%)' + panels + ', last cut ' + clock(c.last);
   });
 }
 

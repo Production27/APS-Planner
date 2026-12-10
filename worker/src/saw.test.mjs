@@ -2,7 +2,7 @@
 // it lands on, and how it reads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanSawSync, attachCuts, cutLines, handleSawSync } from './saw.ts';
+import { cleanSawSync, attachCuts, cutLines, handleSawSync, toCut, cutOfJob, pctOf } from './saw.ts';
 import { hubJobLines } from './hub.ts';
 
 const TOKEN = 's'.repeat(40);
@@ -41,6 +41,25 @@ test('a saw job lands on the folder with the design file of that name; the newes
   const both = [{ saw: 'Saw 1', ...job({ pieces: 1376, cut: 426 }) }, { saw: 'Saw 2', ...job({ pieces: 1376, cut: 76 }) }];
   assert.equal(cutLines(both)[2], '  - Cut on both saws together, HL32IntNB: 502 of 1,376 pieces (36%)');
   assert.ok(!hubJobLines(jobs[1]).some((l) => /Cut on/.test(l)));
+});
+
+test('pieces that never go on the saw are left out of the percentage', () => {
+  // HL32Ext as Saw 1 had it when the floor was finished: 1,218 cut of 2,218 pieces, the rest precut studs, sheets and a few blocks
+  const open = [{ t: 'Stud', l: 92.625, n: 544 }, { t: 'Sheet', l: 96, n: 244 }, { t: 'King', l: 92.625, n: 122 }, { t: 'Bottom Cripple', l: 0.75, n: 48 }, { t: 'Block', l: 14.5, n: 32 }, { t: 'Jack', l: 92.625, n: 8 }, { t: 'x'.repeat(99), l: 'no', n: 2 }, { t: '', n: 5 }];
+  const sent = cleanSawSync({ saw: 'Saw 1', jobs: [job({ job: 'HL32Ext', pieces: 2218, cut: 1218, panels: 0, panelsDone: 0, batches: 2, open })] }).jobs;
+  assert.equal(sent[0].open.length, 7);
+  assert.equal(toCut(sent[0]), 1218 + 32 + 2);
+  assert.equal(toCut(job()), 3045);   // an older reader sends no list: all pieces
+  const jobs = [folder(['HL32Ext.ehx', 'HL32IntNB.ehx'])];
+  attachCuts(jobs, [{ saw: 'Saw 1', receivedAt: 1, jobs: sent }, { saw: 'Saw 2', receivedAt: 1, jobs: cleanSawSync({ saw: 'Saw 2', jobs: [job({ pieces: 3084, cut: 0, first: '', last: '', open: [{ t: 'Stud', l: 92.625, n: 1371 }, { t: 'Top Plate', l: 120, n: 1713 }] })] }).jobs }]);
+  assert.deepEqual([jobs[0].cut[0].toCut, jobs[0].cut[0].pct, jobs[0].cut[0].open], [1252, 97, undefined]);
+  assert.deepEqual(cutLines(jobs[0].cut), [
+    '  - Cut on Saw 1, HL32Ext: 1,218 of 1,252 pieces to cut (97%), last cut Nov 18 7:30 AM',
+    '  - Cut on Saw 2, HL32IntNB: loaded, nothing cut yet (1,713 pieces to cut)',
+  ]);
+  assert.deepEqual(cutOfJob(jobs[0].cut), { cut: 1218, toCut: 2965, pct: 41, last: '2026-11-18T07:30' });
+  assert.equal(cutOfJob(undefined), null);
+  assert.deepEqual([pctOf(1251, 1252), pctOf(1252, 1252), pctOf(0, 0)], [99, 100, 0]);
 });
 
 test('/hub/saw takes only the saw token', async () => {
