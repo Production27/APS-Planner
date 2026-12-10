@@ -41,6 +41,9 @@ declare global {
   }
 }
 
+import { readSaws, attachCuts, cutLines } from './saw.ts';
+import type { HubCut } from './saw.ts';
+
 export interface HubFile { file: string; floor: string; part: string; date: string; folder?: string; panels?: number; feet?: number }
 export interface HubBuilt { file: string; part: string; date: string; feet: number; days: { date: string; feet: number }[]; sameAs?: string[] }
 // Bunk Organizer's summary of one floor (bunk-organizer/hub_export.py):
@@ -61,6 +64,8 @@ export interface HubJob {
   bunkOrganizer: HubBunkSave[]; vertex: { project: string; changed: string }[];
   // Hours really worked, from the QuickBooks Time export (aps-hub tools/real_hours.py), matched by P.O.
   hours?: HubHours;
+  // Cut progress the saws sent (saw.ts), matched to this folder's design files by name.
+  cut?: HubCut[];
 }
 export interface HubHours { design: number; cut: number; panel: number; delivery: number; other: number; total: number; first: string; last: string; through: string }
 export interface HubMeta { scannedAt: string; source: string; receivedAt: number; count: number }
@@ -217,6 +222,7 @@ export async function readHub(storage: KvStorage): Promise<HubSnapshot> {
       });
     });
   }
+  attachCuts(jobs, await readSaws(storage));
   return { meta, jobs };
 }
 
@@ -367,6 +373,7 @@ export function hubJobLines(h: HubJob): string[] {
     });
     lines.push('  - Design exported (.ehx files): ' + parts.join('; '));
   } else lines.push('  - Design exported: no .ehx files in the folder yet');
+  if (h.cut && h.cut.length) lines.push(...cutLines(h.cut));
   if (h.stacking.length) {
     const parts: string[] = [];
     groupByFloor(h.stacking).forEach((fs, fl) => { parts.push(floorLabel(fl) + ' ' + fmtDay(fs[fs.length - 1].date)); });

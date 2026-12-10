@@ -15,6 +15,8 @@ import type { HubJob } from './hub.ts';
 import { writeReport, readReport } from './report.ts';
 import type { DailyReport } from './report.ts';
 import { putMail, listMail, doneMail } from './claude-mail.ts';
+import { writeSaw } from './saw.ts';
+import type { SawJob } from './saw.ts';
 import type { InMail } from './claude-mail.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
 import type { RoomState, RoomMessage, Attachment } from './types.ts';
@@ -324,6 +326,15 @@ export class ApsRoom {
     if (url.pathname === '/internal/hub-read' && request.method === 'POST') {
       const snap = await readHub(this.state.storage as unknown as KvStorage);
       return new Response(JSON.stringify(snap), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // Cut progress from a saw (saw.ts), one row per saw under 'saw|'.
+    if (url.pathname === '/internal/saw-put' && request.method === 'POST') {
+      let body: { saw?: string; jobs?: SawJob[] };
+      try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
+      if (!body.saw || !Array.isArray(body.jobs)) return new Response('missing saw or jobs', { status: 400 });
+      await writeSaw(this.state.storage as unknown as KvStorage, body.saw, body.jobs, Date.now());
+      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     // Claude's morning report (report.ts), under its own 'rep|' prefix.

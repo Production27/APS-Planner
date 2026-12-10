@@ -48,6 +48,7 @@ import { fetchWithConnector } from './mcp/oauth.ts';
 import { handleHubSync, handleHubFolders } from './hub.ts';
 import { handleHubReport } from './report.ts';
 import { handleHubMail, handleInboundEmail } from './claude-mail.ts';
+import { handleSawSync } from './saw.ts';
 import { handleAssistantChat, handleAssistantConfirm, handleAssistantProbe } from './assistant/chat.ts';
 import { handleBunkOrganizerOpen, handleBunkOrganizerProxy, handleBunkOrganizerProbe } from './bunk-organizer.ts';
 export { ApsRoom } from './room-do.ts';
@@ -243,6 +244,10 @@ const router = {
     // The job window's link button: the job folders (with Drive links) to pick from.
     if (url.pathname === "/hub/folders" && request.method === "POST") {
       return handleHubFolders(request, env, corsHeaders);
+    }
+    // Cut progress, sent by each saw PC (saw.ts). Bearer SAW_SYNC_TOKEN.
+    if (url.pathname === "/hub/saw" && request.method === "POST") {
+      return handleSawSync(request, env);
     }
     // Claude's mailbox (claude-mail.ts): the office PC sends the daily update and
     // replies, and listens for the owner's mail. Bearer HUB_SYNC_TOKEN.
