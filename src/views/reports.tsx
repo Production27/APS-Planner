@@ -344,7 +344,7 @@ function Insights({ items }: { items: Insight[] }) {
 // POST /hub/report. When there is one, it is the page: the numbers and
 // charts fold away under one line at the bottom. Accounts that don't get a
 // report (and installs that have none) see the page as it always was.
-interface DailyItem { text: string; jobId?: string; projectId?: string }
+interface DailyItem { text: string; tag?: string; jobId?: string; projectId?: string }
 interface DailySection { title: string; tone: Insight['tone']; items: DailyItem[] }
 interface DailyReport { date: string; headline: string; sections: DailySection[]; writtenAt: number; by: string }
 let daily: { report: DailyReport | null; dates: string[] } | null = null;
@@ -379,13 +379,30 @@ function openReportJob(it: DailyItem) {
   };
 }
 
-// "Garage: cut starts Thursday…" links the job's name; anything else gets a
-// small "Open job" after the sentence.
+// One row per job: its name (opens the job) with a short chip on the right,
+// and one line under it. "Garage: cut starts Thursday" gives the name; a
+// line with no name in front gets a small "Open job" instead.
 function DailyLine({ it }: { it: DailyItem }) {
-  if (!it.jobId) return <li>{it.text}</li>;
   const cut = it.text.indexOf(': ');
-  if (cut > 0 && cut <= 70) return <li><a href="#" onClick={openReportJob(it)}>{it.text.slice(0, cut)}</a>{it.text.slice(cut)}</li>;
-  return <li>{it.text} <a href="#" class="rep-daily-open" onClick={openReportJob(it)}>Open job</a></li>;
+  const named = cut > 0 && cut <= 70;
+  const name = named ? it.text.slice(0, cut) : '';
+  const what = named ? it.text.slice(cut + 2) : it.text;
+  const tag = it.tag ? <span class="rep-daily-tag">{it.tag}</span> : null;
+  return (
+    <li>
+      {name ? (
+        <div class="rep-daily-top">
+          {it.jobId ? <a href="#" class="rep-daily-name" onClick={openReportJob(it)}>{name}</a> : <b class="rep-daily-name">{name}</b>}
+          {tag}
+        </div>
+      ) : null}
+      <p class="rep-daily-what">
+        {what}
+        {!name && it.jobId ? <span> <a href="#" class="rep-daily-open" onClick={openReportJob(it)}>Open job</a></span> : null}
+        {!name ? tag : null}
+      </p>
+    </li>
+  );
 }
 
 function ClaudeReport({ r, dates }: { r: DailyReport; dates: string[] }) {
@@ -398,7 +415,7 @@ function ClaudeReport({ r, dates }: { r: DailyReport; dates: string[] }) {
   const dayName = formatDate(day, { weekday: 'long', month: 'long', day: 'numeric' }, undefined);
   const at = r.writtenAt ? new Date(r.writtenAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
   return (
-    <section class="rep-hero rep-daily">
+    <section class="rep-daily">
       <header class="rep-daily-head">
         <div>
           <h3>{isToday ? 'Today' : dayName}</h3>
@@ -412,12 +429,19 @@ function ClaudeReport({ r, dates }: { r: DailyReport; dates: string[] }) {
         ) : null}
       </header>
       <p class="rep-headline">{r.headline}</p>
-      {r.sections.map((sct, k) => (
-        <div class={'rep-daily-sec ' + sct.tone} key={k}>
-          <h4><span class="rep-insight-icon" aria-hidden="true">{TONE_ICON[sct.tone] || 'i'}</span>{sct.title}</h4>
-          <ul>{sct.items.map((it, n) => <DailyLine key={n} it={it} />)}</ul>
-        </div>
-      ))}
+      <div class="rep-daily-tiles">
+        {r.sections.map((sct, k) => (
+          <div class={'rep-daily-tile ' + sct.tone} key={k}><b>{sct.items.length}</b><span>{sct.title}</span></div>
+        ))}
+      </div>
+      <div class="rep-daily-grid">
+        {r.sections.map((sct, k) => (
+          <div class={'rep-card rep-daily-sec ' + sct.tone} key={k}>
+            <h4>{sct.title}</h4>
+            <ul>{sct.items.map((it, n) => <DailyLine key={n} it={it} />)}</ul>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

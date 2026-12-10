@@ -113,7 +113,7 @@ test('reports: a customer filter scopes every figure, and the breakdown sets it'
 test('reports: Claude\'s morning report is the page when there is one; the numbers fold away under it', async ({ page }) => {
   const day = (o) => { const x = new Date(); x.setDate(x.getDate() + o); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
   const mk = (date, headline) => ({ date, headline, writtenAt: Date.now(), by: 'Karl (via Claude)', sections: [
-    { title: 'Needs you', tone: 'critical', items: [{ text: 'Still Open: cut starts Thursday and the design is not exported.', jobId: 'h3', projectId: 'x' }, { text: 'Three bids are waiting on a price.' }] },
+    { title: 'Needs you', tone: 'critical', items: [{ text: 'Still Open: cut starts Thursday and the design is not exported.', tag: 'Cut Thu', jobId: 'h3', projectId: 'x' }, { text: 'Three bids are waiting on a price.' }] },
     { title: 'Moved yesterday', tone: 'good', items: [{ text: 'A long sentence about a job that has no colon near its start so it gets the small link', jobId: 'h3' }] },
   ] });
   await openApp(page);
@@ -130,6 +130,11 @@ test('reports: Claude\'s morning report is the page when there is one; the numbe
   await expect(rep.locator('.rep-daily-head h3')).toHaveText('Today');
   await expect(rep.locator('.rep-daily-sec.critical h4')).toContainText('Needs you');
   await expect(rep.locator('.rep-daily-sec.critical li')).toHaveCount(2);
+  // A count per section on top; each job is a name, a chip and one line.
+  await expect(rep.locator('.rep-daily-tile')).toHaveCount(2);
+  await expect(rep.locator('.rep-daily-tile.critical b')).toHaveText('2');
+  await expect(rep.locator('.rep-daily-sec.critical a.rep-daily-name')).toHaveText('Still Open');
+  await expect(rep.locator('.rep-daily-sec.critical .rep-daily-tag')).toHaveText('Cut Thu');
   await expect(rep.locator('.rep-daily-sec.good .rep-daily-open')).toHaveText('Open job');
   // The numbers are folded away, with their toolbar.
   await expect(page.locator('.rep-stat')).toHaveCount(0);

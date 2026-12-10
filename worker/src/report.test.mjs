@@ -89,7 +89,7 @@ const call = (c, name, args) => runTool(findTool(name), c, args || {});
 const REPORT = {
   headline: 'Two things need you today; the shop is on schedule.',
   sections: [
-    { title: 'Needs you', tone: 'critical', items: [{ text: 'Garage: cut starts Thursday and the design is not exported.', jobId: 'garage', projectId: 'p1' }] },
+    { title: 'Needs you', tone: 'critical', items: [{ text: 'Garage: cut starts Thursday and the design is not exported.', tag: 'Cut Thu', jobId: 'garage', projectId: 'p1' }] },
     { title: 'Moved yesterday', tone: 'good', items: [{ text: 'Hours House: first floor exported.' }, 'A bare string is an item too'] },
     { title: 'Empty', tone: 'info', items: [] },
   ],
@@ -108,7 +108,7 @@ test('cleanReport: needs a headline and at least one item; caps and cleans the r
   assert.ok('error' in cleanReport({ headline: 'x', sections: new Array(9).fill({ title: 'A', tone: 'info', items: ['a'] }) }));
   const c = cleanReport(Object.assign({}, REPORT, { evil: 1, sections: REPORT.sections.concat([{ title: 'T', tone: 'purple', items: [{ text: 'line one\nline  two', jobId: 'bad id!', projectId: 'p1', extra: 1 }] }]) }));
   assert.equal(c.sections.length, 3, 'the empty section is dropped');
-  assert.deepEqual(c.sections[0].items[0], { text: 'Garage: cut starts Thursday and the design is not exported.', jobId: 'garage', projectId: 'p1' });
+  assert.deepEqual(c.sections[0].items[0], { text: 'Garage: cut starts Thursday and the design is not exported.', tag: 'Cut Thu', jobId: 'garage', projectId: 'p1' });
   assert.deepEqual(c.sections[1].items[1], { text: 'A bare string is an item too' });
   assert.equal(c.sections[2].tone, 'info', 'an unknown tone reads as info');
   assert.deepEqual(c.sections[2].items[0], { text: 'line one line two' }, 'a bad job id drops the link, not the item');

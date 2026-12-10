@@ -1095,7 +1095,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'save_report',
     title: 'Save the morning report',
-    description: 'Saves today\'s morning report to TeamSync\'s Reports page, replacing an earlier one from the same day. headline: one or two plain sentences on how today looks. sections: in the order they should be read, most urgent first, each { title, tone, items }; tone is critical (needs action now), warning (watch), good (went well / done) or info. Each item is one or two plain sentences about one thing; give its jobId and projectId (from report_facts) so the page can open the job. Plain shop English, no jargon, no ids in the text. Leave out sections with nothing in them. Use dryRun true to check it first.',
+    description: 'Saves today\'s morning report to TeamSync\'s Reports page, replacing an earlier one from the same day. headline: one short plain sentence on how today looks. sections: in the order they should be read, most urgent first, each { title, tone, items }; tone is critical (needs action now), warning (watch), good (went well / done) or info. Each item is about one job: text is "Job name: " and then one short sentence (the one thing that matters, about 12 words); tag is two or three words the page shows as a chip beside it, the when or the count ("Cut Fri", "5 questions", "No ticket"); give its jobId and projectId (from report_facts) so the page can open the job. The page shows a count per section at the top, so keep the list short. Plain shop English, no jargon, no ids in the text. Leave out sections with nothing in them. Use dryRun true to check it first.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1107,7 +1107,7 @@ export const TOOLS: ToolDef[] = [
             properties: {
               title: { type: 'string', minLength: 1, maxLength: 60 },
               tone: { type: 'string', enum: ['critical', 'warning', 'good', 'info'] },
-              items: { type: 'array', maxItems: 25, items: { type: 'object', properties: { text: { type: 'string', minLength: 1, maxLength: 600 }, jobId: S.jobId, projectId: S.projectId }, required: ['text'], additionalProperties: false } },
+              items: { type: 'array', maxItems: 25, items: { type: 'object', properties: { text: { type: 'string', minLength: 1, maxLength: 600 }, tag: { type: 'string', maxLength: 24 }, jobId: S.jobId, projectId: S.projectId }, required: ['text'], additionalProperties: false } },
             },
             required: ['title', 'tone', 'items'], additionalProperties: false,
           },

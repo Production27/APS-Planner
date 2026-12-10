@@ -35,8 +35,10 @@ const MAX_ITEMS = 25;
 const MAX_TEXT = 600;
 const MAX_HEADLINE = 300;
 const MAX_TITLE = 60;
+const MAX_TAG = 24;
 
-export interface ReportItem { text: string; jobId?: string; projectId?: string }
+// tag: two or three words the page shows as a chip beside the job ("Cut Fri", "5 questions").
+export interface ReportItem { text: string; tag?: string; jobId?: string; projectId?: string }
 export interface ReportSection { title: string; tone: ReportTone; items: ReportItem[] }
 export interface DailyReport { date: string; headline: string; sections: ReportSection[]; writtenAt: number; by: string }
 
@@ -76,6 +78,8 @@ export function cleanReport(x: unknown): { headline: string; sections: ReportSec
       const text = txt(o.text, MAX_TEXT);
       if (!text) return;
       const item: ReportItem = { text };
+      const tag = txt(o.tag, MAX_TAG);
+      if (tag) item.tag = tag;
       const jobId = safeId(o.jobId), projectId = safeId(o.projectId);
       if (jobId && projectId) { item.jobId = jobId; item.projectId = projectId; }
       items.push(item);
@@ -107,7 +111,7 @@ export function reportText(r: DailyReport): string {
   const lines = ['Report for ' + fmtDay(r.date) + ' (' + r.date + '), written by ' + r.by + ':', r.headline];
   r.sections.forEach((sct) => {
     lines.push('', sct.title + ':');
-    sct.items.forEach((it) => lines.push('- ' + it.text));
+    sct.items.forEach((it) => lines.push('- ' + it.text + (it.tag ? ' [' + it.tag + ']' : '')));
   });
   return lines.join('\n');
 }
