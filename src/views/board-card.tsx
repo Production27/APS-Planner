@@ -71,6 +71,9 @@ export interface BoardCardProps {
   title?: string;
   overrideBadge: CardOverrideBadge | null;
   cardTitle: string;
+  // "62%" after the title, with what it is made of as its tooltip (app/progress.ts).
+  pctLabel?: string;
+  pctTitle?: string;
   metaLines: CardMetaLine[];
   dueBadge: CardDueBadge | null;
   stalledBadge: CardStalledBadge | null;
@@ -123,7 +126,7 @@ function BoardCard(p: BoardCardProps) {
         class="board-card-title"
         aria-label={p.ariaLabel}
         style={{ '--bct-light': p.titleColorLight, '--bct-dark': p.titleColorDark } as Record<string, string>}
-      >{p.cardTitle}</button>
+      >{p.cardTitle}{p.pctLabel ? <span class="job-pct" title={p.pctTitle}>{p.pctLabel}</span> : null}</button>
       {hasMeta ? (
         <div class="board-card-meta">
           {p.metaLines.map((m, i) => <div key={i} class="board-card-meta-line">{m.label}: {m.value}</div>)}

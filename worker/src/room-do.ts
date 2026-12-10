@@ -16,6 +16,7 @@ import { writeReport, readReport } from './report.ts';
 import type { DailyReport } from './report.ts';
 import { putMail, listMail, doneMail } from './claude-mail.ts';
 import { writeSaw, readSaws } from './saw.ts';
+import { cutStarts } from './progress.ts';
 import type { SawJob } from './saw.ts';
 import type { InMail } from './claude-mail.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
@@ -342,7 +343,24 @@ export class ApsRoom {
       try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
       if (!body.saw || !Array.isArray(body.jobs)) return new Response('missing saw or jobs', { status: 400 });
       await writeSaw(this.state.storage as unknown as KvStorage, body.saw, body.jobs, Date.now());
-      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
+      // A saw made its first cut on a job that is not in Cut yet by its dates: pull the Cut start
+      // to that day (progress.ts cutStarts). Never lets a problem here fail the saw's report.
+      let moved = 0;
+      try {
+        const hub = await readHub(this.state.storage as unknown as KvStorage);
+        const today = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 10);
+        const roomState = await this.loadRoomState();
+        const who = { username: 'saw-report', displayName: body.saw + ' (saw report)', role: 'editor', assignedProjectId: null, ip: 'saw-report', via: 'Saw report', view: null, projectId: null } as unknown as RoomAttachment;
+        for (const m of cutStarts(roomState.projects || {}, hub.jobs, today)) {
+          m.job.updatedAt = Math.max(Date.now(), m.before + 1);
+          const res = await this.commitAsUser([
+            { type: 'upsertJob', projectId: m.projectId, job: m.job, expect: { projectId: m.projectId, jobId: String(m.job.id), updatedAt: m.before } },
+            { type: 'logActivity', projectId: m.projectId, what: m.what },
+          ] as McpMessage[], who, { expect: true, requireAll: true });
+          if (res.changed) moved++;
+        }
+      } catch (e) { console.error('saw-put: cut start:', e); }
+      return new Response(JSON.stringify({ success: true, moved }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     // Claude's morning report (report.ts), under its own 'rep|' prefix.

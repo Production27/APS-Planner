@@ -86,6 +86,9 @@ export interface TaskRowProps {
   mainLabelClickable?: boolean;
   mainLabelFocused?: boolean;
   onMainLabelClick?: () => void;
+  // "62%" after the job's name, with what it is made of as its tooltip (app/progress.ts).
+  pctLabel?: string;
+  pctTitle?: string;
   hasNote: boolean;
   // Trailing inline after the job name, left to right: a phase pill (only
   // when the phase has 2+ real sub-phases) and a sub-phase pill (unless
@@ -144,6 +147,7 @@ function TaskRow(props: TaskRowProps) {
             {props.mainLabel}
           </span>
         ) : null}
+        {props.mainLabel && props.pctLabel ? <span class="job-pct" title={props.pctTitle}>{props.pctLabel}</span> : null}
         {' '}
         {props.pills.map((p, i) => <TaskRowPill key={i} pill={p} />)}
         {props.hasNote ? <span class="note-dot" title="Has notes"></span> : null}

@@ -223,3 +223,34 @@ test('a non-admin cannot start a new project once the room has projects; an admi
   await room.webSocketMessage(adminWs, JSON.stringify({ type: 'upsertProjectBatch', projectId: 'p2', name: 'Third Co', jobs: [], boardCards: [], calendarEvents: [], header: { title: 'Third Co', subtitle: '', theme: '#3949ab' }, msgId: 3 }));
   assert.equal((await storedRoom(state)).projects.p2.name, 'Third Co');
 });
+
+// ── saw-put: the first cut puts the job in Cut ──
+
+test('a saw report with a first cut pulls that job\'s Cut start to the day of the cut, logged as the saw', async () => {
+  const state = makeFakeState();
+  const room = new ApsRoom(state, {});
+  await room.loadRoomState();
+  const day = (n) => new Date(Date.now() - 6 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+  const prev = room.roomState;
+  room.roomState = { projects: { p1: {
+    name: 'Shop', boardColumns: [{ id: 'c', label: 'Cut' }, { id: 'p', label: 'Panel' }], deletedIds: {}, activityLog: [], fieldRevisions: {}, calendarEvents: {}, rev: 1,
+    boardCards: { k: { id: 'k', jobId: 'j1', phaseId: null, customFields: { poNumber: '2700' } } },
+    jobs: { j1: { id: 'j1', name: 'Garage', updatedAt: 5, tasks: [{ id: 't-cut', columnId: 'c', start: day(4), finish: day(5) }, { id: 't-panel', columnId: 'p', start: day(6), finish: day(7) }] } },
+  } } };
+  await room.persist(prev);
+  const post = (path, body) => room.fetch(new Request('https://internal/internal/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+  const folder = { id: 'f', po: '2700', name: 'Garage', customer: 'X', year: 2026, folder: 'Jobs/2026/X/2700 - Garage', design: [{ file: 'Garage.ehx', floor: '', part: '', date: day(-1), feet: 82, panels: 9 }], stacking: [], built: [], deliveries: [], bunkOrganizer: [], vertex: [] };
+  assert.equal((await post('hub-put', { meta: { scannedAt: day(0) + 'T08:00', source: 'test' }, jobs: [folder] })).status, 200);
+  const sawJob = { job: 'Garage', batch: 'b1', pieces: 154, cut: 0, panels: 0, panelsDone: 0, first: '', last: '', savedAt: day(0) + 'T09:00' };
+  // loaded but nothing cut: no change
+  assert.deepEqual(await (await post('saw-put', { saw: 'Saw 1', jobs: [sawJob] })).json(), { success: true, moved: 0 });
+  // first cut today
+  const res = await post('saw-put', { saw: 'Saw 1', jobs: [Object.assign({}, sawJob, { cut: 12, first: day(0) + 'T09:10', last: day(0) + 'T09:40' })] });
+  assert.deepEqual(await res.json(), { success: true, moved: 1 });
+  const job = (await storedRoom(state)).projects.p1.jobs.j1;
+  assert.deepEqual(job.tasks.map((t) => [t.start, t.finish]), [[day(0), day(5)], [day(6), day(7)]]);
+  const log = (await storedRoom(state)).projects.p1.activityLog || [];
+  assert.ok(log.some((a) => /the saw started cutting; Garage: Cut now starts/.test(a.what || a.action || JSON.stringify(a)) && /Saw 1 \(saw report\)/.test(JSON.stringify(a))), JSON.stringify(log));
+  // the same report again changes nothing more
+  assert.deepEqual(await (await post('saw-put', { saw: 'Saw 1', jobs: [Object.assign({}, sawJob, { cut: 40, first: day(0) + 'T09:10', last: day(0) + 'T11:00' })] })).json(), { success: true, moved: 0 });
+});

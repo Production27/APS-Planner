@@ -30,6 +30,8 @@ import { DEFAULT_JOBS } from './seed-data';
 import { renderReportsIfActive } from '../views/reports';
 import { readIdbProjects, writeIdbProjects } from './local-store';
 import { commitPendingUndo } from './undo';
+import { ensureProgressLoaded } from './progress';
+import { isBusyEditing } from '../sync/connection';
 
 declare global {
   function editJob(jobId: string, phaseId?: string | null, subPhaseId?: string | null): void;
@@ -520,6 +522,9 @@ export function updateProjectToggle(): void {
 }
 
 export function renderAll(): void {
+  // The loading bars' numbers: fetched now and then; drawn on the next render when they changed
+  // (not in the middle of someone's drag or typing).
+  ensureProgressLoaded(function () { if (!isBusyEditing()) renderAll(); });
   renderGantt();
   renderJobList();
   updateJobCount();

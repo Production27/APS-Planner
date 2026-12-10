@@ -39,6 +39,7 @@ import { openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownL
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
 import { ensureUserRosterLoaded } from '../app/user-roster';
+import { taskProgress, cardProgress, fillOfPiece } from '../app/progress';
 import { renderCalBarsInto, type CalBarProps, type CalBarContent, type CalBarSegmentBlock } from './calendar-bar';
 import { renderWeekHourLabelsInto, renderWeekHourColsInto, type HourLabel, type WeekHourColumn, type WeekTimedEvent } from './calendar-hourgrid';
 import { getCalendarViewOptions, filterCalendarJobs, renderCalendarFilterBar } from './calendar-filters';
@@ -808,6 +809,19 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
     content = { kind: 'plain', timeLabel: null, linkGlyph: isJobSpan && linkGlyph, text: task.name, tagLabel: tagLabel || null, tagBackground: softChip(job.color).background };
   }
 
+  // The loading bar (app/progress.ts): a real Cut or Panel task with a number gets a strip along
+  // its bottom, filled as far as the work is, and the percentage after the job's name. A bar that
+  // wraps over two weeks fills its first week first (seg.spanWindowOffset = days into the task).
+  let progress: number | null = null;
+  // In Jobs view a bar is a whole job, phase or sub-phase: it gets that one's overall number.
+  const spanPct = isJobSpan && !job.isLinkedReference ? cardProgress(job.id, seg.phaseId, seg.subPhaseId) : null;
+  const pct = (isDue || isCalEvt) ? null : isJobSpan ? (spanPct ? spanPct.pct : null) : taskProgress(task.id);
+  if (pct !== null && task.start && task.finish) {
+    const totalDays = Math.round((new Date(task.finish + 'T00:00:00').getTime() - new Date(task.start + 'T00:00:00').getTime()) / 86400000) + 1;
+    progress = fillOfPiece(pct, totalDays, seg.spanWindowOffset || 0, (seg.colEnd - seg.colStart) + 1);
+    if (content.kind === 'plain' && seg.isTrueStart) content.pctLabel = pct + '%';
+  }
+
   // A cluster with more than one internal segment (a hand-off between two
   // tasks, or an overlap sitting inside an otherwise-solo run) still
   // renders as ONE bordered bar (see isMultiSegmentCluster above) — but
@@ -847,7 +861,7 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
     background: isTimedCalEvt ? null : fillColor,
     color: isTimedCalEvt ? null : textColor,
     border: (!isTimedCalEvt && showJobBorder) ? ('2px ' + (job.isLinkedReference ? 'dashed' : 'solid') + ' ' + (job.color || '#3949ab')) : null,
-    title: task.name + (isCalEvt || isJobSpan ? '' : ' — ' + job.name + (seg.phaseName ? ' — ' + seg.phaseName : '') + (seg.subPhaseName ? ' — ' + seg.subPhaseName : '')) + (job.isLinkedReference ? ' (linked, read-only — click to open in ' + (job.linkedFromProjectName || 'its project') + ')' : ''),
+    title: task.name + (isCalEvt || isJobSpan ? '' : ' — ' + job.name + (seg.phaseName ? ' — ' + seg.phaseName : '') + (seg.subPhaseName ? ' — ' + seg.subPhaseName : '')) + (pct !== null ? ' — ' + pct + '% done' : '') + (job.isLinkedReference ? ' (linked, read-only — click to open in ' + (job.linkedFromProjectName || 'its project') + ')' : ''),
     jobId: job.id,
     taskId: task.id,
     phaseId: seg.phaseId || '',
@@ -860,6 +874,7 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
     dragHandles,
     segments,
     content,
+    progress,
   };
 }
 

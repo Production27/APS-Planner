@@ -39,6 +39,8 @@ export interface CalBarContent {
   text: string;
   tagLabel: string | null;
   tagBackground: string;
+  // "62%" after the job's name: how far this Cut or Panel bar is (app/progress.ts), else null.
+  pctLabel?: string | null;
 }
 
 export interface CalBarProps {
@@ -65,6 +67,8 @@ export interface CalBarProps {
   dragHandles: boolean;
   segments: CalBarSegmentBlock[];
   content: CalBarContent;
+  // The loading bar along the bottom: how much of THIS piece of the bar is filled, 0-1. null = none.
+  progress?: number | null;
 }
 
 function CalBarContentView({ c }: { c: CalBarContent }) {
@@ -76,6 +80,7 @@ function CalBarContentView({ c }: { c: CalBarContent }) {
     <>
       {c.linkGlyph ? '🔗 ' : ''}{c.text}
       {c.tagLabel ? <span class="cal-jobname-tag" style={{ background: c.tagBackground }}>{c.tagLabel}</span> : null}
+      {c.pctLabel ? <span class="bar-pct">{c.pctLabel}</span> : null}
     </>
   );
 }
@@ -115,6 +120,7 @@ function CalBar(p: CalBarProps) {
       ) : null}
       {p.segments.map((s) => <div key={s.key} class="cal-bar-segment" style={{ left: s.left + 'px', width: s.width + 'px', background: s.background }} />)}
       {hasBlocks ? <span class="cal-bar-content"><CalBarContentView c={p.content} /></span> : <CalBarContentView c={p.content} />}
+      {typeof p.progress === 'number' ? <div class="bar-progress" aria-hidden="true"><div style={{ width: Math.round(p.progress * 1000) / 10 + '%' }} /></div> : null}
     </div>
   );
 }

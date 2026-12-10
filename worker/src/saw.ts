@@ -102,7 +102,7 @@ export async function readSaws(storage: KvStorage): Promise<SawRow[]> {
 // name ("HL32IntNB" <- "HL32IntNB.ehx"). When a saw has the same file in two
 // batches, the one with the newest cut (then the newest save) counts.
 // A file downloaded twice reaches the saw as "Howard_Lake3Ext (1)": the " (1)" is not part of the name.
-const stem = (file: string) => file.replace(/^.*[\\/]/, '').replace(/\.ehx$/i, '').replace(/\s*\(\d+\)\s*$/, '').trim().toLowerCase();
+export const stem = (file: string) => file.replace(/^.*[\\/]/, '').replace(/\.ehx$/i, '').replace(/\s*\(\d+\)\s*$/, '').trim().toLowerCase();
 export function attachCuts(jobs: HubJob[], saws: SawRow[]): void {
   const byName = new Map<string, HubCut[]>();
   saws.forEach((row) => {

@@ -41,6 +41,7 @@ import {
   resetUserPasswordUI, removeUserUI, changeMyPasswordUI, setViewAs,
 } from './app/users-admin';
 import { displayNameForUsername, getLeadRoster, ensureUserRosterLoaded } from './app/user-roster';
+import { fillOfPiece } from './app/progress';
 import { toggleActivitySidebar, timeAgo, getLogProp, renderActivityLogSidebar } from './app/activity-log';
 import { findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard, getJobCards, getPrimaryPhaseCard } from './core/models';
 import {
@@ -292,6 +293,7 @@ declare global {
     displayNameForUsername: typeof displayNameForUsername;
     getLeadRoster: typeof getLeadRoster;
     ensureUserRosterLoaded: typeof ensureUserRosterLoaded;
+    fillOfPiece: typeof fillOfPiece;
     toggleActivitySidebar: typeof toggleActivitySidebar;
     timeAgo: typeof timeAgo;
     getLogProp: typeof getLogProp;
@@ -891,6 +893,7 @@ window.setViewAs = setViewAs;
 window.displayNameForUsername = displayNameForUsername;
 window.getLeadRoster = getLeadRoster;
 window.ensureUserRosterLoaded = ensureUserRosterLoaded;
+window.fillOfPiece = fillOfPiece;
 window.toggleActivitySidebar = toggleActivitySidebar;
 window.timeAgo = timeAgo;
 window.getLogProp = getLogProp;

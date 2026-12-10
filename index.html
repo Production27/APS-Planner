@@ -635,6 +635,15 @@
     pointer-events: auto;
   }
   .cal-event-bar:hover { filter: brightness(0.96); z-index: 5; }
+  /* The loading bar (app/progress.ts): a Cut or Panel bar is shaded from its left end as far as
+     the work is. The shade is the bar's own ink at low strength, so it reads on any job color
+     and sits behind the bar's text. */
+  .bar-progress { position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit; overflow: hidden; }
+  .bar-progress > div { height: 100%; background: currentColor; opacity: 0.2; }
+  .job-span-task-solid .bar-progress { color: var(--gantt-bar-ink); }
+  .job-span-task-solid { overflow: hidden; }
+  .bar-pct { margin-left: var(--s-1-5); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .job-pct { margin-left: var(--s-1-5); font-size: var(--t-xs); font-weight: 700; color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .cal-event-bar .cal-jobname-tag {
     display: inline-block; font-size: var(--t-3xs); font-weight: 700; color: var(--text);
     padding: 0 var(--s-1-25); border-radius: 7px; margin-left: var(--s-1); vertical-align: middle;

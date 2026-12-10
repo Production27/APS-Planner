@@ -44,6 +44,7 @@ import { renderGridLinesInto, renderRowBgInto, renderTodayLineInto, type RowBgEn
 import { updateGanttPinnedNames } from './gantt-pinned-names';
 import { showToast, moveTooltip, hideTooltip } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
+import { taskProgress, cardProgress, progressWords, fillOfPiece } from '../app/progress';
 
 // Ambient globals this file shares verbatim with other src/ files
 // (BOARD_COLUMNS, saveJobs(), showToast(), etc.) are declared once in
@@ -1234,6 +1235,14 @@ function hideDatePopover(): void {
   document.getElementById('datePopover')!.classList.remove('show');
 }
 
+// The loading bar of one solid piece of a job's span: the task's own fill, cut down to this piece
+// (a task partly hidden under a neighbour is drawn as more than one piece).
+function spanPieceProgress(taskId: string | undefined, left: number, width: number, fullLeft: number, fullWidth: number): number | null {
+  const pct = taskProgress(taskId);
+  if (pct === null) return null;
+  return fillOfPiece(pct, fullWidth, left - fullLeft, width);
+}
+
 function showTooltip(e: MouseEvent, job: Job, task: GanttTask): void {
   const tt = document.getElementById('tooltip')!;
   const s = new Date(task.start + 'T00:00:00');
@@ -1249,6 +1258,8 @@ function showTooltip(e: MouseEvent, job: Job, task: GanttTask): void {
   html += '<div class="tt-row"><span class="tt-label">Start:</span><span class="tt-value">' + s.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) + '</span></div>';
   html += '<div class="tt-row"><span class="tt-label">Finish:</span><span class="tt-value">' + f.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) + '</span></div>';
   html += '<div class="tt-row"><span class="tt-label">Duration:</span><span class="tt-value">' + dur + ' day' + (dur>1?'s':'') + '</span></div>';
+  const done = task.isJobSpan ? null : taskProgress(task.id);
+  if (done !== null) html += '<div class="tt-row"><span class="tt-label">Done:</span><span class="tt-value">' + done + '%</span></div>';
   if (task.notes) html += '<div class="tt-notes">' + escapeHtml(task.notes as string) + '</div>';
   tt.innerHTML = html;
   tt.classList.add('show');
@@ -1780,6 +1791,9 @@ function renderLeftPanelRows(visibleRows: GanttRow[], rowBgLayer: HTMLElement, g
     const linkGlyph = job.isLinkedReference ? '🔗 ' : '';
     const mainLabel = linkGlyph + job.name + (job.isLinkedReference ? ' (' + (job.linkedFromProjectName || '') + ')' : '');
     const mainLabelColors = rowLabelColors(job.color || '#999');
+    // Jobs view: a row is a whole job, phase or sub-phase, so it carries that one's percentage.
+    // (In Tasks view the job's name repeats on every task row; the bars say it there.)
+    const rowPct = task.isJobSpan && !job.isLinkedReference ? cardProgress(job.id, phaseId, subPhaseId) : null;
     const isFocusedJob = isTasksMode && ganttFocusedJobId === job.id;
 
     // Clicking a real (non-job-span, non-due-marker) task's own name
@@ -1906,6 +1920,8 @@ function renderLeftPanelRows(visibleRows: GanttRow[], rowBgLayer: HTMLElement, g
       dateStr,
       taskPill,
       mainLabel,
+      pctLabel: rowPct ? rowPct.pct + '%' : undefined,
+      pctTitle: rowPct ? (progressWords(rowPct) || 'Done so far') : undefined,
       mainLabelColorLight: mainLabelColors.light,
       mainLabelColorDark: mainLabelColors.dark,
       mainLabelClickable: isTasksMode,
@@ -2250,6 +2266,7 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
                 rowKey, origLeft: segLeft, left: segLeft, width: segWidth, top,
                 fullLeft: dt.sIdx * dayWidth, fullWidth: (dt.eIdx - dt.sIdx + 1) * dayWidth,
                 title: dt.t.name,
+                progress: spanPieceProgress(dt.t.id, segLeft, segWidth, dt.sIdx * dayWidth, (dt.eIdx - dt.sIdx + 1) * dayWidth),
                 background: ganttPastel((dt.t.color as string | undefined) || job.color || '#3949ab'),
                 onMouseEnter: (e: MouseEvent) => showTooltip(e, job, dt.t),
                 onMouseLeave: hideTooltip,
@@ -2372,6 +2389,7 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
           background: task.isDueMarker ? undefined : ganttPastel((task.color as string | undefined) || job.color),
           border: task.isDueMarker ? undefined : ('2px solid ' + (job.color || '#3949ab')),
           isFlag: !!task.isDueMarker,
+          progress: task.isDueMarker ? null : taskProgress(task.id),
           jobTag, subTags,
           onMouseEnter: (e: MouseEvent) => showTooltip(e, job, task),
           onMouseLeave: hideTooltip,

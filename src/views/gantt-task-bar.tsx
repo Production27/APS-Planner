@@ -94,6 +94,8 @@ export interface PlainBarProps {
   onMouseDown?: (e: MouseEvent) => void;
   resizeHandles?: ResizeHandles;
   barRef: (el: HTMLDivElement | null) => void;
+  // The loading bar along the bottom: 0-100 for a Cut or Panel task with a number (app/progress.ts).
+  progress?: number | null;
 }
 
 function PlainTaskBar(p: PlainBarProps) {
@@ -116,6 +118,7 @@ function PlainTaskBar(p: PlainBarProps) {
       onMouseDown={p.onMouseDown}
     >
       {p.isFlag ? '🚩' : null}
+      {typeof p.progress === 'number' ? <div class="bar-progress" aria-hidden="true"><div style={{ width: p.progress + '%' }} /></div> : null}
       {p.jobTag ? <BarTag tag={p.jobTag} /> : null}
       {p.subTags ? p.subTags.map((t, i) => <BarTag key={i} tag={t} />) : null}
       {p.resizeHandles ? (
@@ -181,6 +184,8 @@ export interface JobSpanSegmentData {
   fullWidth?: number;
   title: string;
   background?: string;
+  // Solid pieces only: the loading bar along the bottom, how much of THIS piece is filled, 0-1.
+  progress?: number | null;
   onMouseEnter?: (e: MouseEvent) => void;
   onMouseLeave?: () => void;
   onMouseMove?: (e: MouseEvent) => void;
@@ -215,7 +220,7 @@ function JobSpanSegment(s: JobSpanSegmentData & { borderRadius?: string }) {
       onMouseDown={s.onMouseDown}
       onClick={s.onOpen}
       onKeyDown={onKeyDown}
-    />
+    >{typeof s.progress === 'number' ? <div class="bar-progress" aria-hidden="true"><div style={{ width: Math.round(s.progress * 1000) / 10 + '%' }} /></div> : null}</div>
   );
 }
 
