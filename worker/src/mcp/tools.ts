@@ -24,6 +24,8 @@ import { isSafeIdString } from '../room-state.ts';
 import { hubJobsFor, jobStatusText, bunkPlanText } from '../hub.ts';
 import type { HubSnapshot } from '../hub.ts';
 import { todayUtc } from './schedule.ts';
+import { reportFactsText, reportText, cleanReport, shopDay } from '../report.ts';
+import type { DailyReport, ReportRead } from '../report.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type AnyObj = Record<string, any>;
@@ -43,6 +45,8 @@ export interface ToolContext {
   // The hub job record (hub.ts); optional so a context without it still
   // runs every other tool.
   hub?(): Promise<HubSnapshot>;
+  // Claude's morning report (report.ts).
+  reports?: { read(date?: string): Promise<ReportRead>; save(report: DailyReport): Promise<void> };
   maintenance(): Promise<{ active: boolean; message: string }>;
   now(): number;
   newId(): string;
@@ -1053,6 +1057,80 @@ export const TOOLS: ToolDef[] = [
         return { text: 'Saved. ' + summary, structured: { dryRun: false, saved: true, projectId, field, value } };
       }
       throw new ToolError('Someone changed the choices at the same moment, twice. Nothing was saved; try again.');
+    },
+  },
+  // ---- Claude's morning report (report.ts) ----
+  {
+    name: 'report_facts',
+    title: 'Facts for the morning report',
+    description: 'Everything needed to write the morning report, in one call: every open job in every project you can see, with its Board stage and days there, schedule (past / NOW / coming), open checklist items and their notes, bid and real hours, what its job folder shows (design files, bunk sheets, feet built, delivery tickets, with what is new in the last 3 days), recent comments, and FLAGS for clear problems (cut about to start with no design files, deliver passed with no ticket, hours over the bid, checklist items left open on a passed stage, past due). Ends with the last report, for comparison. Write the report from this, then save it with save_report.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { title: 'Facts for the morning report', ...READ },
+    minTier: 'editor',
+    async run(ctx) {
+      const state = await ctx.room.read();
+      const snap = await readHubFor(ctx, 'report_facts');
+      let last: DailyReport | null = null;
+      try { last = ctx.reports ? (await ctx.reports.read()).report : null; } catch (e) { console.error('report_facts: last report read failed:', e); }
+      const text = reportFactsText(state, ctx.user, snap, ctx.now(), last);
+      return { text, structured: { today: shopDay(ctx.now()), scannedAt: snap.meta ? snap.meta.scannedAt : null, lastReport: last ? last.date : null } };
+    },
+  },
+  {
+    name: 'get_report',
+    title: 'Read a morning report',
+    description: 'Reads the morning report shown on TeamSync\'s Reports page: the newest one, or the one of a given day (date). Also lists the days that have a report.',
+    inputSchema: { type: 'object', properties: { date: S.day }, additionalProperties: false },
+    annotations: { title: 'Read a morning report', ...READ },
+    minTier: 'editor',
+    async run(ctx, args) {
+      if (!ctx.reports) throw new ToolError('Reports are not available here.');
+      const date = day(args, 'date', false);
+      const got = await ctx.reports.read(date || undefined);
+      if (!got.report) return { text: date ? 'There is no report for ' + date + '.' + (got.dates.length ? ' Days with one: ' + got.dates.slice(0, 14).join(', ') + '.' : '') : 'No report has been written yet.', structured: { report: null, dates: got.dates } };
+      return { text: reportText(got.report), structured: { report: got.report, dates: got.dates } };
+    },
+  },
+  {
+    name: 'save_report',
+    title: 'Save the morning report',
+    description: 'Saves today\'s morning report to TeamSync\'s Reports page, replacing an earlier one from the same day. headline: one or two plain sentences on how today looks. sections: in the order they should be read, most urgent first, each { title, tone, items }; tone is critical (needs action now), warning (watch), good (went well / done) or info. Each item is one or two plain sentences about one thing; give its jobId and projectId (from report_facts) so the page can open the job. Plain shop English, no jargon, no ids in the text. Leave out sections with nothing in them. Use dryRun true to check it first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        headline: { type: 'string', minLength: 1, maxLength: 300 },
+        sections: {
+          type: 'array', minItems: 1, maxItems: 8,
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', minLength: 1, maxLength: 60 },
+              tone: { type: 'string', enum: ['critical', 'warning', 'good', 'info'] },
+              items: { type: 'array', maxItems: 25, items: { type: 'object', properties: { text: { type: 'string', minLength: 1, maxLength: 600 }, jobId: S.jobId, projectId: S.projectId }, required: ['text'], additionalProperties: false } },
+            },
+            required: ['title', 'tone', 'items'], additionalProperties: false,
+          },
+        },
+        dryRun: S.dryRun,
+      },
+      required: ['headline', 'sections'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Save the morning report', ...WRITE(true) },
+    minTier: 'projectAdmin',
+    async run(ctx, args) {
+      if (!canEditAtLeast(ctx.user, 'projectAdmin')) throw roleError(ctx.user, 'projectAdmin');
+      if (ctx.user.role !== 'admin' && ctx.user.assignedProjectId) throw new ToolError('The morning report covers every project, so an account assigned to one project can\'t save it.');
+      if (!ctx.reports) throw new ToolError('Reports are not available here.');
+      const clean = cleanReport(args);
+      if ('error' in clean) throw new ToolError('The report was not saved: ' + clean.error);
+      const dryRun = bool(args, 'dryRun');
+      const report: DailyReport = { date: shopDay(ctx.now()), headline: clean.headline, sections: clean.sections, writtenAt: ctx.now(), by: ctx.user.displayName + ' (via ' + (ctx.via || 'Claude') + ')' };
+      const count = report.sections.reduce((n, sct) => n + sct.items.length, 0);
+      if (dryRun) return { text: 'Preview only, nothing saved.\n' + reportText(report), structured: { dryRun: true, saved: false, date: report.date, items: count } };
+      await refuseDuringMaintenance(ctx);
+      try { await ctx.reports.save(report); } catch (e) { console.error('save_report failed:', e); throw new ToolError('TeamSync couldn\'t save the report just now. Try again in a moment.'); }
+      return { text: 'Saved the report for ' + report.date + ' (' + report.sections.length + ' sections, ' + count + ' items). It is on the Reports page now.', structured: { dryRun: false, saved: true, date: report.date, items: count } };
     },
   },
 ];

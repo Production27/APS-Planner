@@ -12,6 +12,8 @@ import { readItemizedRoom, writeFullRoom, writeRoomChange, migrateLegacyRoom, LE
 import type { KvStorage } from './room-storage.ts';
 import { writeHub, readHub } from './hub.ts';
 import type { HubJob } from './hub.ts';
+import { writeReport, readReport } from './report.ts';
+import type { DailyReport } from './report.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
 import type { RoomState, RoomMessage, Attachment } from './types.ts';
 import { describeChange, auditKey, AUDIT_PREFIX, AUDIT_RETENTION_DAYS } from './audit.ts';
@@ -320,6 +322,21 @@ export class ApsRoom {
     if (url.pathname === '/internal/hub-read' && request.method === 'POST') {
       const snap = await readHub(this.state.storage as unknown as KvStorage);
       return new Response(JSON.stringify(snap), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // Claude's morning report (report.ts), under its own 'rep|' prefix.
+    if (url.pathname === '/internal/report-put' && request.method === 'POST') {
+      let body: { report?: DailyReport };
+      try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
+      if (!body.report || typeof body.report.date !== 'string') return new Response('missing report', { status: 400 });
+      await writeReport(this.state.storage as unknown as KvStorage, body.report);
+      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/internal/report-read' && request.method === 'POST') {
+      let body: { date?: string } = {};
+      try { body = await request.json(); } catch (e) { /* no body = the newest */ }
+      const out = await readReport(this.state.storage as unknown as KvStorage, body && body.date);
+      return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (request.headers.get('Upgrade') === 'websocket') {

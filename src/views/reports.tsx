@@ -9,6 +9,8 @@ import { getVisibleJobs, syncCardColumns } from '../core/jobs';
 import { buildHomeOverdueRows, buildHomeStalledRows } from './home';
 import { displayNameForUsername } from '../app/user-roster';
 import { realTasks, validDate } from '../app/export';
+import { postUsersEndpoint } from '../app/worker-client';
+import { getStoredUsername } from '../auth/session';
 
 // Reports tab (#panel-reports). Laid out the way the easiest-to-read
 // finance and analytics apps are: pick a period (month / quarter / year,
@@ -337,6 +339,89 @@ function Insights({ items }: { items: Insight[] }) {
   );
 }
 
+// ===== Claude's report =====
+// Written each morning by Claude (worker/src/report.ts) and read from
+// POST /hub/report. When there is one, it is the page: the numbers and
+// charts fold away under one line at the bottom. Accounts that don't get a
+// report (and installs that have none) see the page as it always was.
+interface DailyItem { text: string; jobId?: string; projectId?: string }
+interface DailySection { title: string; tone: Insight['tone']; items: DailyItem[] }
+interface DailyReport { date: string; headline: string; sections: DailySection[]; writtenAt: number; by: string }
+let daily: { report: DailyReport | null; dates: string[] } | null = null;
+let dailyAt = 0;
+let dailyDate = '';            // '' = the newest
+let dailyLoading = false;
+let numbersOpen = false;
+const DAILY_FRESH_MS = 5 * 60 * 1000;
+
+function loadDaily(force?: boolean): void {
+  // Signed out (or the offline demo): there is no one to ask as.
+  if (!getStoredUsername()) return;
+  if (dailyLoading || (!force && daily && Date.now() - dailyAt < DAILY_FRESH_MS)) return;
+  dailyLoading = true;
+  postUsersEndpoint('hub/report', dailyDate ? { date: dailyDate } : undefined)
+    .then((d) => {
+      const report = d && d.report && Array.isArray(d.report.sections) ? d.report as DailyReport : null;
+      const dates = d && Array.isArray(d.dates) ? d.dates as string[] : [];
+      // A day without a report (stepped past the end): keep what is showing.
+      if (report || !daily) daily = { report, dates };
+    })
+    .catch(() => { if (!daily) daily = { report: null, dates: [] }; })
+    .finally(() => { dailyLoading = false; dailyAt = Date.now(); renderReportsIfActive(); });
+}
+
+function openReportJob(it: DailyItem) {
+  return (e: Event) => {
+    e.preventDefault();
+    if (it.projectId && it.projectId !== activeProjectId) switchProject(it.projectId);
+    if (it.projectId && it.projectId !== activeProjectId) return;   // switch refused
+    editJob(it.jobId as string);
+  };
+}
+
+// "Garage: cut starts Thursday…" links the job's name; anything else gets a
+// small "Open job" after the sentence.
+function DailyLine({ it }: { it: DailyItem }) {
+  if (!it.jobId) return <li>{it.text}</li>;
+  const cut = it.text.indexOf(': ');
+  if (cut > 0 && cut <= 70) return <li><a href="#" onClick={openReportJob(it)}>{it.text.slice(0, cut)}</a>{it.text.slice(cut)}</li>;
+  return <li>{it.text} <a href="#" class="rep-daily-open" onClick={openReportJob(it)}>Open job</a></li>;
+}
+
+function ClaudeReport({ r, dates }: { r: DailyReport; dates: string[] }) {
+  const i = dates.indexOf(r.date);
+  const older = i >= 0 && i < dates.length - 1 ? dates[i + 1] : '';
+  const newer = i > 0 ? dates[i - 1] : '';
+  const step = (d: string) => () => { dailyDate = d === dates[0] ? '' : d; loadDaily(true); };
+  const day = parseDay(r.date);
+  const isToday = day.getTime() === today0().getTime();
+  const dayName = formatDate(day, { weekday: 'long', month: 'long', day: 'numeric' }, undefined);
+  const at = r.writtenAt ? new Date(r.writtenAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+  return (
+    <section class="rep-hero rep-daily">
+      <header class="rep-daily-head">
+        <div>
+          <h3>{isToday ? 'Today' : dayName}</h3>
+          <p>{(isToday ? dayName + ' · ' : '') + 'Written by Claude' + (at ? ' at ' + at : '')}</p>
+        </div>
+        {dates.length > 1 ? (
+          <div class="rep-period">
+            <button type="button" class="rep-step" aria-label="Earlier report" disabled={!older || dailyLoading} onClick={step(older)}>‹</button>
+            <button type="button" class="rep-step" aria-label="Later report" disabled={!newer || dailyLoading} onClick={step(newer)}>›</button>
+          </div>
+        ) : null}
+      </header>
+      <p class="rep-headline">{r.headline}</p>
+      {r.sections.map((sct, k) => (
+        <div class={'rep-daily-sec ' + sct.tone} key={k}>
+          <h4><span class="rep-insight-icon" aria-hidden="true">{TONE_ICON[sct.tone] || 'i'}</span>{sct.title}</h4>
+          <ul>{sct.items.map((it, n) => <DailyLine key={n} it={it} />)}</ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function JobRow(p: { f: JobFacts; right: any }) {
   const meta = [p.f.dims.customer, p.f.dims.pm].filter((v) => v !== NOT_SET).join(' · ');
   return (
@@ -358,6 +443,7 @@ function DueBadge({ f }: { f: JobFacts }) {
 }
 
 function ReportsView() {
+  loadDaily();
   syncCardColumns();
   const t0 = today0();
   const all = getVisibleJobs().filter((j) => !j.isLinkedReference).map((j) => jobFacts(j, t0));
@@ -520,15 +606,26 @@ function ReportsView() {
   // (see src/app/page-controls.ts); phones keep it at the top of the page.
   const toolbar = <Toolbar all={all} t0={t0} earliest={earliest} />;
   const headerSlot = pageControlsInHeader() ? document.getElementById('appNavCtlReports') : null;
+  // With a report from Claude, that is the page; the numbers open on request.
+  const report = daily && daily.report;
+  const showNumbers = !report || numbersOpen;
 
   return (
     <div class="rep-wrap">
       <div class="rep-top">
         <h2>Reports</h2>
-        {headerSlot ? null : toolbar}
+        {headerSlot || !showNumbers ? null : toolbar}
       </div>
-      {headerSlot ? createPortal(toolbar, headerSlot) : null}
+      {headerSlot && showNumbers ? createPortal(toolbar, headerSlot) : null}
 
+      {report ? <ClaudeReport r={report} dates={(daily as { dates: string[] }).dates} /> : null}
+      {report ? (
+        <button type="button" class="rep-link rep-numbers-toggle" aria-expanded={numbersOpen} onClick={() => rerender(() => { numbersOpen = !numbersOpen; })}>
+          <span class="rep-caret" aria-hidden="true">{numbersOpen ? '▾' : '▸'}</span> Numbers and charts
+        </button>
+      ) : null}
+
+      {showNumbers ? <>
       <section class="rep-hero">
         <p class="rep-headline">{headline}</p>
         <div class="rep-stats">
@@ -656,6 +753,7 @@ function ReportsView() {
           </ul>
         ) : <p class="rep-empty">{state.groupMetric === 'open' ? 'No open jobs.' : 'No jobs finished ' + during + '.'}</p>}
       </Card>
+      </> : null}
     </div>
   );
 }

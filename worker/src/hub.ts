@@ -311,7 +311,7 @@ function when(start: string, finish: string, today: string): string {
   return fmtRange(start, f) + ' (' + tag + ')';
 }
 
-function scheduleLines(job: Job, project: Project, today: string): string[] {
+export function scheduleLines(job: Job, project: Project, today: string): string[] {
   const columns = columnsOf(project);
   const byPhase = new Map<string, Map<string, { start: string; finish: string }>>();
   jobUnits(job).forEach((u) => {

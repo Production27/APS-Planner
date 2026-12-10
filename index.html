@@ -1888,6 +1888,26 @@
   .rep-card header p { margin: 2px 0 0; font-size: var(--t-xs); color: var(--text-light); }
   .rep-card-aside { display: flex; gap: var(--s-2); flex-wrap: wrap; }
   .rep-empty { margin: 0; color: var(--text-light); font-size: var(--t-sm); }
+  /* Claude's morning report (ClaudeReport in src/views/reports.tsx). */
+  .rep-daily-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-3); }
+  .rep-daily-head h3 { margin: 0; font-size: 22px; font-weight: 800; color: var(--text); letter-spacing: -0.01em; }
+  .rep-daily-head p { margin: 2px 0 0; font-size: var(--t-xs); color: var(--text-light); }
+  .rep-daily .rep-headline { margin-bottom: 0; max-width: 70ch; }
+  .rep-daily-sec { margin-top: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--rep-line); }
+  .rep-daily-sec h4 { display: flex; align-items: center; gap: var(--s-2-5); margin: 0 0 var(--s-1); font-size: var(--t-md); font-weight: 700; color: var(--text); }
+  .rep-daily-sec.critical .rep-insight-icon { background: #c62828; }
+  .rep-daily-sec.warning .rep-insight-icon { background: #b26a00; }
+  .rep-daily-sec.good .rep-insight-icon { background: #1d7a36; }
+  .rep-daily-sec.info .rep-insight-icon { background: var(--primary-light); }
+  .rep-daily-sec ul { list-style: none; margin: 0; padding: 0 0 0 34px; }
+  .rep-daily-sec li { padding: 7px 0; font-size: var(--t-base); line-height: 1.5; color: var(--text); max-width: 80ch; }
+  .rep-daily-sec li + li { border-top: 1px solid var(--rep-line); }
+  .rep-daily-sec a { color: var(--primary); font-weight: 600; text-decoration: none; }
+  .rep-daily-sec a:hover { text-decoration: underline; }
+  body.dark-mode .rep-daily-sec a { color: var(--primary-ondark); }
+  .rep-daily-open { font-size: var(--t-sm); white-space: nowrap; }
+  .rep-numbers-toggle { align-self: flex-start; }
+  @media (max-width: 640px) { .rep-daily-sec ul { padding-left: 0; } }
   .rep-more { margin-top: var(--s-2); }
   /* Job lists (finished, per stage, per week). */
   .rep-jobs { list-style: none; margin: 0; padding: 0; }

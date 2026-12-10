@@ -15,6 +15,7 @@ import type { ToolContext, RoomGateway } from './tools.ts';
 import type { McpMessage } from '../room-do.ts';
 import type { HubSnapshot } from '../hub.ts';
 import { mergeWebPlans, readWebPlans } from '../hub.ts';
+import type { DailyReport, ReportRead } from '../report.ts';
 
 type ConnectorCtx = ExecutionContext & { props?: unknown; auth?: { token?: string } };
 
@@ -74,6 +75,17 @@ export function toolContext(env: Env, user: McpUser, via = 'Claude'): ToolContex
       // plans saved in the Bunk Organizer inside TeamSync (R2) beside the office PC's scan
       try { snap.jobs = mergeWebPlans(snap.jobs || [], await readWebPlans(env.BACKUP_BUCKET)); } catch (e) { console.error('web bunk plans:', e); }
       return snap;
+    },
+    reports: {
+      read: async (date?: string) => {
+        const res = await getRoomStub(env).fetch('https://internal/internal/report-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: date || '' }) });
+        if (!res.ok) throw new Error('room report-read answered ' + res.status);
+        return res.json() as Promise<ReportRead>;
+      },
+      save: async (report: DailyReport) => {
+        const res = await getRoomStub(env).fetch('https://internal/internal/report-put', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ report }) });
+        if (!res.ok) throw new Error('room report-put answered ' + res.status);
+      },
     },
     maintenance: () => getMaintenanceStatus(env),
     now: () => Date.now(),

@@ -46,6 +46,7 @@ import { handleAuthorize } from './mcp/authorize.ts';
 import { handleConnectedApps } from './mcp/connected-apps.ts';
 import { fetchWithConnector } from './mcp/oauth.ts';
 import { handleHubSync, handleHubFolders } from './hub.ts';
+import { handleHubReport } from './report.ts';
 import { handleAssistantChat, handleAssistantConfirm, handleAssistantProbe } from './assistant/chat.ts';
 import { handleBunkOrganizerOpen, handleBunkOrganizerProxy, handleBunkOrganizerProbe } from './bunk-organizer.ts';
 export { ApsRoom } from './room-do.ts';
@@ -241,6 +242,10 @@ const router = {
     // The job window's link button: the job folders (with Drive links) to pick from.
     if (url.pathname === "/hub/folders" && request.method === "POST") {
       return handleHubFolders(request, env, corsHeaders);
+    }
+    // Claude's morning report (report.ts), shown on the Reports page.
+    if (url.pathname === "/hub/report" && request.method === "POST") {
+      return handleHubReport(request, env, corsHeaders);
     }
     // The assistant built into the app (assistant/chat.ts): questions, the
     // Confirm button for a change it previewed, and a read-only test run.
