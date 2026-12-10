@@ -116,6 +116,7 @@ test('report_facts: every open job with schedule, checklist, hours, folder facts
   const r = await call(ctx(env), 'report_facts');
   assert.ok(!r.isError, r.text);
   const text = r.text;
+  assert.equal(r.structured.facts, text, 'the facts are in the structured result too (that is what Claude is shown)');
   assert.match(text, /Today is Tuesday, Dec 8 \(2026-12-08\)/);
   assert.match(text, /# Project: APS \{projectId p1\}/);
   const garage = text.slice(text.indexOf('## Garage'), text.indexOf('## Hours House') > text.indexOf('## Garage') ? text.indexOf('## Hours House') : undefined);

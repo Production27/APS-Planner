@@ -1073,7 +1073,8 @@ export const TOOLS: ToolDef[] = [
       let last: DailyReport | null = null;
       try { last = ctx.reports ? (await ctx.reports.read()).report : null; } catch (e) { console.error('report_facts: last report read failed:', e); }
       const text = reportFactsText(state, ctx.user, snap, ctx.now(), last);
-      return { text, structured: { today: shopDay(ctx.now()), scannedAt: snap.meta ? snap.meta.scannedAt : null, lastReport: last ? last.date : null } };
+      // Claude is shown the structured result when there is one, so the facts ride in it too.
+      return { text, structured: { today: shopDay(ctx.now()), scannedAt: snap.meta ? snap.meta.scannedAt : null, lastReport: last ? last.date : null, facts: text } };
     },
   },
   {
