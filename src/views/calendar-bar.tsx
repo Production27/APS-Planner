@@ -30,6 +30,8 @@ export interface CalBarSegmentBlock {
   left: number;
   width: number;
   background: string;
+  // This stretch's own loading bar: how much of it is filled, 0-1. null = none.
+  progress?: number | null;
 }
 
 export interface CalBarContent {
@@ -118,7 +120,7 @@ function CalBar(p: CalBarProps) {
           <div class="cal-bar-drag-right" data-drag="right" />
         </>
       ) : null}
-      {p.segments.map((s) => <div key={s.key} class="cal-bar-segment" style={{ left: s.left + 'px', width: s.width + 'px', background: s.background }} />)}
+      {p.segments.map((s) => <div key={s.key} class="cal-bar-segment" style={{ left: s.left + 'px', width: s.width + 'px', background: s.background }}>{typeof s.progress === 'number' ? <div class="bar-progress" aria-hidden="true"><div style={{ width: Math.round(s.progress * 1000) / 10 + '%' }} /></div> : null}</div>)}
       {hasBlocks ? <span class="cal-bar-content"><CalBarContentView c={p.content} /></span> : <CalBarContentView c={p.content} />}
       {typeof p.progress === 'number' ? <div class="bar-progress" aria-hidden="true"><div style={{ width: Math.round(p.progress * 1000) / 10 + '%' }} /></div> : null}
     </div>

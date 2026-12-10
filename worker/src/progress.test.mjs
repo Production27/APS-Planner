@@ -53,8 +53,9 @@ test('each bar gets the numbers of its own floor and part', () => {
   assert.equal(out.tasks['f3-inb-panel'], 41);         // 2,239 - 563 - 1,185 = 491 of 1,196
   assert.equal(out.tasks['f3-ib-panel'], undefined);   // no feet sheet for Int B
   assert.equal(out.tasks['f3-ext-del'], undefined);    // nothing measures a delivery
-  assert.deepEqual(Object.keys(out.phases).sort(), ['j|f2', 'j|f2|f2e', 'j|f2|f2n', 'j|f3', 'j|f3|f3b', 'j|f3|f3e', 'j|f3|f3n']);
-  assert.deepEqual([out.phases['j|f3|f3e'].cut, out.phases['j|f3|f3e'].panel], [98, 49]);
+  assert.deepEqual(Object.keys(out.phases).sort(), ['j|f2', 'j|f2|f2e', 'j|f3', 'j|f3|f3b', 'j|f3|f3e', 'j|f3|f3n']);
+  assert.deepEqual(out.phases['j|f3|f3e'], { pct: 49, stage: 'Built', cut: 100, panel: 49 });   // panels under way: it says Built
+  assert.deepEqual(out.phases['j|f3|f3b'], { pct: 62, stage: 'Cut', cut: 62, panel: null });      // still cutting: it says Cut
   assert.equal(out.phases['j|f3'].panel, 28);   // 251 + 0 + 491 of 505 + 903 + 1,196
   const j = out.jobs.j;
   assert.ok(j.pct > 0 && j.pct < 100 && j.cut !== null && j.panel !== null);
@@ -95,4 +96,22 @@ test('the first cut on a saw pulls the Cut start to that day, and nothing else',
   assert.equal(cutStarts({ p1: p }, h, '2026-12-20').length, 0);
   h[0].cut.forEach((c) => { c.cut = 0; });
   assert.equal(cutStarts({ p1: p }, h, '2026-12-10').length, 0);
+});
+
+test('a cut long before the Cut task starts is other work, and a job with no dated Cut task gets no cut number', () => {
+  const h = hub();
+  // the only cut on the 3rd floor Int B file was three weeks before its Cut task starts
+  h[0].cut = [cut('Saw 2', 'Howard_Lake3IntB', 800, 800, '2026-11-17T10:00')];
+  const p = project();
+  p.jobs.j.phases[1].subPhases[1].tasks = [task('f3-ib-cut', 'c', '2026-12-14', '2026-12-15')];
+  const out = { jobs: {}, phases: {}, tasks: {} };
+  progressOf(p, h, '2026-12-10', out, () => true);
+  assert.equal(out.tasks['f3-ib-cut'], undefined);
+  assert.equal(out.phases['j|f3|f3b'], undefined);
+  // design-only: files in the folder, a Cut task with no dates
+  const q = project();
+  q.jobs.j.phases = [{ id: 'f3', name: 'F3', subPhases: [{ id: 'f3b', name: 'Int B', tasks: [{ id: 'x', columnId: 'c', start: '', finish: '' }] }] }];
+  const none = { jobs: {}, phases: {}, tasks: {} };
+  progressOf(q, hub(), '2026-12-10', none, () => true);
+  assert.deepEqual(none, { jobs: {}, phases: {}, tasks: {} });
 });

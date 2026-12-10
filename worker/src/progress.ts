@@ -13,10 +13,10 @@ import type { HubJob, HubFile, HubSnapshot } from './hub.ts';
 import { hubJobsFor, words } from './hub.ts';
 import { cutOfFile, stem, pctOf } from './saw.ts';
 import type { HubCut } from './saw.ts';
-import { jobUnits, isRealTask, stageName, columnsOf, primaryCard, isJobVisible, isProjectArchived } from './mcp/schedule.ts';
+import { jobUnits, isRealTask, stageName, columnsOf, isJobVisible, isProjectArchived } from './mcp/schedule.ts';
 import type { McpUser } from './mcp/schedule.ts';
 import { roomGateway } from './mcp/handler.ts';
-import { resolveCaller, getUser } from './users.ts';
+import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 
@@ -36,10 +36,10 @@ export function partOf(text: string): string {
   if (/\bint\w*[\s._-]*b\b|\bib\b|\bbearing/i.test(t)) return 'Int B';
   return '';
 }
-// Phase "3 F2" = building 3, floor 2; "F3" = floor 3; "2nd floor" = floor 2.
+// Phase "3 F2" = building 3, floor 2; "F3" = floor 3; "2nd floor" and "2F" = floor 2.
 export function scopeOf(phase: string, subPhase: string): Scope {
   const p = String(phase || '');
-  const fl = p.match(/\bF(?:loor|lr)?\.?\s*(\d)\b/i) || p.match(/\b(\d)(?:st|nd|rd|th)\b/i) || String(subPhase || '').match(/\bF(?:loor|lr)?\.?\s*(\d)\b/i);
+  const fl = p.match(/\bF(?:loor|lr)?\.?\s*(\d)\b/i) || p.match(/\b(\d)(?:st|nd|rd|th)\b/i) || p.match(/\b(\d)\s*F\b/i) || String(subPhase || '').match(/\bF(?:loor|lr)?\.?\s*(\d)\b/i);
   const rest = fl ? p.replace(fl[0], ' ') : p;
   const b = rest.match(/\b(\d{1,2})\b/);
   return { building: b ? b[1] : '', floor: fl ? fl[1] : '', part: partOf(subPhase) || partOf(rest) };
@@ -109,17 +109,6 @@ export function measure(files: FileFacts[], today: string): Measure {
   };
 }
 
-// Cut and panel as one number for the job: weighted by the bid hours (Design / Cut / Panel)
-// when the job has them, else one part cut to three parts panel (how the hours usually fall).
-function overall(m: Measure, bidHours: string): number | null {
-  if (m.cut === null && m.panel === null) return null;
-  if (m.cut === null) return m.panel;
-  const h = String(bidHours || '').split('/').map((v) => parseFloat(v));
-  const wc = h.length === 3 && h[1] > 0 && h[2] > 0 ? h[1] : 1, wp = h.length === 3 && h[1] > 0 && h[2] > 0 ? h[2] : 3;
-  const v = (m.cut * wc + (m.panel || 0) * wp) / (wc + wp);
-  return m.cut >= 100 && (m.panel || 0) >= 100 ? 100 : Math.min(99, Math.floor(v));
-}
-
 // What a bar shows once its dates have gone by (Karl: "assume its done if it gets close and is
 // scheduled to be done"): close = done. Not close and still being worked on this week = the real
 // number (it is running late). Not close and nothing lately = unknown, no fill: old files drop
@@ -130,46 +119,87 @@ export function shown(pct: number | null, last: string, finish: string, today: s
   return last && (Date.parse(today) - Date.parse(last)) / 86400000 <= 7 ? pct : null;
 }
 
-export interface JobProgress { pct: number | null; cut: number | null; panel: number | null }
+// What a job (or one phase or sub-phase of it) says after its name: the stage it is in and how far.
+// "Built 41%" once panels are being built, "Cut 78%" before that. cut / panel are both kept for the tooltip.
+export interface JobProgress { pct: number; stage: 'Cut' | 'Built'; cut: number | null; panel: number | null }
 // phases: one entry per Board card, keyed jobId + '|' + phaseId ('' when the job has no phases),
 // and one per sub-phase, keyed jobId + '|' + phaseId + '|' + subPhaseId.
 export interface ProgressOut { jobs: Record<string, JobProgress>; phases: Record<string, JobProgress>; tasks: Record<string, number> }
 
+// A saw's cut on this job's files counts for a Cut task only when it belongs to it: cut more than
+// two weeks before the task even starts is an earlier piece of work under the same file name
+// (a basement cut in November, the main floor scheduled for December).
+const EARLY_CUT_DAYS = 14;
+function cutBelongs(lastCut: string, start: string): boolean {
+  return !lastCut || !start || (Date.parse(start) - Date.parse(lastCut)) / 86400000 <= EARLY_CUT_DAYS;
+}
+
+interface StageTasks { cut: AnyTask[]; panel: AnyTask[] }
+type AnyTask = { id?: unknown; start?: unknown; finish?: unknown };
+const dayOf = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : '');
+const endOf = (t: AnyTask) => dayOf(t.finish) || dayOf(t.start);
+
+// The numbers of a set of files as its tasks would show them: a stage with no dated task gets no
+// number (a design-only job has files and never a cut), and the dates-gone-by rule (shown) is
+// applied against the stage's last finish.
+function summed(files: FileFacts[], tasks: StageTasks, today: string): JobProgress | null {
+  if (!files.length) return null;
+  const m = measure(files, today);
+  const cutT = tasks.cut.filter((t) => dayOf(t.start) && cutBelongs(m.lastCut, dayOf(t.start)));
+  const panelT = tasks.panel.filter((t) => dayOf(t.start));
+  const last = (ts: AnyTask[]) => ts.map(endOf).sort().pop() || '';
+  const cut = cutT.length ? shown(m.cut, m.lastCut, last(cutT), today) : null;
+  const panel = panelT.length ? shown(m.panel, m.lastBuilt, last(panelT), today) : null;
+  if (panel !== null && (panel > 0 || cut === null)) return { pct: panel, stage: 'Built', cut, panel };
+  if (cut !== null) return { pct: cut, stage: 'Cut', cut, panel };
+  return null;
+}
+
 export function progressOf(project: Project, hub: HubJob[], today: string, into: ProgressOut, visible: (job: Job) => boolean): void {
   const columns = columnsOf(project);
+  const stageTasks = (tasks: AnyTask[]): StageTasks => {
+    const real = tasks.filter((t) => isRealTask(t as Record<string, unknown>));
+    const of = (re: RegExp) => real.filter((t) => re.test(stageName(t as Record<string, unknown>, columns).toLowerCase()));
+    return { cut: of(/^cut/), panel: of(/^panel/) };
+  };
   Object.values(project.jobs || {}).forEach((job) => {
     if (!job || job.archived || !visible(job)) return;
     const folders = hubJobsFor(job, project, hub);
     if (!folders.length) return;
-    const card0 = primaryCard(job, project);
-    const bidOf = card0 && card0.customFields && typeof card0.customFields.bidHours === 'string' ? card0.customFields.bidHours : '';
     const all = new Map<string, FileFacts>();
-    const byPhase = new Map<string, Map<string, FileFacts>>();
+    const allTasks: AnyTask[] = [];
+    const byPhase = new Map<string, { files: Map<string, FileFacts>; tasks: AnyTask[] }>();
     jobUnits(job).forEach((u) => {
       const files = filesFor(scopeOf(u.phase, u.subPhase), folders);
       if (!files.length) return;
       const ph = u.phaseId || '';
-      if (u.subPhaseId) { const sp = overall(measure(files, today), bidOf); if (sp !== null) { const sm = measure(files, today); into.phases[job.id + '|' + ph + '|' + u.subPhaseId] = { pct: sp, cut: sm.cut, panel: sm.panel }; } }
-      if (!byPhase.has(ph)) byPhase.set(ph, new Map());
-      files.forEach((x) => { all.set(x.folder.id + '|' + x.file.file, x); (byPhase.get(ph) as Map<string, FileFacts>).set(x.folder.id + '|' + x.file.file, x); });
+      if (!byPhase.has(ph)) byPhase.set(ph, { files: new Map(), tasks: [] });
+      const group = byPhase.get(ph) as { files: Map<string, FileFacts>; tasks: AnyTask[] };
+      files.forEach((x) => { all.set(x.folder.id + '|' + x.file.file, x); group.files.set(x.folder.id + '|' + x.file.file, x); });
+      group.tasks.push(...u.tasks); allTasks.push(...u.tasks);
+      if (u.subPhaseId) {
+        const sp = summed(files, stageTasks(u.tasks), today);
+        if (sp) into.phases[job.id + '|' + ph + '|' + u.subPhaseId] = sp;
+      }
+      // each bar: this unit's number against the bar's own dates
       const m = measure(files, today);
-      u.tasks.forEach((t) => {
-        if (!isRealTask(t) || typeof t.id !== 'string') return;
-        const st = stageName(t, columns).toLowerCase();
-        const isCut = /^cut/.test(st);
-        const v = shown(isCut ? m.cut : /^panel/.test(st) ? m.panel : null, isCut ? m.lastCut : m.lastBuilt, typeof t.finish === 'string' && t.finish ? t.finish : String(t.start || ''), today);
+      const st = stageTasks(u.tasks);
+      st.cut.forEach((t) => {
+        if (typeof t.id !== 'string' || !dayOf(t.start) || !cutBelongs(m.lastCut, dayOf(t.start))) return;
+        const v = shown(m.cut, m.lastCut, endOf(t), today);
+        if (v !== null) into.tasks[t.id] = v;
+      });
+      st.panel.forEach((t) => {
+        if (typeof t.id !== 'string' || !dayOf(t.start)) return;
+        const v = shown(m.panel, m.lastBuilt, endOf(t), today);
         if (v !== null) into.tasks[t.id] = v;
       });
     });
-    if (!all.size) return;
-    const m = measure(Array.from(all.values()), today);
-    const bid = bidOf;
-    const pct = overall(m, bid);
-    if (pct !== null) into.jobs[String(job.id)] = { pct, cut: m.cut, panel: m.panel };
-    byPhase.forEach((fs, ph) => {
-      const pm = measure(Array.from(fs.values()), today);
-      const pp = overall(pm, bid);
-      if (pp !== null) into.phases[job.id + '|' + ph] = { pct: pp, cut: pm.cut, panel: pm.panel };
+    const whole = summed(Array.from(all.values()), stageTasks(allTasks), today);
+    if (whole) into.jobs[String(job.id)] = whole;
+    byPhase.forEach((g, ph) => {
+      const pp = summed(Array.from(g.files.values()), stageTasks(g.tasks), today);
+      if (pp) into.phases[job.id + '|' + ph] = pp;
     });
   });
 }
@@ -222,14 +252,27 @@ export function cutStarts(projects: Record<string, Project>, hub: HubJob[], toda
 
 export async function handleHubProgress(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
-  const caller = await resolveCaller(env, body);
-  const user = caller ? await getUser(env, caller.username) : null;
-  if (!user) return json({ error: 'Invalid credentials' }, 401);
   const out: ProgressOut = { jobs: {}, phases: {}, tasks: {} };
-  if (!tierAtLeast(user.role, PROGRESS_MIN_TIER)) return json(out, 200);
-  const me = user as unknown as McpUser;
+  // The office PC (Bearer HUB_SYNC_TOKEN, as for /hub/sync) may read it too: for checking the
+  // numbers and for the morning update. `names: true` adds each job's name to its entry.
+  const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
+  const auth = request.headers.get('Authorization') || '';
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  let me: McpUser;
+  let names = false;
+  if (bearer) {
+    if (!secret || secret.length < 32 || !timingSafeEqualStr(bearer, secret)) return json({ error: 'unauthorized' }, 401);
+    me = { username: 'office-pc', displayName: 'Office PC', role: 'admin', assignedProjectId: null };
+    names = true;
+  } else {
+    let body: { token?: string };
+    try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
+    const caller = await resolveCaller(env, body);
+    const user = caller ? await getUser(env, caller.username) : null;
+    if (!user) return json({ error: 'Invalid credentials' }, 401);
+    if (!tierAtLeast(user.role, PROGRESS_MIN_TIER)) return json(out, 200);
+    me = user as unknown as McpUser;
+  }
   const [state, hubRes] = await Promise.all([
     roomGateway(env, me, 'TeamSync').read(),
     getRoomStub(env).fetch('https://internal/internal/hub-read', { method: 'POST' }),
@@ -241,5 +284,16 @@ export async function handleHubProgress(request: Request, env: Env, cors: Record
     if (!p || isProjectArchived(p)) return;
     progressOf(p, snap.jobs || [], today, out, (job) => isJobVisible(job, p, me));
   });
+  if (names) {
+    const list: unknown[] = [];
+    Object.values(state.projects || {}).forEach((p) => Object.values((p && p.jobs) || {}).forEach((job) => {
+      const j = out.jobs[String(job.id)];
+      if (!j) return;
+      const units = jobUnits(job).map((u) => ({ phase: [u.phase, u.subPhase].filter(Boolean).join(' / '), all: out.phases[job.id + '|' + (u.phaseId || '') + (u.subPhaseId ? '|' + u.subPhaseId : '')] || null,
+        bars: u.tasks.filter((t) => isRealTask(t) && out.tasks[t.id] !== undefined).map((t) => stageName(t, columnsOf(p)) + ' ' + t.start + '..' + t.finish + ' = ' + out.tasks[t.id] + '%') })).filter((u) => u.all || u.bars.length);
+      list.push({ job: job.name, ...j, units });
+    }));
+    return json({ list }, 200);
+  }
   return json(out, 200);
 }

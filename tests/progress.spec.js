@@ -22,8 +22,8 @@ async function open(page, numbers) {
         const phase = getJobPhases(job)[0];
         const tasks = (getPhaseSubUnits(phase)[0].tasks || []).filter((t) => t.id && !t.isDueMarker);
         tasks.slice(0, 2).forEach((t) => { out.tasks[t.id] = steps[n++ % steps.length]; });
-        out.phases[job.id + '|' + (phase.id || '')] = { pct: 48, cut: 100, panel: 31 };
-        out.jobs[job.id] = { pct: 48, cut: 100, panel: 31 };
+        out.phases[job.id + '|' + (phase.id || '')] = { pct: 31, stage: 'Built', cut: 100, panel: 31 };
+        out.jobs[job.id] = { pct: 31, stage: 'Built', cut: 100, panel: 31 };
       });
       return out;
     }) : {};
@@ -53,14 +53,16 @@ test('bars with a number get a loading strip and a percentage; cards get the job
   if (SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: SHOTS + '/gantt.png' }); }
 
   await page.evaluate(() => switchTabMorphed('board'));
-  await expect(page.locator('.board-card-title .job-pct').first()).toHaveText('48%');
+  await expect(page.locator('.board-card-title .job-pct').first()).toHaveText('Built 31%');
   await expect(page.locator('.board-card-title .job-pct').first()).toHaveAttribute('title', 'Cut 100% · Built 31%');
   if (SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: SHOTS + '/board.png' }); }
 
   await page.evaluate(() => switchTabMorphed('calendar'));
-  // a job whose stages run on from one another is one bar: it gets the job's number
-  await expect(page.locator('.cal-event-bar .bar-progress').first()).toBeVisible();
-  await expect(page.locator('.cal-event-bar .bar-pct').first()).toHaveText('48%');
+  // a job whose stages run on from one another is one bar: each stage's stretch has its own fill,
+  // and the job's number follows its name
+  await expect(page.locator('.cal-event-bar .cal-bar-segment .bar-progress').first()).toBeAttached();
+  await expect(page.locator('.cal-event-bar .bar-pct').first()).toHaveText('Built 31%');
+  expect(await page.locator('.cal-bar-segment .bar-progress').count()).toBeLessThan(await page.locator('.cal-bar-segment').count());
   if (SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: SHOTS + '/calendar.png' }); }
 });
 

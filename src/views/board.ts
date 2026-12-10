@@ -67,7 +67,7 @@ import { openModal, closeModal, showToast, onPanelResize, toggleMsDropdown, msSe
 import { hasMinTier } from '../auth/permissions';
 import { getStoredSessionToken } from '../auth/session';
 import { fetchWithReauth } from '../app/worker-client';
-import { cardProgress, progressWords } from '../app/progress';
+import { cardProgress, progressWords, progressLabel } from '../app/progress';
 import { offerUndo } from '../app/undo';
 import { archiveJob } from './job-list';
 import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove } from './checklist';
@@ -1625,7 +1625,7 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
     title: hasOverride ? overrideTitle : undefined,
     overrideBadge: hasOverride ? { title: overrideTitle + '. Click to reconnect now.', onClick: () => reconnectCard(card.id) } : null,
     cardTitle: card.title || '',
-    pctLabel: cardPct ? cardPct.pct + '%' : undefined,
+    pctLabel: progressLabel(cardPct) || undefined,
     pctTitle: cardPct ? (progressWords(cardPct) || 'Done so far') : undefined,
     metaLines,
     dueBadge,

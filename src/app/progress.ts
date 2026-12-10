@@ -6,7 +6,8 @@
 // A bar or job the folders say nothing about simply has no number, and then nothing is drawn.
 import { postUsersEndpoint } from './worker-client';
 
-export interface JobProgress { pct: number; cut: number | null; panel: number | null }
+// stage says which number pct is: 'Built' once panels are being built, 'Cut' before that.
+export interface JobProgress { pct: number; stage?: 'Cut' | 'Built'; cut: number | null; panel: number | null }
 
 let jobs: Record<string, JobProgress> = {};
 let phases: Record<string, JobProgress> = {};
@@ -27,6 +28,10 @@ export function cardProgress(jobId: string | null | undefined, phaseId: string |
 }
 export function jobProgress(jobId: string | null | undefined): JobProgress | null {
   return (jobId && jobs[jobId]) || null;
+}
+// "Cut 78%" / "Built 41%": what goes after a job's name.
+export function progressLabel(p: JobProgress | null): string {
+  return p ? (p.stage ? p.stage + ' ' : '') + p.pct + '%' : '';
 }
 // "Cut 62% · Built 41%", for a tooltip.
 export function progressWords(p: JobProgress | null): string {

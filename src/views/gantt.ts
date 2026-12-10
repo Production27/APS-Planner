@@ -44,7 +44,7 @@ import { renderGridLinesInto, renderRowBgInto, renderTodayLineInto, type RowBgEn
 import { updateGanttPinnedNames } from './gantt-pinned-names';
 import { showToast, moveTooltip, hideTooltip } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
-import { taskProgress, cardProgress, progressWords, fillOfPiece } from '../app/progress';
+import { taskProgress, cardProgress, progressWords, progressLabel, fillOfPiece } from '../app/progress';
 
 // Ambient globals this file shares verbatim with other src/ files
 // (BOARD_COLUMNS, saveJobs(), showToast(), etc.) are declared once in
@@ -1920,7 +1920,7 @@ function renderLeftPanelRows(visibleRows: GanttRow[], rowBgLayer: HTMLElement, g
       dateStr,
       taskPill,
       mainLabel,
-      pctLabel: rowPct ? rowPct.pct + '%' : undefined,
+      pctLabel: progressLabel(rowPct) || undefined,
       pctTitle: rowPct ? (progressWords(rowPct) || 'Done so far') : undefined,
       mainLabelColorLight: mainLabelColors.light,
       mainLabelColorDark: mainLabelColors.dark,
@@ -3654,6 +3654,11 @@ function buildSubUnitClusters(job: any, subUnit: SubPhase, hiddenOrders: Set<num
         // to a plain one-task segment, silently losing the overlap.
         taskCount: covering.length,
         colors: Array.from(new Set(covering.map(function (t) { return t.color || job.color || '#3949ab'; }))),
+        // One task alone on these days: which one, and its own whole run (it can be longer than
+        // this stretch when part of it overlaps a neighbour) — for its loading bar (app/progress.ts).
+        taskId: covering.length === 1 ? covering[0].id : undefined,
+        taskStart: covering.length === 1 ? getDaysDiff(minStart, new Date(covering[0].start + 'T00:00:00')) : 0,
+        taskDays: covering.length === 1 ? getDaysDiff(new Date(covering[0].start + 'T00:00:00'), new Date(covering[0].finish + 'T00:00:00')) + 1 : 0,
       });
     }
     di = dj + 1;
@@ -3681,7 +3686,7 @@ function buildSubUnitClusters(job: any, subUnit: SubPhase, hiddenOrders: Set<num
       // buildCalBarHtml positions these relative to the bar it's building,
       // which is now exactly this cluster.
       segments: c.segs.map(function (s: any) {
-        return { startOffset: s.startOffset - c.startOffset, endOffset: s.endOffset - c.startOffset, taskCount: s.taskCount, colors: s.colors };
+        return { startOffset: s.startOffset - c.startOffset, endOffset: s.endOffset - c.startOffset, taskCount: s.taskCount, colors: s.colors, taskId: s.taskId, taskOffset: s.taskStart - c.startOffset, taskDays: s.taskDays };
       }),
     };
   });
