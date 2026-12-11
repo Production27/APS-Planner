@@ -235,6 +235,7 @@
   /* The APS layer (src/app/areas.ts): only the picked area's pages show in the tab strip. */
   body[data-area="sched"] #appNavNotch .nav-tab:not([data-area="sched"]),
   body[data-area="design"] #appNavNotch .nav-tab:not([data-area="design"]),
+  body[data-area="cut"] #appNavNotch .nav-tab:not([data-area="cut"]),
   body[data-area="panel"] #appNavNotch .nav-tab:not([data-area="panel"]) { display: none !important; }
   /* The areas: a strip on phones (only when there is more than one), the left column on wider screens. */
   .area-rail { display: none; }
@@ -1822,6 +1823,8 @@
   .pt-table td { text-align: right; padding: 8px 10px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pt-table th:first-child, .pt-table td:first-child { text-align: left; padding-left: 0; }
   .pt-table .pt-jobs { text-align: left; white-space: normal; color: var(--text-light); }
+  .ct-last { font-size: 18px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+  .ct-table { margin-top: 4px; }
   .built-wrap { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; display: flex; flex-direction: column; gap: 12px; }
   .built-msg { margin: 40px auto; max-width: 520px; padding: 0 16px; font-size: 15px; color: var(--text-light); text-align: center; }
   .built-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--danger-tint); color: var(--danger-text); font-size: 14px; }
@@ -3488,7 +3491,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="reports"] .manager-sidebar,
     body[data-mobile-view="built"] .manager-sidebar,
     body[data-mobile-view="ptoday"] .manager-sidebar,
-    body[data-mobile-view="pfeet"] .manager-sidebar { display: none; }
+    body[data-mobile-view="pfeet"] .manager-sidebar,
+    body[data-mobile-view="ctoday"] .manager-sidebar,
+    body[data-mobile-view="csaws"] .manager-sidebar { display: none; }
     body[data-mobile-view="home"] .app-shell-main,
     body[data-mobile-view="checklist"] .app-shell-main,
     body[data-mobile-view="board"] .app-shell-main,
@@ -3497,7 +3502,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="reports"] .app-shell-main,
     body[data-mobile-view="built"] .app-shell-main,
     body[data-mobile-view="ptoday"] .app-shell-main,
-    body[data-mobile-view="pfeet"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
+    body[data-mobile-view="pfeet"] .app-shell-main,
+    body[data-mobile-view="ctoday"] .app-shell-main,
+    body[data-mobile-view="csaws"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
     /* The work card's inset only while it's showing (it collapses to zero
        width on the Jobs view, where a margin would leave a sliver). */
     body .app-shell-main { margin: 0; }
@@ -3509,7 +3516,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="reports"] .app-shell-main,
     body[data-mobile-view="built"] .app-shell-main,
     body[data-mobile-view="ptoday"] .app-shell-main,
-    body[data-mobile-view="pfeet"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
+    body[data-mobile-view="pfeet"] .app-shell-main,
+    body[data-mobile-view="ctoday"] .app-shell-main,
+    body[data-mobile-view="csaws"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
     /* #formArea escapes that zero-width collapse via position:fixed —
        its width:min(888px,100%) then resolves against the viewport
        instead of its now-collapsed containing block, and fixed
@@ -4042,11 +4051,15 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
        screen readers' sake and the tests, out of sight. */
     /* The top bar names the page now, so Reports drops its own heading. */
     #panel-reports .rep-top h2 { display: none; }
-    .app-nav-menu { position: fixed; left: 22px; top: 10px; margin: 0; }
+    /* The logo and name sit on top of the column, the jobs button under them (Karl, 2026-12-11). */
+    .app-nav-brand { position: fixed; left: 0; top: 8px; width: var(--pages-col); z-index: 2; flex-direction: column; gap: 2px; font-size: 12px; }
+    .app-nav-menu { position: fixed; left: 22px; top: 62px; margin: 0; }
+    /* The page's name is back in the top bar, ahead of the tabs (Karl, 2026-12-11). */
+    .app-nav-page { display: block; font-size: 19px; font-weight: 700; color: var(--text); white-space: nowrap; margin-left: var(--s-1); }
     .app-nav-right { margin-left: auto; }
     /* The areas column (Karl, 2026-12-11; it held the page icons before): icon over name. */
     .area-rail {
-      display: flex; position: fixed; left: 0; top: 64px; width: var(--pages-col); z-index: 2;
+      display: flex; position: fixed; left: 0; top: 110px; width: var(--pages-col); z-index: 2;
       flex-direction: column; align-items: center; gap: 6px;
     }
     .area-btn { flex-direction: column; gap: 3px; width: 74px; height: auto; padding: 8px 0 6px; border-radius: 12px; font-size: 11px; font-weight: 600; }
@@ -4077,9 +4090,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body:has(#panel-reports.active) .nav-tab:not(.active) .nav-tab-label { display: none; }
     body:has(#panel-calendar.active) .nav-tab:not(.active),
     body:has(#panel-reports.active) .nav-tab:not(.active) { padding: 0 9px; }
-    /* ...and the logo stays while the "TeamSync" word goes. */
-    body:has(#panel-calendar.active) .app-nav-brand,
-    body:has(#panel-reports.active) .app-nav-brand { font-size: 0; gap: 0; }
     .app-nav-ctl .calendar-toolbar, .app-nav-ctl .rep-toolbar { flex: 1; min-width: 0; margin: 0; flex-wrap: nowrap; gap: var(--s-2); }
     .app-nav-ctl .calendar-toolbar h3 { font-size: 17px; font-weight: 700; margin: 0 var(--s-1); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .app-nav-ctl #calFilterBar { margin-left: auto; flex-wrap: nowrap; }
@@ -4089,13 +4099,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     /* Menus open under a button near the right edge, so they align right. */
     .app-nav-ctl .rep-filter-menu { left: auto; right: 0; }
   }
-  /* Room for Calendar's and Reports' controls on smaller laptops: the logo
-     stays, the "TeamSync" word goes. 1320px since the Assistant button
-     joined the top bar (2026-12-08). */
-  @media (min-width: 481px) and (max-width: 1320px) and (min-height: 481px) {
-    .app-nav-brand { font-size: 0; gap: 0; }
-  }
-
 </style>
 <base target="_blank">
 </head>
@@ -4378,6 +4381,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   <nav class="area-rail" id="areaRail" aria-label="Areas">
     <button type="button" class="area-btn active" data-area="sched" id="area-sched" aria-current="true"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3" fill="#3949ab"/><rect x="3" y="5" width="18" height="5" rx="2.5" fill="#283593"/><rect x="7" y="13" width="4" height="4" rx="1" fill="#fff"/></svg><span>Scheduling</span></button>
     <button type="button" class="area-btn" data-area="design" id="area-design" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19l-5 1z" fill="#8e6bd6"/><path d="M14 6l4 4" stroke="#fff" stroke-width="1.6"/></svg><span>Design</span></button>
+    <button type="button" class="area-btn" data-area="cut" id="area-cut" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg><span>Cut</span></button>
     <button type="button" class="area-btn" data-area="panel" id="area-panel" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="#5c7fd6"/><path d="M8 5v14M13 5v14M18 5v14" stroke="#fff" stroke-width="1.6"/></svg><span>Panel</span></button>
   </nav>
   <nav class="app-nav-island" id="appNavNotch" aria-label="Views">
@@ -4390,11 +4394,13 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <button type="button" class="nav-tab" data-tab="reports" data-area="sched" id="tab-reports" title="Reports" aria-label="Reports"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="4" y="12" width="4" height="8" rx="1" fill="#00897b"/><rect x="10" y="7" width="4" height="13" rx="1" fill="#00897b" opacity="0.75"/><rect x="16" y="4" width="4" height="16" rx="1" fill="#00897b" opacity="0.5"/></svg><span class="nav-tab-label">Reports</span></button>
     <!-- Bunk Organizer (src/app/bunk-organizer.ts): the whole program, run on TeamSync's server. Hidden
          until the server says it is on and you may use it (editor or above). -->
-    <button type="button" class="nav-tab" data-tab="bunks" data-area="design" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="5" y="10" width="14" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="7" y="5" width="10" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Bunks</span></button>
     <!-- The Panel area (src/app/areas.ts, panel-today.ts, built.ts). Hidden until a job has panels. -->
+    <button type="button" class="nav-tab" data-tab="ctoday" data-area="cut" id="tab-ctoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
+    <button type="button" class="nav-tab" data-tab="csaws" data-area="cut" id="tab-csaws" title="Saws" aria-label="Saws" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#8d6e63"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg><span class="nav-tab-label">Saws</span></button>
     <button type="button" class="nav-tab" data-tab="ptoday" data-area="panel" id="tab-ptoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#3949ab"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
     <button type="button" class="nav-tab" data-tab="built" data-area="panel" id="tab-built" title="Built" aria-label="Built" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="#1e7d3c"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Built</span></button>
     <button type="button" class="nav-tab" data-tab="pfeet" data-area="panel" id="tab-pfeet" title="Feet per day" aria-label="Feet per day" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="4" y="13" width="4" height="7" rx="1" fill="#00897b"/><rect x="10" y="8" width="4" height="12" rx="1" fill="#00897b"/><rect x="16" y="4" width="4" height="16" rx="1" fill="#00897b"/></svg><span class="nav-tab-label">Feet per day</span></button>
+    <button type="button" class="nav-tab" data-tab="bunks" data-area="panel" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="5" y="10" width="14" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="7" y="5" width="10" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Bunk Organizer</span></button>
   </nav>
   <!-- Calendar's and Reports' own controls on wide screens
        (src/app/page-controls.ts); each slot shows only while its page is active. -->
@@ -4738,6 +4744,12 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
       <div id="bunksBody"></div>
     </div>
     <!-- PANEL AREA: Today and Feet per day — src/app/panel-today.ts -->
+    <div class="tab-panel" id="panel-ctoday">
+      <div id="ctodayBody" class="aps-page"></div>
+    </div>
+    <div class="tab-panel" id="panel-csaws">
+      <div id="csawsBody" class="aps-page"></div>
+    </div>
     <div class="tab-panel" id="panel-ptoday">
       <div id="ptodayBody" class="aps-page"></div>
     </div>

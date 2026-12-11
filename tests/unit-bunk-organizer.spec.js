@@ -24,11 +24,11 @@ async function setup(page, role, openReply) {
 
 test('bunks tab: shown when the server gives a link; the page shows the program in a frame', async ({ page }) => {
   const asked = await setup(page, 'admin', { status: 200, body: JSON.stringify({ url: BO_URL }) });
-  // the Bunk Organizer is the Design area's page (src/app/areas.ts)
+  // the Bunk Organizer is the Panel area's page (src/app/areas.ts)
   const tab = page.locator('#tab-bunks');
-  await expect(page.locator('#area-design')).toBeVisible();
+  await expect(page.locator('#area-panel')).toBeVisible();
   expect(asked[0].token).toBeTruthy();
-  await page.locator('#area-design').click();
+  await page.locator('#area-panel').click();
   await expect(tab).toBeVisible();
   await expect(page.locator('#panel-bunks')).toHaveClass(/active/);
   await expect(page.locator('#appNavPage')).toHaveText('Bunk Organizer');
@@ -46,7 +46,7 @@ test('bunks tab: shown when the server gives a link; the page shows the program 
   // Another page and back: the same frame stays (the program keeps its place).
   await page.locator('#area-sched').click();
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
-  await page.locator('#area-design').click();
+  await page.locator('#area-panel').click();
   await expect(page.locator('#panel-bunks')).toHaveClass(/active/);
   await expect(page.locator('#bunksBody iframe')).toHaveCount(1);
 });

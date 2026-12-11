@@ -52,6 +52,7 @@ import { findJob, getJobPhases, getPhaseSubUnits } from '../core/models';
 import { renderJobListIfStale } from './job-list';
 import { showBunkOrganizer } from '../app/bunk-organizer';
 import { showBuilt } from '../app/built';
+import { showCutToday, showCutSaws } from '../app/cut-today';
 import { showPanelToday, showPanelFeet } from '../app/panel-today';
 import { syncAreaToTab } from '../app/areas';
 import { escapeHtml } from '../utils/html';
@@ -209,6 +210,8 @@ function switchTab(tab: string): void {
   else if (tab === 'built') { void showBuilt(); }
   else if (tab === 'ptoday') { void showPanelToday(); }
   else if (tab === 'pfeet') { void showPanelFeet(); }
+  else if (tab === 'ctoday') { void showCutToday(); }
+  else if (tab === 'csaws') { void showCutSaws(); }
   syncAreaToTab(tab);
   sendPresenceUpdate();
 }
@@ -294,7 +297,7 @@ function setMobileView(view: string): void {
     switchTab('reports');
   } else if (view === 'bunks') {
     switchTab('bunks');
-  } else if (view === 'built' || view === 'ptoday' || view === 'pfeet') {
+  } else if (view === 'built' || view === 'ptoday' || view === 'pfeet' || view === 'ctoday' || view === 'csaws') {
     switchTab(view);
   } else if (view === 'gantt') {
     switchTab('gantt');

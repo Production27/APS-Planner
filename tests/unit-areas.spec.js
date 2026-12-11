@@ -17,6 +17,10 @@ const today = {
   ],
   next: [{ projectId: 'p1', jobId: 'j3', name: 'Highland', unit: '4 F1 · Ext', pct: null, start: '2026-12-16', finish: '2026-12-18', deliver: '', cut: 31 }],
 };
+const cut = { today: TODAY,
+  now: [{ projectId: 'p1', jobId: 'j3', name: 'Highland', unit: '4 F1 · Ext', pct: 31, start: '2026-12-10', finish: '2026-12-15', panel: '2026-12-16' }],
+  next: [{ projectId: 'p1', jobId: 'j4', name: 'Chad Hendrickson', unit: '', pct: null, start: '2026-12-14', finish: '2026-12-15', panel: '' }],
+  saws: [{ saw: 'Saw 1', files: [{ file: 'HL41Ext', job: 'Highland', cut: 620, of: 2000, pct: 31, last: TODAY + 'T14:05' }, { file: 'Mystery', job: '', cut: 0, of: 40, pct: 0, last: '' }] }, { saw: 'Saw 2', files: [] }] };
 const view = { job: { projectId: 'p1', jobId: 'j2', name: 'Sawatzke' }, canMark: true, today: TODAY, days: [], built: 0, total: 12,
   floors: [{ id: 'h|', label: 'All panels', hub: 'h', files: ['s.ehx'], groups: [{ name: 'Panels', kind: 'ext', panels: [{ id: '1E-1', f: 0, in: 144, k: 'ext', d: '' }] }], built: 0, total: 12 }] };
 
@@ -31,7 +35,7 @@ async function setup(page, { built = true, bunks = false, width = 1366, height =
     const body = JSON.parse(route.request().postData() || '{}');
     asked.push(body);
     const reply = !built ? { jobs: [] } : body.action === 'jobs' ? { jobs: [{ projectId: 'p1', jobId: 'j1', name: 'Howard Lake', rank: 0, built: 0, total: 100 }, { projectId: 'p1', jobId: 'j2', name: 'Sawatzke', rank: 0, built: 0, total: 12 }], canMark: true }
-      : body.action === 'today' ? today : Object.assign({}, view, { job: { projectId: 'p1', jobId: body.jobId, name: body.jobId === 'j2' ? 'Sawatzke' : 'Howard Lake' } });
+      : body.action === 'today' ? today : body.action === 'cut' ? cut : Object.assign({}, view, { job: { projectId: 'p1', jobId: body.jobId, name: body.jobId === 'j2' ? 'Sawatzke' : 'Howard Lake' } });
     route.fulfill({ status: 200, contentType: 'application/json', headers: HEADERS, body: JSON.stringify(reply) });
   });
   if (bunks) {
@@ -48,7 +52,15 @@ test('areas: Scheduling is TeamSync as it was, with its pages named across the t
   // the column on the left holds the areas
   const rail = await page.locator('#areaRail').boundingBox();
   expect(rail.x).toBeLessThan(2);
-  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Design', 'Panel']);
+  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Cut', 'Panel']);   // the Bunk Organizer is a Panel page: no Design yet
+  // the logo and name top the column, the jobs button under them; the page's name leads the top bar
+  const brand = await page.locator('.app-nav-brand').boundingBox();
+  const menu = await page.locator('#jobRailToggleBtn').boundingBox();
+  expect(brand.x + brand.width).toBeLessThanOrEqual(rail.width + 1);
+  expect(menu.y).toBeGreaterThan(brand.y + brand.height - 1);
+  expect(rail.y).toBeGreaterThan(menu.y + menu.height - 1);
+  await expect(page.locator('#appNavPage')).toBeVisible();
+  await expect(page.locator('#appNavPage')).toHaveText('Home');
   await expect(page.locator('#area-sched')).toHaveClass(/active/);
   // the pages are tabs in the top bar, to the right of the column; only Scheduling's show
   await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Home', 'Checklist', 'Calendar', 'Gantt Chart', 'Board', 'Reports']);
@@ -72,11 +84,11 @@ test('areas: Scheduling is TeamSync as it was, with its pages named across the t
 
 test('areas: Panel opens on Today; a job there opens the Built page on it; Feet per day lists the days', async ({ page }) => {
   const asked = await setup(page);
-  await expect(page.locator('#area-design')).toBeHidden();            // no Bunk Organizer here: no Design
+  await expect(page.locator('#area-design')).toBeHidden();
   await page.locator('#area-panel').click();
   await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
   await expect(page.locator('#area-panel')).toHaveClass(/active/);
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Built', 'Feet per day']);
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Built', 'Feet per day']);   // (the Bunk Organizer joins them when it is switched on)
   await expect(page.locator('.pt-big').first()).toHaveText('412 ft');
   await expect(page.locator('.pt-big').nth(1)).toHaveText('1,151 ft');
   await expect(page.locator('.pt-open')).toHaveCount(2);
@@ -102,6 +114,31 @@ test('areas: Panel opens on Today; a job there opens the Built page on it; Feet 
   await page.locator('#area-sched').click();
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
   await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(6);
+});
+
+test('areas: Cut shows what each saw cut last, the jobs being cut and what is next; Saws lists the files', async ({ page }) => {
+  await setup(page);
+  await page.locator('#area-cut').click();
+  await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Saws']);
+  await expect(page.locator('#appNavPage')).toHaveText('Today');
+  await expect(page.locator('#ctodayBody .pt-top .pt-box')).toHaveCount(2);
+  await expect(page.locator('#ctodayBody .pt-top .pt-box').first()).toContainText('Highland');
+  await expect(page.locator('#ctodayBody .pt-top .pt-box').first()).toContainText('HL41Ext · 31% · last cut today 2:05 PM');
+  await expect(page.locator('#ctodayBody .pt-top .pt-box').nth(1)).toContainText('nothing cut lately');
+  await expect(page.locator('#ctodayBody')).toContainText('Cutting now');
+  await expect(page.locator('#ctodayBody .pt-pct').first()).toHaveText('31%');
+  await expect(page.locator('#ctodayBody')).toContainText('4 F1 · Ext · due Tue, 12/15 · panel starts Wed, 12/16');
+  await expect(page.locator('#ctodayBody')).toContainText('Coming from Design');
+  await expect(page.locator('#ctodayBody')).toContainText('cut starts Mon, 12/14');
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/cut-today.png' }); }
+  await page.locator('#tab-csaws').click();
+  await expect(page.locator('#panel-csaws')).toHaveClass(/active/);
+  await expect(page.locator('#csawsBody .ct-table tr')).toHaveCount(3);
+  await expect(page.locator('#csawsBody .ct-table tr').nth(1)).toContainText('620 of 2,000');
+  await expect(page.locator('#csawsBody .ct-table tr').nth(2)).toContainText('no job matched');
+  await expect(page.locator('#csawsBody')).toContainText('Nothing loaded in the last three weeks.');
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/cut-saws.png' }); }
 });
 
 test('areas: TeamSync opens on the area you used last', async ({ page }) => {

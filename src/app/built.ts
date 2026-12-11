@@ -45,9 +45,10 @@ function dayName(iso: string, today: string): string {
 }
 const kindWord = (k: string) => (k === 'ext' ? 'Exterior' : k === 'int' ? 'Interior' : '');
 
-// The Panel area's three pages come and go together (Today and Feet per day are panel-today.ts).
+// The Panel area's three pages come and go together (Today and Feet per day are panel-today.ts),
+// and the Cut area's two with them (cut-today.ts): both read the same job folders.
 function setTabShown(shown: boolean): void {
-  ['tab-ptoday', 'tab-built', 'tab-pfeet'].forEach((id) => { const tab = document.getElementById(id); if (tab) tab.hidden = !shown; });
+  ['tab-ptoday', 'tab-built', 'tab-pfeet', 'tab-ctoday', 'tab-csaws'].forEach((id) => { const tab = document.getElementById(id); if (tab) tab.hidden = !shown; });
   refreshAreas();
 }
 

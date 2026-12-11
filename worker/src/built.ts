@@ -27,6 +27,8 @@ import type { McpUser } from './mcp/schedule.ts';
 import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
+import { cutToday } from './cut.ts';
+import { readSaws } from './saw.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type AnyObj = Record<string, any>;
@@ -238,6 +240,7 @@ export async function builtRequest(storage: KvStorage, state: RoomState, body: A
   const hub = await readHub(storage);
   const canMark = tierAtLeast(me.role, BUILT_MIN_TIER);
   const hasPanels = (h: HubJob) => h.design.some((f) => (f.w || 0) > 0);
+  if (body.action === 'cut') return { status: 200, data: cutToday(state, hub.jobs, await readSaws(storage), me, today) };
   if (body.action === 'today') return { status: 200, data: panelToday(state, hub.jobs, await readBuilt(storage), me, today) };
   if (body.action === 'jobs') {
     const jobs: AnyObj[] = [];
