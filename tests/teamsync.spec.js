@@ -2971,10 +2971,11 @@ test('Navbar: Home is active at load, pages are named buttons under their area i
   const col = await page.locator('#areaRail').boundingBox();
   const tabs = await page.locator('#appNavNotch').boundingBox();
   expect(tabs.x + tabs.width).toBeLessThanOrEqual(col.width + 1);
-  expect(tabs.y).toBeGreaterThan(col.y);
+  expect(tabs.y).toBeGreaterThan(col.y + 100);
   const menu = await page.locator('#jobRailToggleBtn').boundingBox();
   expect(col.x).toBeLessThan(2);
-  expect(col.y).toBeGreaterThan(menu.y + menu.height);
+  const firstArea = await page.locator('#area-sched').boundingBox();
+  expect(firstArea.y).toBeGreaterThan(menu.y + menu.height);
   // Desktop shows the job list with the ☰ at the top of the column; the column has no Jobs button here.
   await expect(page.locator('#tab-jobs')).toBeHidden();
   await expect(page.locator('#appNav #jobRailToggleBtn')).toBeVisible();
