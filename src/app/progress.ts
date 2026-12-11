@@ -37,6 +37,21 @@ export function stagePct(p: JobProgress | null, stageLabel: string | null | unde
   const s = stageLabel.trim().toLowerCase();
   return s.indexOf('cut') === 0 ? p.cut : s.indexOf('panel') === 0 ? p.panel : null;
 }
+// Design has nothing to count but its checklist (Karl, 2026-12-11): the share of the Design
+// stage's items that are ticked, for a card that is sitting in Design. The stage's standard
+// items count even before anyone has touched them, as everywhere else in the app.
+interface ChecklistCard { column?: unknown; checklists?: Record<string, { id: string; done?: boolean; removed?: boolean }[]> }
+interface ChecklistColumn { id: string; label?: string; defaultChecklist?: { id: string }[] }
+export function designPct(card: ChecklistCard | null | undefined, col: ChecklistColumn | null | undefined): number | null {
+  if (!card || !col || card.column !== col.id || String(col.label || '').trim().toLowerCase().indexOf('design') !== 0) return null;
+  const stored = ((card.checklists && card.checklists[col.id]) || []).filter((i) => !i.removed);
+  const all = (card.checklists && card.checklists[col.id]) || [];
+  const extra = (col.defaultChecklist || []).filter((d) => !all.some((i) => i.id === d.id)).length;
+  const total = stored.length + extra;
+  if (!total) return null;
+  const done = stored.filter((i) => i.done).length;
+  return done >= total ? 100 : Math.floor((done / total) * 100);
+}
 // "Cut 78%" / "Built 41%": what goes after a job's name.
 export function progressLabel(p: JobProgress | null): string {
   return p ? (p.stage ? p.stage + ' ' : '') + p.pct + '%' : '';

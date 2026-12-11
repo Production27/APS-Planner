@@ -90,3 +90,20 @@ test('the number belongs to the stage the job is in', async ({ page }) => {
   });
   expect(r).toEqual([78, 31, null, null, null, null]);
 });
+
+test('Design is the share of its checklist that is ticked, while the card is in Design', async ({ page }) => {
+  await open(page, false);
+  const r = await page.evaluate(() => {
+    const col = { id: 'd', label: 'Design', defaultChecklist: [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'gone' }] };
+    const card = { column: 'd', checklists: { d: [{ id: 'a', done: true }, { id: 'own', done: false }, { id: 'gone', done: true, removed: true }] } };
+    return [
+      designPct(card, col),                                             // a ticked of a, own, b, c
+      designPct({ column: 'd' }, col),                                  // nothing touched yet
+      designPct({ column: 'x', checklists: card.checklists }, col),     // the card is in another stage
+      designPct(card, { id: 'd', label: 'Cut', defaultChecklist: [] }), // not Design
+      designPct({ column: 'd', checklists: { d: [{ id: 'a', done: true }] } }, { id: 'd', label: 'Design' }),
+      designPct({ column: 'd' }, { id: 'd', label: 'Design' }),
+    ];
+  });
+  expect(r).toEqual([25, 0, null, null, 100, null]);
+});

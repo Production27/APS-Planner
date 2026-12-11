@@ -44,7 +44,7 @@ import { renderGridLinesInto, renderRowBgInto, renderTodayLineInto, type RowBgEn
 import { updateGanttPinnedNames } from './gantt-pinned-names';
 import { showToast, moveTooltip, hideTooltip } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
-import { taskProgress, cardProgress, stagePct } from '../app/progress';
+import { taskProgress, cardProgress, stagePct, designPct } from '../app/progress';
 
 // Ambient globals this file shares verbatim with other src/ files
 // (BOARD_COLUMNS, saveJobs(), showToast(), etc.) are declared once in
@@ -1831,7 +1831,11 @@ function renderLeftPanelRows(visibleRows: GanttRow[], rowBgLayer: HTMLElement, g
         const mergedTasks = getTasksForMergedRow(job, phaseId, subPhaseId, wholePhase);
         const current = findTaskForCardColumn(job, phaseId, mergedTasks) || findCurrentTask(mergedTasks);
         // a job's row: the number of the stage it is in now (Cut or Panel), nothing once it has moved on
-        if (current && !job.isLinkedReference) taskPct = stagePct(cardProgress(job.id, phaseId, wholePhase ? null : subPhaseId), current.name);
+        if (current && !job.isLinkedReference) {
+          taskPct = stagePct(cardProgress(job.id, phaseId, wholePhase ? null : subPhaseId), current.name);
+          // Design: the share of its checklist that is ticked, while the job's card sits in Design
+          if (taskPct === null) taskPct = designPct(getPhaseCard(job, phaseId), BOARD_COLUMNS.find((c) => c.id === current.columnId));
+        }
         if (current && current.columnId) {
           const currentFocused = isTasksMode && ganttFocusedTaskColumnId === current.columnId;
           // A task whose board is hidden from the schedule never gets a
