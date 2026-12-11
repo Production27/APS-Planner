@@ -47,7 +47,7 @@ async function setup(page, { built = true, bunks = false, width = 1366, height =
   return asked;
 }
 
-test('areas: Scheduling is TeamSync as it was, with its pages named across the top', async ({ page }) => {
+test('areas: Scheduling is TeamSync as it was, with its pages under its button in the column', async ({ page }) => {
   await setup(page, { bunks: true, width: 1500 });
   // the column on the left holds the areas
   const rail = await page.locator('#areaRail').boundingBox();
@@ -62,20 +62,23 @@ test('areas: Scheduling is TeamSync as it was, with its pages named across the t
   await expect(page.locator('#appNavPage')).toBeVisible();
   await expect(page.locator('#appNavPage')).toHaveText('Home');
   await expect(page.locator('#area-sched')).toHaveClass(/active/);
-  // the pages are tabs in the top bar, to the right of the column; only Scheduling's show
+  // the pages of the open area are named buttons; only Scheduling's show
   await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Home', 'Checklist', 'Calendar', 'Gantt Chart', 'Board', 'Reports']);
+  // ...in the column too, right under the area that is open
   const tabs = await page.locator('#appNavNotch').boundingBox();
-  expect(tabs.x).toBeGreaterThan(rail.x + rail.width - 1);
-  expect(tabs.y).toBeLessThan(60);
+  const schedBtn = await page.locator('#area-sched').boundingBox();
+  const cutBtn = await page.locator('#area-cut').boundingBox();
+  expect(tabs.x + tabs.width).toBeLessThanOrEqual(rail.width + 1);
+  expect(tabs.y).toBeGreaterThan(schedBtn.y + schedBtn.height - 1);
+  expect(cutBtn.y).toBeGreaterThan(tabs.y + tabs.height - 1);
   await page.locator('#tab-gantt').click();
   await expect(page.locator('#panel-gantt')).toHaveClass(/active/);
   await expect(page.locator('#area-sched')).toHaveClass(/active/);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/sched-gantt.png' }); }
-  // Calendar keeps its controls in the top bar; the other tabs drop to icons to leave them room
+  // Calendar keeps its controls in the top bar
   await page.locator('#tab-calendar').click();
   await expect(page.locator('#appNavCtlCalendar #calTodayBtn')).toBeVisible();
-  await expect(page.locator('#tab-calendar .nav-tab-label')).toBeVisible();
-  await expect(page.locator('#tab-gantt .nav-tab-label')).toBeHidden();
+  await expect(page.locator('#tab-gantt .nav-tab-label')).toBeVisible();
   const right = await page.locator('.app-nav-right').boundingBox();
   const ctl = await page.locator('#appNavCtlCalendar').boundingBox();
   expect(ctl.x + ctl.width).toBeLessThanOrEqual(right.x + 1);
@@ -165,4 +168,54 @@ test('areas on a phone: with only Scheduling there is no strip', async ({ page }
   await setup(page, { built: false, width: 390, height: 780 });
   await expect(page.locator('#tab-jobs')).toBeVisible();
   await expect(page.locator('#areaRail')).toBeHidden();
+});
+
+test('areas: Design lists the jobs in the Design stage with their checklist, and ticks an item there', async ({ page }) => {
+  await setup(page, { built: false });
+  await expect(page.locator('#area-design')).toBeHidden();             // this project's Board has no Design stage
+  const names = await page.evaluate(() => {
+    BOARD_COLUMNS.push({ id: 'sold', label: 'Sold', defaultChecklist: [{ id: 's1', text: 'P.O. number assigned' }] },
+      { id: 'design', label: 'Design', defaultChecklist: [{ id: 'd1', text: 'Submittals in' }, { id: 'd2', text: 'Panel review' }, { id: 'd3', text: 'Elevation sheets' }, { id: 'd4', text: 'Karl released it to the shop' }] },
+      { id: 'cut', label: 'Cut' });
+    const out = [];
+    boardCards.slice(0, 3).forEach((card, i) => {
+      card.column = i === 2 ? 'sold' : 'design';
+      card.manualColumn = card.column; card.manualColumnUntil = Date.now() + 3600000;   // the stage is held, as after a drag on the Board
+      const job = jobs.find((j) => j.id === card.jobId);
+      out.push(job.name);
+      if (i === 0) {
+        card.checklists = { design: [{ id: 'd1', text: 'Submittals in', done: true }] };
+        const t = { id: 'cutx', name: 'Cut', columnId: 'cut', start: '2031-03-03', finish: '2031-03-04', order: 9 };
+        (job.phases && job.phases.length ? job.phases.find((p) => (p.id || null) === (card.phaseId || null)).tasks : job.tasks).push(t);
+      }
+    });
+    renderAll();
+    return out;
+  });
+  await expect(page.locator('#area-design')).toBeVisible();
+  await page.locator('#area-design').click();
+  await expect(page.locator('#panel-dtoday')).toHaveClass(/active/);
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Checklist']);
+  // the job with a Cut date comes first: 1 of 4 done, what is next, when Cut starts
+  const first = page.locator('#dtodayBody .pt-open').first();
+  await expect(page.locator('#dtodayBody .pt-open')).toHaveCount(2);
+  await expect(first).toContainText(names[0]);
+  await expect(first).toContainText('1 of 4 done · next: Panel review · cut starts Mon, 3/3');
+  await expect(first.locator('.pt-pct')).toHaveText('25%');
+  await expect(page.locator('#dtodayBody')).toContainText('Coming from Sold');
+  await expect(page.locator('#dtodayBody')).toContainText('0 of 1 done · next: P.O. number assigned');
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/design-today.png' }); }
+
+  await first.click();                                                  // opens that job's checklist
+  await expect(page.locator('#panel-dlist')).toHaveClass(/active/);
+  await expect(page.locator('#appNavPage')).toHaveText('Design checklist');
+  const box = page.locator('#dlistBody .pt-box').first();
+  await expect(box.locator('.dl-item')).toHaveCount(4);
+  await expect(box.locator('.dl-item.done')).toHaveCount(1);
+  await box.locator('.dl-item', { hasText: 'Panel review' }).locator('input').check();
+  await expect(page.locator('#dlistBody .pt-box').first().locator('.dl-item.done')).toHaveCount(2);
+  await expect(page.locator('#dlistBody .pt-box').first().locator('.dl-head span')).toContainText('2 of 4');
+  // it is the card's own checklist that changed
+  expect(await page.evaluate(() => boardCards[0].checklists.design.filter((i) => i.done).map((i) => i.id))).toEqual(['d1', 'd2']);
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/design-list.png' }); }
 });

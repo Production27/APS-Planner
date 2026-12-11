@@ -1,12 +1,12 @@
 // The APS layer (Karl, 2026-12-11): "treat the current TeamSync as just the scheduling tab and
 // build an APS layer over top of it". The column down the left holds the areas (Scheduling,
-// Design, Cut, Panel; Lumber when it exists); the tabs across the top are the pages of the
-// area that is picked. Scheduling is TeamSync as it always was.
+// Design, Cut, Panel; Lumber when it exists); the pages of the area that is picked show right
+// under its button (they were tabs across the top for a few hours). Scheduling is TeamSync as it always was.
 //
 // The pages are the same .nav-tab buttons as before (#appNavNotch); each carries data-area, and
 // CSS shows only those of body[data-area]. An area's button shows only when one of its pages is
 // available (the Bunk Organizer and the Built page switch themselves on after sign-in).
-export const AREA_FIRST: Record<string, string> = { sched: 'home', design: 'bunks', cut: 'ctoday', panel: 'ptoday' };
+export const AREA_FIRST: Record<string, string> = { sched: 'home', design: 'dtoday', cut: 'ctoday', panel: 'ptoday' };
 const KEY = 'teamsync_area_v1';
 
 let go: (tab: string) => void = () => { /* set by initAreas */ };
@@ -26,7 +26,24 @@ function available(area: string): string[] {
   return Array.from(document.querySelectorAll<HTMLElement>('#appNavNotch .nav-tab[data-area="' + area + '"]'))
     .filter((el) => !el.hidden && el.dataset.tab !== 'jobs').map((el) => el.dataset.tab as string);
 }
+// On a desktop the pages sit in the column, right under their area's button; on a phone they stay
+// in the top bar under the strip of areas. One element (#appNavNotch), moved between the two.
+const COLUMN = window.matchMedia('(min-width: 481px) and (min-height: 481px)');
+function placeTabs(area: string): void {
+  const tabs = document.getElementById('appNavNotch');
+  const rail = document.getElementById('areaRail');
+  if (!tabs || !rail) return;
+  if (COLUMN.matches) {
+    const btn = rail.querySelector<HTMLElement>('.area-btn[data-area="' + area + '"]');
+    if (btn && btn.nextElementSibling !== tabs) btn.after(tabs);
+  } else if (tabs.parentElement === rail) {
+    rail.after(tabs);
+  }
+}
+COLUMN.addEventListener('change', () => placeTabs(document.body.dataset.area || 'sched'));
+
 function markRail(area: string): void {
+  placeTabs(area);
   document.querySelectorAll<HTMLElement>('#areaRail .area-btn').forEach((b) => {
     const on = b.dataset.area === area;
     b.classList.toggle('active', on);
@@ -61,7 +78,7 @@ function openArea(area: string): void {
 export function refreshAreas(): void {
   let shown = 0;
   document.querySelectorAll<HTMLElement>('#areaRail .area-btn').forEach((b) => {
-    const has = available(b.dataset.area as string).length > 0;
+    const has = available(b.dataset.area as string).length > 0 || b.dataset.area === 'sched';
     b.hidden = !has;
     if (has) shown++;
   });

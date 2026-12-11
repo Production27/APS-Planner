@@ -249,12 +249,6 @@
   .area-btn:hover:not(.active) { background: var(--chrome-hover); }
   .area-btn.active { background: var(--nav-active); }
   .area-btn:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 1px; }
-  /* Laptops too narrow for six names: the other views drop to icons (the
-     active one keeps its name). */
-  @media (max-width: 1180px) and (min-width: 481px) {
-    .nav-tab:not(.active) .nav-tab-label, .nav-tab:not(.active) .badge { display: none; }
-    .nav-tab:not(.active) { padding: 0 9px; }
-  }
   /* Settings cog and Account (your initials in a circle, full name in the
      tooltip and at the top of its menu). The red dot on the cog is the
      admin notices badge (src/app/admin-notices.ts writes a count into it;
@@ -1825,6 +1819,12 @@
   .pt-table .pt-jobs { text-align: left; white-space: normal; color: var(--text-light); }
   .ct-last { font-size: 18px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
   .ct-table { margin-top: 4px; }
+  .dl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+  .dl-head b { font-size: 16px; color: var(--text); }
+  .dl-head span { font-size: 13px; color: var(--text-light); font-variant-numeric: tabular-nums; }
+  .dl-item { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 15px; color: var(--text); cursor: pointer; }
+  .dl-item input { width: 20px; height: 20px; flex-shrink: 0; margin: 0; accent-color: var(--built); cursor: pointer; }
+  .dl-item.done span { color: var(--text-light); text-decoration: line-through; }
   .built-wrap { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; display: flex; flex-direction: column; gap: 12px; }
   .built-msg { margin: 40px auto; max-width: 520px; padding: 0 16px; font-size: 15px; color: var(--text-light); text-align: center; }
   .built-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--danger-tint); color: var(--danger-text); font-size: 14px; }
@@ -3493,7 +3493,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="ptoday"] .manager-sidebar,
     body[data-mobile-view="pfeet"] .manager-sidebar,
     body[data-mobile-view="ctoday"] .manager-sidebar,
-    body[data-mobile-view="csaws"] .manager-sidebar { display: none; }
+    body[data-mobile-view="csaws"] .manager-sidebar,
+    body[data-mobile-view="dtoday"] .manager-sidebar,
+    body[data-mobile-view="dlist"] .manager-sidebar { display: none; }
     body[data-mobile-view="home"] .app-shell-main,
     body[data-mobile-view="checklist"] .app-shell-main,
     body[data-mobile-view="board"] .app-shell-main,
@@ -3504,7 +3506,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="ptoday"] .app-shell-main,
     body[data-mobile-view="pfeet"] .app-shell-main,
     body[data-mobile-view="ctoday"] .app-shell-main,
-    body[data-mobile-view="csaws"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
+    body[data-mobile-view="csaws"] .app-shell-main,
+    body[data-mobile-view="dtoday"] .app-shell-main,
+    body[data-mobile-view="dlist"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
     /* The work card's inset only while it's showing (it collapses to zero
        width on the Jobs view, where a margin would leave a sliver). */
     body .app-shell-main { margin: 0; }
@@ -3518,7 +3522,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="ptoday"] .app-shell-main,
     body[data-mobile-view="pfeet"] .app-shell-main,
     body[data-mobile-view="ctoday"] .app-shell-main,
-    body[data-mobile-view="csaws"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
+    body[data-mobile-view="csaws"] .app-shell-main,
+    body[data-mobile-view="dtoday"] .app-shell-main,
+    body[data-mobile-view="dlist"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
     /* #formArea escapes that zero-width collapse via position:fixed —
        its width:min(888px,100%) then resolves against the viewport
        instead of its now-collapsed containing block, and fixed
@@ -4061,10 +4067,22 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     .area-rail {
       display: flex; position: fixed; left: 0; top: 110px; width: var(--pages-col); z-index: 2;
       flex-direction: column; align-items: center; gap: 6px;
+      max-height: calc(100vh - 110px); overflow-y: auto; scrollbar-width: none; padding-bottom: 8px; box-sizing: border-box;
     }
+    .area-rail::-webkit-scrollbar { display: none; }
     .area-btn { flex-direction: column; gap: 3px; width: 74px; height: auto; padding: 8px 0 6px; border-radius: 12px; font-size: 11px; font-weight: 600; }
-    /* The pages: named tabs in the top bar, after the logo. */
-    .app-nav-island { margin: 0 0 0 var(--s-2); flex-shrink: 1; }
+    /* The pages sit in the column too, under their area's button, and show for the area that is
+       open (Karl, 2026-12-11; src/app/areas.ts moves #appNavNotch there). Icon over name, smaller
+       than an area. */
+    .area-rail .app-nav-island {
+      flex-direction: column; align-items: center; gap: 2px; width: 74px; margin: -2px 0 2px; padding: 4px 0; flex-shrink: 0;
+      overflow: visible; box-shadow: none; border-radius: 12px; background: rgba(0,0,0,0.04);
+    }
+    body.dark-mode .area-rail .app-nav-island { background: rgba(255,255,255,0.06); box-shadow: none; }
+    .area-rail .nav-tab {
+      flex-direction: column; gap: 2px; width: 68px; height: auto; padding: 6px 2px 5px; border-radius: 10px;
+      font-size: 10.5px; line-height: 1.15; white-space: normal; text-align: center;
+    }
     /* No counts on the page icons (Karl, 2026-09-29). */
     .app-nav-island .nav-tab .badge { display: none !important; }
     /* Fixed-width header, so the rail clips it while sliding instead of
@@ -4075,21 +4093,15 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   @media (min-width: 481px) and (max-width: 1100px) and (min-height: 481px) {
     .manager-sidebar-header { min-width: 210px; }
   }
-  /* Page controls in the top bar (src/app/page-controls.ts, same 1440px
-     breakpoint; 1000px until the page tabs moved into the top bar, 2026-12-11):
+  /* Page controls in the top bar (src/app/page-controls.ts, same 1000px breakpoint):
      the period on the left by the tabs, view toggles and Filter on the right
      by Settings. Narrower screens keep them on the page. */
-  @media (min-width: 1440px) and (min-height: 481px) {
+  @media (min-width: 1000px) and (min-height: 481px) {
     #panel-reports .rep-top { display: none; }
     .app-nav-ctl { display: flex; flex: 1; min-width: 0; align-items: center; margin: 0 var(--s-2) 0 var(--s-5); }
     .app-nav-ctl-slot { display: none; flex: 1; min-width: 0; align-items: center; }
     body:has(#panel-calendar.active) #appNavCtlCalendar,
     body:has(#panel-reports.active) #appNavCtlReports { display: flex; }
-    /* ...and the other pages' tabs drop to icons there, to leave those controls their room. */
-    body:has(#panel-calendar.active) .nav-tab:not(.active) .nav-tab-label,
-    body:has(#panel-reports.active) .nav-tab:not(.active) .nav-tab-label { display: none; }
-    body:has(#panel-calendar.active) .nav-tab:not(.active),
-    body:has(#panel-reports.active) .nav-tab:not(.active) { padding: 0 9px; }
     .app-nav-ctl .calendar-toolbar, .app-nav-ctl .rep-toolbar { flex: 1; min-width: 0; margin: 0; flex-wrap: nowrap; gap: var(--s-2); }
     .app-nav-ctl .calendar-toolbar h3 { font-size: 17px; font-weight: 700; margin: 0 var(--s-1); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .app-nav-ctl #calFilterBar { margin-left: auto; flex-wrap: nowrap; }
@@ -4395,6 +4407,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <!-- Bunk Organizer (src/app/bunk-organizer.ts): the whole program, run on TeamSync's server. Hidden
          until the server says it is on and you may use it (editor or above). -->
     <!-- The Panel area (src/app/areas.ts, panel-today.ts, built.ts). Hidden until a job has panels. -->
+    <button type="button" class="nav-tab" data-tab="dtoday" data-area="design" id="tab-dtoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#8e6bd6"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
+    <button type="button" class="nav-tab" data-tab="dlist" data-area="design" id="tab-dlist" title="Design checklist" aria-label="Design checklist" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#8e6bd6"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Checklist</span></button>
     <button type="button" class="nav-tab" data-tab="ctoday" data-area="cut" id="tab-ctoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
     <button type="button" class="nav-tab" data-tab="csaws" data-area="cut" id="tab-csaws" title="Saws" aria-label="Saws" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#8d6e63"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg><span class="nav-tab-label">Saws</span></button>
     <button type="button" class="nav-tab" data-tab="ptoday" data-area="panel" id="tab-ptoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#3949ab"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
@@ -4744,6 +4758,12 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
       <div id="bunksBody"></div>
     </div>
     <!-- PANEL AREA: Today and Feet per day — src/app/panel-today.ts -->
+    <div class="tab-panel" id="panel-dtoday">
+      <div id="dtodayBody" class="aps-page"></div>
+    </div>
+    <div class="tab-panel" id="panel-dlist">
+      <div id="dlistBody" class="aps-page"></div>
+    </div>
     <div class="tab-panel" id="panel-ctoday">
       <div id="ctodayBody" class="aps-page"></div>
     </div>
