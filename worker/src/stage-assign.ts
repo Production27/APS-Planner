@@ -37,18 +37,22 @@ function itemsOf(card: AnyObj, col: AnyObj): AnyObj[] {
   return stored;
 }
 
-export interface StageRow { stage: string; onSchedule: boolean; assignsTo: string; standardItems: number; cardsHere: number; openUnassigned: number }
+export interface StageRow { stage: string; onSchedule: boolean; assignsTo: string; standardItems: number; cardsHere: number; openUnassigned: number; openBy: Record<string, number> }
 export function stageRows(project: Project): StageRow[] {
   const cards = cardsOf(project);
   return columnsOf(project).map((col) => {
     const here = cards.filter((c) => c.column === col.id);
     let open = 0;
-    here.forEach((c) => itemsOf(c, col).forEach((i) => { if (!i.done && !i.removed && !has(i.assignee)) open++; }));
+    const openBy: Record<string, number> = {};   // open items by who has them (as stored)
+    here.forEach((c) => itemsOf(c, col).forEach((i) => {
+      if (i.done || i.removed) return;
+      if (!has(i.assignee)) open++; else { const k = JSON.stringify(i.assignee); openBy[k] = (openBy[k] || 0) + 1; }
+    }));
     return {
       stage: String(col.label || ''), onSchedule: !col.hideFromSchedule,
       assignsTo: col.autoAssignChecklist ? String(col.checklistAssigneeOverride || '(the job\'s foreman or PM)') : '',
       standardItems: Array.isArray(col.defaultChecklist) ? col.defaultChecklist.length : 0,
-      cardsHere: here.length, openUnassigned: open,
+      cardsHere: here.length, openUnassigned: open, openBy,
     };
   });
 }
