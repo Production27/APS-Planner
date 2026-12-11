@@ -86,9 +86,8 @@ export interface TaskRowProps {
   mainLabelClickable?: boolean;
   mainLabelFocused?: boolean;
   onMainLabelClick?: () => void;
-  // "62%" after the job's name, with what it is made of as its tooltip (app/progress.ts).
-  pctLabel?: string;
-  pctTitle?: string;
+  // The thin line under the Task tag: how far that stage is, 0-100 (app/progress.ts). null = no line.
+  taskPct?: number | null;
   hasNote: boolean;
   // Trailing inline after the job name, left to right: a phase pill (only
   // when the phase has 2+ real sub-phases) and a sub-phase pill (unless
@@ -134,7 +133,14 @@ function TaskRow(props: TaskRowProps) {
     >
       <div class="col col-date">{props.dateStr}</div>
       <div class="col col-task">
-        {props.taskPill ? <TaskRowPill pill={props.taskPill} /> : null}
+        {props.taskPill && typeof props.taskPct === 'number' ? (
+          <span class="task-pill-stack">
+            <TaskRowPill pill={props.taskPill} />
+            <span class="task-pct-line" title={props.taskPill.label + ' ' + props.taskPct + '%'} style={{ '--tp': props.taskPill.background || props.taskPill.colorLight } as Record<string, string | undefined>}>
+              <i style={{ width: props.taskPct + '%' }} />
+            </span>
+          </span>
+        ) : props.taskPill ? <TaskRowPill pill={props.taskPill} /> : null}
       </div>
       <div class="col col-jobs">
         {props.mainLabel ? (
@@ -147,7 +153,6 @@ function TaskRow(props: TaskRowProps) {
             {props.mainLabel}
           </span>
         ) : null}
-        {props.mainLabel && props.pctLabel ? <span class="job-pct" title={props.pctTitle}>{props.pctLabel}</span> : null}
         {' '}
         {props.pills.map((p, i) => <TaskRowPill key={i} pill={p} />)}
         {props.hasNote ? <span class="note-dot" title="Has notes"></span> : null}

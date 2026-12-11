@@ -635,14 +635,12 @@
     pointer-events: auto;
   }
   .cal-event-bar:hover { filter: brightness(0.96); z-index: 5; }
-  /* The loading bar (app/progress.ts): a Cut or Panel bar is shaded from its left end as far as
-     the work is. The shade is the bar's own ink at low strength, so it reads on any job color
-     and sits behind the bar's text. */
-  .bar-progress { position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit; overflow: hidden; }
-  .bar-progress > div { height: 100%; background: currentColor; opacity: 0.2; }
-  .job-span-task-solid .bar-progress { color: var(--gantt-bar-ink); }
-  .job-span-task-solid { overflow: hidden; }
-  .bar-pct { margin-left: var(--s-1-5); font-weight: 700; font-variant-numeric: tabular-nums; }
+  /* How far a stage is (app/progress.ts): a thin line under the Gantt's Task tag, in the tag's
+     own color; a small number after a Board card's title. Only Cut and Panel, only while the job
+     is in that stage. */
+  .task-pill-stack { display: inline-flex; flex-direction: column; gap: 3px; max-width: 100%; min-width: 0; }
+  .task-pct-line { display: block; height: 3px; border-radius: 2px; background: rgba(120,130,150,0.25); overflow: hidden; }
+  .task-pct-line > i { display: block; height: 100%; border-radius: 2px; background: var(--tp, var(--primary)); filter: saturate(1.6) brightness(0.72); }
   .job-pct { margin-left: var(--s-1-5); font-size: var(--t-xs); font-weight: 700; color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .cal-event-bar .cal-jobname-tag {
     display: inline-block; font-size: var(--t-3xs); font-weight: 700; color: var(--text);

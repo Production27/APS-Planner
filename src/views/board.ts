@@ -67,7 +67,7 @@ import { openModal, closeModal, showToast, onPanelResize, toggleMsDropdown, msSe
 import { hasMinTier } from '../auth/permissions';
 import { getStoredSessionToken } from '../auth/session';
 import { fetchWithReauth } from '../app/worker-client';
-import { cardProgress, progressWords, progressLabel } from '../app/progress';
+import { cardProgress, stagePct } from '../app/progress';
 import { offerUndo } from '../app/undo';
 import { archiveJob } from './job-list';
 import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove } from './checklist';
@@ -1611,7 +1611,10 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
   // see body.dark-mode .board-card in index.html) rather than a generic
   // approximation, since a board card (unlike the Gantt panel) is a flat,
   // non-translucent fill.
-  const cardPct = cardProgress(card.jobId, card.phaseId);
+  // The stage the card is in, while it is Cut or Panel: how far that stage is (app/progress.ts).
+  const cardCol = BOARD_COLUMNS.find((c) => c.id === card.column);
+  const cardStage = cardCol ? String(cardCol.label || '') : '';
+  const cardPct = stagePct(cardProgress(card.jobId, card.phaseId), cardStage);
   const titleColor = card.color || '#3949ab';
   const titleColorLight = tintedTextColor(titleColor, '#ffffff', JOB_NAME_CONTRAST);
   const titleColorDark = tintedTextColor(titleColor, BOARD_CARD_DARK_BG, JOB_NAME_CONTRAST);
@@ -1625,8 +1628,8 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
     title: hasOverride ? overrideTitle : undefined,
     overrideBadge: hasOverride ? { title: overrideTitle + '. Click to reconnect now.', onClick: () => reconnectCard(card.id) } : null,
     cardTitle: card.title || '',
-    pctLabel: progressLabel(cardPct) || undefined,
-    pctTitle: cardPct ? (progressWords(cardPct) || 'Done so far') : undefined,
+    pctLabel: cardPct !== null ? cardPct + '%' : undefined,
+    pctTitle: cardPct !== null ? cardStage + ' ' + cardPct + '%' : undefined,
     metaLines,
     dueBadge,
     stalledBadge,

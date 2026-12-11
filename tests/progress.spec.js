@@ -1,10 +1,12 @@
 const { test, expect } = require('@playwright/test');
 const { APP_URL, WORKER_ORIGIN, seedSession, mockRoomWebSocket } = require('./helpers');
 
-// The "loading bars" (src/app/progress.ts): a Cut or Panel bar the worker has a number for gets a
-// strip along its bottom and its percentage; a Board card gets the job's percentage after its
-// title. The numbers come from POST /hub/progress; here they are made up for the starter jobs.
-// PROGRESS_SHOTS=<folder> also saves pictures of the three views.
+// How far a job's stage is (src/app/progress.ts; Karl, 2026-12-11): a thin line under the Gantt's
+// Task tag and a small number after a Board card's title. Only for Cut and Panel, only while the
+// job is in that stage, and nothing on the Calendar or on the bars themselves.
+// The numbers come from POST /hub/progress; here they are made up for the starter jobs, whose
+// second stage is renamed "Cut" for the test.
+// PROGRESS_SHOTS=<folder> also saves pictures of the views.
 const SHOTS = process.env.PROGRESS_SHOTS || '';
 
 async function open(page, numbers) {
@@ -12,18 +14,16 @@ async function open(page, numbers) {
   await mockRoomWebSocket(page);
   await page.addInitScript(() => localStorage.setItem('gantt_tutorial_state_v1_testadmin', JSON.stringify({ neverShow: true })));
   // seedSession answers every worker call with {}; this one route answers with numbers,
-  // built from whatever jobs the page has (the first two tasks of each job).
+  // built from whatever jobs the page has.
   await page.route(WORKER_ORIGIN + '/hub/progress', async (route) => {
     const body = numbers ? await page.evaluate(() => {
       const out = { jobs: {}, phases: {}, tasks: {} };
-      const steps = [100, 62, 35, 0];
-      let n = 0;
       jobs.forEach((job) => {
         const phase = getJobPhases(job)[0];
         const tasks = (getPhaseSubUnits(phase)[0].tasks || []).filter((t) => t.id && !t.isDueMarker);
-        tasks.slice(0, 2).forEach((t) => { out.tasks[t.id] = steps[n++ % steps.length]; });
-        out.phases[job.id + '|' + (phase.id || '')] = { pct: 31, stage: 'Built', cut: 100, panel: 31 };
-        out.jobs[job.id] = { pct: 31, stage: 'Built', cut: 100, panel: 31 };
+        if (tasks[1]) out.tasks[tasks[1].id] = 78;
+        out.phases[job.id + '|' + (phase.id || '')] = { pct: 78, stage: 'Cut', cut: 78, panel: 31 };
+        out.jobs[job.id] = { pct: 78, stage: 'Cut', cut: 78, panel: 31 };
       });
       return out;
     }) : {};
@@ -32,47 +32,61 @@ async function open(page, numbers) {
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   // The demo jobs' tasks start with no dates: give each job's first three tasks a few days around
-  // today (the third one gets no number), the second one running over a weekend.
+  // today, and call the second stage "Cut" (the column and its tasks).
   await page.evaluate(() => {
     const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return toIsoDate(d); };
+    const cutCol = BOARD_COLUMNS[1];
+    cutCol.label = 'Cut';
     jobs.forEach((job, i) => {
       const tasks = (getPhaseSubUnits(getJobPhases(job)[0])[0].tasks || []).filter((t) => t.id && !t.isDueMarker);
       [[-6, -4], [-3, 5], [6, 8]].forEach((r, k) => { if (tasks[k]) { tasks[k].start = day(r[0] + i); tasks[k].finish = day(r[1] + i); } });
+      tasks.forEach((t) => { if (t.columnId === cutCol.id) t.name = 'Cut'; });
     });
     renderAll();
   });
 }
 
-test('bars with a number get a loading strip and a percentage; cards get the job percentage', async ({ page }) => {
+test('a job in Cut gets a line under its Task tag and a number on its Board card; nothing else is touched', async ({ page }) => {
   await open(page, true);
   await page.evaluate(() => switchTabMorphed('gantt'));
-  // Jobs view (the default): each job is one span, a piece per task
-  await expect(page.locator('.job-span-task-solid .bar-progress').first()).toBeVisible();
-  const pieces = await page.locator('.job-span-task-solid').count();
-  expect(await page.locator('.job-span-task-solid .bar-progress').count()).toBeLessThan(pieces);   // pieces without a number stay plain
+  const line = page.locator('.task-row .col-task .task-pct-line');
+  await expect(line.first()).toBeVisible();
+  await expect(line.first()).toHaveAttribute('title', 'Cut 78%');
+  expect(await line.first().locator('i').evaluate((e) => e.style.width)).toBe('78%');
+  // only rows whose tag says Cut have one
+  const tags = await page.locator('.task-row .col-task').evaluateAll((cols) => cols.map((c) => [(c.querySelector('.task-row-pill') || {}).textContent || '', !!c.querySelector('.task-pct-line')]));
+  expect(tags.some((t) => t[0] !== 'Cut')).toBe(true);
+  tags.forEach((t) => expect(t[1]).toBe(t[0] === 'Cut'));
+  // the bars and the job names are as they always were
+  expect(await page.locator('.bar-progress, .bar-pct, .task-row .job-pct').count()).toBe(0);
   if (SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: SHOTS + '/gantt.png' }); }
 
   await page.evaluate(() => switchTabMorphed('board'));
-  await expect(page.locator('.board-card-title .job-pct').first()).toHaveText('Built 31%');
-  await expect(page.locator('.board-card-title .job-pct').first()).toHaveAttribute('title', 'Cut 100% · Built 31%');
+  await expect(page.locator('.board-card-title .job-pct').first()).toHaveText('78%');
+  await expect(page.locator('.board-card-title .job-pct').first()).toHaveAttribute('title', 'Cut 78%');
+  // only the cards in the Cut column
+  const cards = await page.locator('.board-card').evaluateAll((els) => els.map((e) => [(e.closest('[data-col-id], .board-column') || {}).textContent.indexOf('Cut') === 0 || !!(e.closest('.board-column') && /^\s*Cut/.test(e.closest('.board-column').textContent)), !!e.querySelector('.job-pct')]));
+  expect(cards.some((c) => c[1])).toBe(true);
+  expect(cards.some((c) => !c[1])).toBe(true);
   if (SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: SHOTS + '/board.png' }); }
 
   await page.evaluate(() => switchTabMorphed('calendar'));
-  // the Calendar is left as it is (Karl, 2026-12-11): nothing is added to its bars
   await expect(page.locator('.cal-event-bar').first()).toBeVisible();
-  expect(await page.locator('.cal-event-bar .bar-progress, .cal-event-bar .bar-pct').count()).toBe(0);
-  if (SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: SHOTS + '/calendar.png' }); }
+  expect(await page.locator('.bar-progress, .bar-pct, .cal-event-bar .job-pct').count()).toBe(0);
 });
 
 test('with no numbers nothing is drawn', async ({ page }) => {
   await open(page, false);
   await page.evaluate(() => switchTabMorphed('gantt'));
   await expect(page.locator('.task-bar').first()).toBeVisible();
-  expect(await page.locator('.bar-progress, .bar-pct, .job-pct').count()).toBe(0);
+  expect(await page.locator('.task-pct-line, .bar-progress, .bar-pct, .job-pct').count()).toBe(0);
 });
 
-test('a bar over two weeks fills its first week first', async ({ page }) => {
+test('the number belongs to the stage the job is in', async ({ page }) => {
   await open(page, false);
-  const r = await page.evaluate(() => [fillOfPiece(50, 10, 0, 5), fillOfPiece(50, 10, 5, 5), fillOfPiece(70, 10, 5, 5), fillOfPiece(100, 3, 0, 3), fillOfPiece(40, 0, 0, 0)]);
-  expect(r.map((v) => Math.round(v * 100) / 100)).toEqual([1, 0, 0.4, 1, 0]);
+  const r = await page.evaluate(() => {
+    const p = { pct: 78, stage: 'Cut', cut: 78, panel: 31 };
+    return [stagePct(p, 'Cut'), stagePct(p, 'Panel'), stagePct(p, 'Design'), stagePct(p, 'Deliver'), stagePct(null, 'Cut'), stagePct({ pct: 5, cut: null, panel: 5 }, 'cut')];
+  });
+  expect(r).toEqual([78, 31, null, null, null, null]);
 });

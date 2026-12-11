@@ -29,6 +29,14 @@ export function cardProgress(jobId: string | null | undefined, phaseId: string |
 export function jobProgress(jobId: string | null | undefined): JobProgress | null {
   return (jobId && jobs[jobId]) || null;
 }
+// How far the stage a job is in right now is (Karl, 2026-12-11): only Cut and Panel have a
+// number, only while the job is IN that stage; once it moves on, the number goes away (the move
+// is the signal that it is done). stageLabel = the Board column's / current task's name.
+export function stagePct(p: JobProgress | null, stageLabel: string | null | undefined): number | null {
+  if (!p || !stageLabel) return null;
+  const s = stageLabel.trim().toLowerCase();
+  return s.indexOf('cut') === 0 ? p.cut : s.indexOf('panel') === 0 ? p.panel : null;
+}
 // "Cut 78%" / "Built 41%": what goes after a job's name.
 export function progressLabel(p: JobProgress | null): string {
   return p ? (p.stage ? p.stage + ' ' : '') + p.pct + '%' : '';
