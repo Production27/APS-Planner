@@ -4072,18 +4072,20 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     }
     .area-rail::-webkit-scrollbar { display: none; }
     /* The column is red, the same on every area (Karl, 2026-12-11; it changed color per area for
-       an hour). White labels; the area icons keep their colors on white chips. The pages of the
+       an hour). White labels and white icons, no white blocks (the open area is a lighter tint). The pages of the
        open area sit in a block the same light grey as the page, with the usual dark labels. */
-    body { --area: #c62828; }
+    body { --area: #b60b01; }   /* the APS logo's red (Desktop/APS Logo - Print Files) */
     body::before, body.dark-mode::before { border-right: 0; }
     body .app-nav-brand { color: #fff; z-index: 3; }
     body .app-nav-brand .app-nav-logo { background: rgba(255,255,255,0.22); }
     body .app-nav-menu, body.dark-mode .app-nav-menu { color: #fff; z-index: 3; }
     body .app-nav-menu:hover { background: rgba(255,255,255,0.16); }
     body .area-rail .area-btn { color: #fff; }
-    .area-rail .area-btn svg { background: #fff; border-radius: 7px; padding: 3px; box-sizing: content-box; }
+    .area-rail .area-btn svg [fill]:not([fill="#fff"]):not([fill="none"]) { fill: #fff; opacity: 1; }
+    .area-rail .area-btn svg [fill="#fff"] { fill: var(--area); }
+    .area-rail .area-btn svg [stroke="#fff"] { stroke: var(--area); }
     body .area-rail .area-btn:hover:not(.active) { background: rgba(255,255,255,0.16); }
-    body .area-rail .area-btn.active { background: #fff; color: var(--area); }
+    body .area-rail .area-btn.active { background: rgba(255,255,255,0.2); color: #fff; }
     body .area-rail .area-btn:focus-visible, body .app-nav-menu:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
     .area-btn { flex-direction: column; gap: 3px; width: 74px; height: auto; padding: 8px 0 6px; border-radius: 12px; font-size: 11px; font-weight: 600; }
     /* The pages sit in the column too, under their area's button, and show for the area that is
