@@ -17,6 +17,7 @@ import type { DailyReport } from './report.ts';
 import { putMail, listMail, doneMail } from './claude-mail.ts';
 import { writeSaw, readSaws } from './saw.ts';
 import { cutStarts } from './progress.ts';
+import { builtRequest } from './built.ts';
 import type { SawJob } from './saw.ts';
 import type { InMail } from './claude-mail.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
@@ -327,6 +328,15 @@ export class ApsRoom {
     if (url.pathname === '/internal/hub-read' && request.method === 'POST') {
       const snap = await readHub(this.state.storage as unknown as KvStorage);
       return new Response(JSON.stringify(snap), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // Panels built (built.ts): the Built page's reads and taps.
+    if (url.pathname === '/internal/built' && request.method === 'POST') {
+      let body: Record<string, unknown>;
+      try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
+      const today = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 10);   // the shop's day (Central)
+      const res = await builtRequest(this.state.storage as unknown as KvStorage, await this.loadRoomState(), body, today);
+      return new Response(JSON.stringify(res.data), { status: res.status, headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/internal/saw-list') {

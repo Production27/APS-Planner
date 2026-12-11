@@ -1,0 +1,239 @@
+// --- PANELS BUILT ---
+// Karl, 2026-12-11: Reid counts up the length of every panel he built each day and types it
+// into a spreadsheet. Instead: TeamSync shows a floor's panels grouped by bunk (the Bunk
+// Organizer's plan when the floor has one, else by design file), the shop taps a panel when it
+// is built, and TeamSync adds the feet: per day, exterior and interior apart, and for the job.
+//
+// Where the panels come from: the office PC's hourly scan (aps-hub/tools/hub_scan.py) sends each
+// design file's panels with their lengths; hub.ts keeps them in their own rows (hub|w|...).
+// Where the taps live: the room's Durable Object, one row per job folder under 'built|' (apart
+// from 'hub|', which every scan replaces). A tap keeps the panel's length, so the feet can be
+// added up without the panel lists.
+//
+//   POST /hub/built  { token, action: "jobs" }                      the jobs that have panels
+//                    { token, action: "get", projectId, jobId }     one job: floors, bunks, panels
+//                    { token, action: "set", projectId, jobId, hub, panels: [[file, label]...], built }
+//   Bearer HUB_SYNC_TOKEN + { action: "all" }                       every tap (the office PC keeps a copy)
+import type { Project, Job, RoomState } from './types.ts';
+import type { KvStorage } from './room-storage.ts';
+import type { HubJob, HubFile, HubBunkPlan } from './hub.ts';
+import { readHub, readWalls, hubJobsFor } from './hub.ts';
+import { partOf } from './progress.ts';
+import { isJobVisible, cardsOf, columnsOf, isProjectArchived } from './mcp/schedule.ts';
+import type { McpUser } from './mcp/schedule.ts';
+import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
+import { tierAtLeast } from './tiers.ts';
+import { getRoomStub } from './room-stub.ts';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type AnyObj = Record<string, any>;
+
+export const BUILT_PREFIX = 'built|';
+export const BUILT_MIN_TIER = 'editor';   // who may tap (Reid is an editor); everyone who sees the job may look
+const MAX_TAPS = 400;
+
+// One built panel: the day, who tapped it, its length in inches, 'ext' | 'int' | ''.
+export interface Tap { d: string; by: string; in: number; k: string }
+export interface BuiltRow { hub: string; walls: Record<string, Tap> }   // key = fileKey + '|' + label
+export type Walls = [string, number][];
+
+const rowKey = (hubId: string) => BUILT_PREFIX + encodeURIComponent(hubId);
+// A design file inside its job folder. The same file name in two folders is two buildings.
+export function fileKey(f: HubFile): string {
+  return ((f.folder ? f.folder + '/' : '') + f.file).replace(/\\/g, '/').toLowerCase();
+}
+const tapKey = (file: string, label: string) => file + '|' + label;
+
+export async function readBuilt(storage: KvStorage): Promise<Map<string, BuiltRow>> {
+  const rows = await storage.list<BuiltRow>({ prefix: BUILT_PREFIX });
+  const out = new Map<string, BuiltRow>();
+  rows.forEach((r) => { if (r && r.hub && r.walls) out.set(r.hub, r); });
+  return out;
+}
+
+// Feet tapped per design file of one folder, and the last day anything was tapped: for the
+// Panel percentage (progress.ts) and the job record (hub.ts).
+export interface Tapped { files: Record<string, number>; last: string; feet: number }
+export function tappedOf(row: BuiltRow | undefined): Tapped | null {
+  if (!row) return null;
+  const files: Record<string, number> = {};
+  let last = '', inches = 0;
+  Object.keys(row.walls).forEach((k) => {
+    const t = row.walls[k], f = k.slice(0, k.lastIndexOf('|'));
+    files[f] = (files[f] || 0) + t.in / 12;
+    inches += t.in;
+    if (t.d > last) last = t.d;
+  });
+  return inches ? { files, last, feet: Math.round(inches / 12) } : null;
+}
+export function attachBuilt(jobs: HubJob[], rows: Map<string, BuiltRow>): void {
+  jobs.forEach((h) => { const t = tappedOf(rows.get(h.id)); if (t) h.tapped = t; });
+}
+
+// The design files whose panels count: a whole-floor file is left out when the same floor also
+// has its parts as separate files (the same walls twice), as in progress.ts.
+function countedFiles(h: HubJob): { f: HubFile; i: number }[] {
+  const parted = new Set(h.design.filter((f) => partOf(f.part)).map((f) => f.floor));
+  return h.design.map((f, i) => ({ f, i })).filter((x) => /\.ehx$/i.test(x.f.file) && (x.f.w || 0) > 0 && (partOf(x.f.part) || !parted.has(x.f.floor)));
+}
+const kindOf = (part: string, label: string) => (/^ext/i.test(part) ? 'ext' : /^int/i.test(part) ? 'int' : /^\w*E-/i.test(label) ? 'ext' : /^\w*I-/i.test(label) ? 'int' : '');
+const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+const PART_NAME: Record<string, string> = { 'Ext': 'Exterior', 'Int B': 'Interior bearing', 'Int NB': 'Interior non-bearing' };
+
+export interface ViewPanel { id: string; f: number; in: number; k: string; d: string }
+export interface ViewGroup { name: string; kind: string; panels: ViewPanel[] }
+export interface ViewFloor { id: string; label: string; hub: string; files: string[]; groups: ViewGroup[]; built: number; total: number }
+export interface ViewDay { date: string; feet: number; ext: number; int: number }
+export interface BuiltView { floors: ViewFloor[]; days: ViewDay[]; built: number; total: number }
+
+// One job's floors, with their panels grouped by bunk and marked built or not.
+export function builtView(folders: HubJob[], walls: Map<string, Map<number, Walls>>, taps: Map<string, BuiltRow>): BuiltView {
+  const floors: ViewFloor[] = [];
+  const perDay = new Map<string, ViewDay>();
+  folders.forEach((h) => {
+    const row = taps.get(h.id);
+    if (row) Object.values(row.walls).forEach((t) => {
+      const d = perDay.get(t.d) || { date: t.d, feet: 0, ext: 0, int: 0 };
+      d.feet += t.in / 12; if (t.k === 'ext') d.ext += t.in / 12; else if (t.k === 'int') d.int += t.in / 12;
+      perDay.set(t.d, d);
+    });
+    const mine = walls.get(h.id) || new Map<number, Walls>();
+    const byFloor = new Map<string, { f: HubFile; i: number }[]>();
+    countedFiles(h).forEach((x) => { if (mine.get(x.i)) byFloor.set(x.f.floor, (byFloor.get(x.f.floor) || []).concat([x])); });
+    Array.from(byFloor.keys()).sort(natural).forEach((floor) => {
+      const files = (byFloor.get(floor) || []).sort((a, b) => natural(a.f.part || '~', b.f.part || '~') || natural(a.f.file, b.f.file));
+      const keys = files.map((x) => fileKey(x.f));
+      // every panel of the floor, by label (the first file that has it)
+      const byLabel = new Map<string, ViewPanel>();
+      const perFile: ViewPanel[][] = files.map(() => []);
+      files.forEach((x, fi) => (mine.get(x.i) || []).forEach(([label, inches]) => {
+        const tap = row ? row.walls[tapKey(keys[fi], label)] : undefined;
+        const p: ViewPanel = { id: label, f: fi, in: inches, k: kindOf(x.f.part, label), d: tap ? tap.d : '' };
+        perFile[fi].push(p);
+        if (!byLabel.has(label)) byLabel.set(label, p);
+      }));
+      const groups: ViewGroup[] = [];
+      const used = new Set<ViewPanel>();
+      // bunks from the Bunk Organizer's plans for this floor
+      const plans = (h.bunkOrganizer || []).filter((b) => b.plan && String(b.floor || '') === String(floor || '')).map((b) => b.plan as HubBunkPlan);
+      plans.forEach((plan, pi) => plan.bunks.forEach((b) => {
+        const panels: ViewPanel[] = [];
+        b.layers.forEach((layer) => layer.forEach((label) => { const p = byLabel.get(label); if (p && !used.has(p)) { used.add(p); panels.push(p); } }));
+        if (!panels.length) return;
+        const kinds = new Set(panels.map((p) => p.k));
+        groups.push({ name: 'Bunk ' + b.n + (plans.length > 1 && plan.label ? ' (' + plan.label + ')' : pi ? ' (' + (pi + 1) + ')' : ''), kind: kinds.size === 1 ? panels[0].k : /ext/i.test(b.type) ? 'ext' : /int/i.test(b.type) ? 'int' : '', panels });
+      }));
+      // what no bunk holds (or the whole file when the floor has no plan), file by file
+      files.forEach((x, fi) => {
+        const rest = perFile[fi].filter((p) => !used.has(p));
+        if (!rest.length) return;
+        const part = PART_NAME[partOf(x.f.part)] || x.f.file.replace(/\.ehx$/i, '');
+        const kinds = new Set(rest.map((p) => p.k));
+        groups.push({ name: groups.length && plans.length ? part + ', not in a bunk yet' : part, kind: kinds.size === 1 ? rest[0].k : '', panels: rest });
+      });
+      const all = perFile.reduce((a, b) => a.concat(b), [] as ViewPanel[]);
+      const building = folders.length > 1 ? (h.building ? 'Building ' + h.building : h.name) : '';
+      const fl = floor ? (/^\d+$/.test(floor) ? 'Floor ' + floor : floor) : '';
+      floors.push({
+        id: h.id + '|' + floor, hub: h.id, files: keys, groups,
+        label: [building, fl].filter(Boolean).join(', ') || 'All panels',
+        built: Math.round(all.filter((p) => p.d).reduce((s, p) => s + p.in, 0) / 12), total: Math.round(all.reduce((s, p) => s + p.in, 0) / 12),
+      });
+    });
+  });
+  const days = Array.from(perDay.values()).sort((a, b) => (a.date < b.date ? 1 : -1)).map((d) => ({ date: d.date, feet: Math.round(d.feet), ext: Math.round(d.ext), int: Math.round(d.int) }));
+  return { floors, days, built: floors.reduce((s, f) => s + f.built, 0), total: floors.reduce((s, f) => s + f.total, 0) };
+}
+
+// Marks panels built (today) or not built. Only panels the folder's design files really have.
+export function applyTaps(row: BuiltRow, h: HubJob, mine: Map<number, Walls>, panels: [string, string][], built: boolean, who: string, today: string): number {
+  const have = new Map<string, { in: number; k: string }>();
+  countedFiles(h).forEach((x) => { const fk = fileKey(x.f); (mine.get(x.i) || []).forEach(([label, inches]) => have.set(tapKey(fk, label), { in: inches, k: kindOf(x.f.part, label) })); });
+  let changed = 0;
+  panels.forEach(([file, label]) => {
+    const k = tapKey(String(file), String(label));
+    const w = have.get(k);
+    if (!w) return;
+    if (built && !row.walls[k]) { row.walls[k] = { d: today, by: who, in: w.in, k: w.k }; changed++; }
+    else if (!built && row.walls[k]) { delete row.walls[k]; changed++; }
+  });
+  return changed;
+}
+
+const STAGE_RANK = ['panel', 'cut', 'design', 'deliver'];
+
+// Runs inside the room's Durable Object (room-do.ts /internal/built): it has the storage.
+export async function builtRequest(storage: KvStorage, state: RoomState, body: AnyObj, today: string): Promise<{ status: number; data: unknown }> {
+  const me = body.user as McpUser;
+  if (body.action === 'all') return { status: 200, data: { rows: Array.from((await readBuilt(storage)).values()) } };
+  const hub = await readHub(storage);
+  const canMark = tierAtLeast(me.role, BUILT_MIN_TIER);
+  const hasPanels = (h: HubJob) => h.design.some((f) => (f.w || 0) > 0);
+  if (body.action === 'jobs') {
+    const jobs: AnyObj[] = [];
+    Object.keys(state.projects || {}).forEach((pid) => {
+      const p = state.projects[pid];
+      if (!p || isProjectArchived(p)) return;
+      const cols = columnsOf(p);
+      Object.values(p.jobs || {}).forEach((job) => {
+        if (!job || job.archived || !isJobVisible(job, p, me)) return;
+        const folders = hubJobsFor(job, p, hub.jobs).filter(hasPanels);
+        if (!folders.length) return;
+        const stages = cardsOf(p).filter((c) => c.jobId === job.id).map((c) => String((cols.find((k) => k.id === c.column) || {}).label || '').toLowerCase());
+        const rank = Math.min(...stages.map((s) => { const i = STAGE_RANK.findIndex((r) => s.indexOf(r) === 0); return i === -1 ? 9 : i; }), 9);
+        const total = folders.reduce((s, h) => s + countedFiles(h).reduce((a, x) => a + (x.f.feet || 0), 0), 0);
+        const built = folders.reduce((s, h) => s + (h.tapped ? h.tapped.feet : 0), 0);
+        jobs.push({ projectId: pid, jobId: job.id, name: job.name, rank, built, total });
+      });
+    });
+    jobs.sort((a, b) => a.rank - b.rank || String(a.name).localeCompare(String(b.name)));
+    return { status: 200, data: { jobs, canMark } };
+  }
+  const project: Project | undefined = typeof body.projectId === 'string' ? state.projects[body.projectId] : undefined;
+  const job: Job | undefined = project && typeof body.jobId === 'string' ? (project.jobs || {})[body.jobId] : undefined;
+  if (!project || !job || isProjectArchived(project) || !isJobVisible(job, project, me)) return { status: 404, data: { error: 'No such job.' } };
+  const folders = hubJobsFor(job, project, hub.jobs).filter(hasPanels);
+  const walls = new Map<string, Map<number, Walls>>();
+  for (const h of folders) walls.set(h.id, await readWalls(storage, h.id));
+  const taps = await readBuilt(storage);
+  if (body.action === 'set') {
+    if (!canMark) return { status: 403, data: { error: 'Marking panels built is for people who can change the schedule. Ask an admin.' } };
+    const h = folders.find((x) => x.id === body.hub);
+    const panels: [string, string][] = (Array.isArray(body.panels) ? body.panels : []).filter((x: unknown) => Array.isArray(x) && x.length === 2).slice(0, MAX_TAPS);
+    if (!h || !panels.length) return { status: 400, data: { error: 'Nothing to mark.' } };
+    const row = taps.get(h.id) || { hub: h.id, walls: {} };
+    if (applyTaps(row, h, walls.get(h.id) || new Map(), panels, body.built !== false, me.username, today)) {
+      await storage.put({ [rowKey(h.id)]: row });
+      taps.set(h.id, row);
+    }
+  } else if (body.action !== 'get') {
+    return { status: 400, data: { error: 'action must be "jobs", "get" or "set"' } };
+  }
+  return { status: 200, data: Object.assign({ job: { projectId: body.projectId, jobId: job.id, name: job.name }, canMark, today }, builtView(folders, walls, taps)) };
+}
+
+export async function handleHubBuilt(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
+  const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
+  let body: AnyObj;
+  try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
+  const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
+  const auth = request.headers.get('Authorization') || '';
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  let me: McpUser;
+  if (bearer) {
+    if (!secret || secret.length < 32 || !timingSafeEqualStr(bearer, secret)) return json({ error: 'unauthorized' }, 401);
+    if (body.action === 'set') return json({ error: 'the office PC only reads' }, 403);
+    me = { username: 'office-pc', displayName: 'Office PC', role: 'admin', assignedProjectId: null };
+  } else {
+    const caller = await resolveCaller(env, body);
+    const user = caller ? await getUser(env, caller.username) : null;
+    if (!user) return json({ error: 'Invalid credentials' }, 401);
+    if (body.action === 'all') return json({ error: 'not allowed' }, 403);
+    me = { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: (user as AnyObj).assignedProjectId || null };
+  }
+  const res = await getRoomStub(env).fetch('https://internal/internal/built', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: body.action, projectId: body.projectId, jobId: body.jobId, hub: body.hub, panels: body.panels, built: body.built, user: me }),
+  });
+  return json(await res.json().catch(() => ({ error: 'not available' })), res.status);
+}

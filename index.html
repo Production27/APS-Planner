@@ -1778,6 +1778,41 @@
   .job-list-add-btn:hover { border-color: var(--primary-light); color: var(--primary); background: white; }
   body.dark-mode .job-list-add-btn { border-color: #3a3f4d; background: rgba(255,255,255,0.03); color: var(--text-light); }
   body.dark-mode .job-list-add-btn:hover { border-color: var(--primary-light); background: rgba(255,255,255,0.07); color: var(--primary-ondark); }
+  /* ===== BUILT TAB (src/app/built.ts): the shop taps a panel when it is built ===== */
+  #builtBody { height: 100%; overflow-y: auto; --built: #1e7d3c; --built-bg: #dcefe3; --built-ink: #17492e; --chip: #eef0f6; }
+  body.dark-mode #builtBody { --built: #5fc48a; --built-bg: #1f4a34; --built-ink: #d9f5e4; --chip: #2b2f38; }
+  .built-wrap { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; display: flex; flex-direction: column; gap: 12px; }
+  .built-msg { margin: 40px auto; max-width: 520px; padding: 0 16px; font-size: 15px; color: var(--text-light); text-align: center; }
+  .built-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--danger-tint); color: var(--danger-text); font-size: 14px; }
+  body.dark-mode .built-note { background: #3a1f1f; }
+  .built-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .built-picks { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .built-pick { font: inherit; font-weight: 700; font-size: 16px; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; max-width: 100%; }
+  .built-floors { display: flex; gap: 6px; flex-wrap: wrap; }
+  .built-floor { font: inherit; font-size: 13px; font-weight: 600; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; cursor: pointer; }
+  .built-floor.on { background: var(--primary-light); border-color: var(--primary-light); color: #fff; }
+  .built-today { text-align: right; font-variant-numeric: tabular-nums; margin-left: auto; }
+  .built-today b { display: block; font-size: 26px; line-height: 1.1; color: var(--built); }
+  .built-today small { font-size: 12px; color: var(--text-light); }
+  .built-body { display: flex; flex-direction: column; gap: 10px; }
+  .built-bunk { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .built-bunk-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .built-bunk-name { font-weight: 700; color: var(--text); }
+  .built-bunk-ft { font-size: 13px; color: var(--text-light); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .built-kind { margin-left: 8px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .built-kind.ext { color: #8a4b0f; } .built-kind.int { color: var(--primary-light); }
+  body.dark-mode .built-kind.ext { color: #f0b377; } body.dark-mode .built-kind.int { color: var(--primary-ondark); }
+  .built-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .built-chip { font: inherit; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); background: var(--chip); border: 1px solid transparent; border-radius: 8px; padding: 8px 10px; min-height: 36px; cursor: pointer; display: inline-flex; gap: 6px; align-items: baseline; }
+  .built-chip small { font-weight: 500; opacity: .75; }
+  .built-chip.on { background: var(--built-bg); color: var(--built-ink); border-color: var(--built); }
+  .built-chip.on::before { content: "\2713"; font-weight: 700; }
+  .built-chip:disabled { cursor: default; }
+  .built-all { font: inherit; font-size: 12px; font-weight: 700; color: var(--primary-light); background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  body.dark-mode .built-all { color: var(--primary-ondark); }
+  .built-chip:focus-visible, .built-all:focus-visible, .built-floor:focus-visible, .built-pick:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+  .built-days { display: flex; gap: 6px 18px; flex-wrap: wrap; padding: 10px 2px 0; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-light); font-variant-numeric: tabular-nums; }
+  .built-days b { color: var(--text); }
   /* ===== BUNK ORGANIZER TAB (src/app/bunk-organizer.ts) ===== */
   #bunksBody { height: 100%; }
   .bunks-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
@@ -3409,13 +3444,15 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="board"] .manager-sidebar,
     body[data-mobile-view="calendar"] .manager-sidebar,
     body[data-mobile-view="gantt"] .manager-sidebar,
-    body[data-mobile-view="reports"] .manager-sidebar { display: none; }
+    body[data-mobile-view="reports"] .manager-sidebar,
+    body[data-mobile-view="built"] .manager-sidebar { display: none; }
     body[data-mobile-view="home"] .app-shell-main,
     body[data-mobile-view="checklist"] .app-shell-main,
     body[data-mobile-view="board"] .app-shell-main,
     body[data-mobile-view="calendar"] .app-shell-main,
     body[data-mobile-view="gantt"] .app-shell-main,
-    body[data-mobile-view="reports"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
+    body[data-mobile-view="reports"] .app-shell-main,
+    body[data-mobile-view="built"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
     /* The work card's inset only while it's showing (it collapses to zero
        width on the Jobs view, where a margin would leave a sliver). */
     body .app-shell-main { margin: 0; }
@@ -3424,7 +3461,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="board"] .app-shell-main,
     body[data-mobile-view="calendar"] .app-shell-main,
     body[data-mobile-view="gantt"] .app-shell-main,
-    body[data-mobile-view="reports"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
+    body[data-mobile-view="reports"] .app-shell-main,
+    body[data-mobile-view="built"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
     /* #formArea escapes that zero-width collapse via position:fixed —
        its width:min(888px,100%) then resolves against the viewport
        instead of its now-collapsed containing block, and fixed
@@ -4289,6 +4327,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <!-- Bunk Organizer (src/app/bunk-organizer.ts): the whole program, run on TeamSync's server. Hidden
          until the server says it is on and you may use it (editor or above). -->
     <button type="button" class="nav-tab" data-tab="bunks" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="5" y="10" width="14" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="7" y="5" width="10" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Bunks</span></button>
+    <!-- Panels built (src/app/built.ts): the shop taps a panel when it is built. Hidden until a job has panels. -->
+    <button type="button" class="nav-tab" data-tab="built" id="tab-built" title="Built" aria-label="Built" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="#1e7d3c"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Built</span></button>
   </nav>
   <!-- Calendar's and Reports' own controls on wide screens
        (src/app/page-controls.ts); each slot shows only while its page is active. -->
@@ -4630,6 +4670,10 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <!-- BUNK ORGANIZER TAB — src/app/bunk-organizer.ts puts the program's frame in #bunksBody -->
     <div class="tab-panel" id="panel-bunks">
       <div id="bunksBody"></div>
+    </div>
+    <!-- BUILT TAB — src/app/built.ts -->
+    <div class="tab-panel" id="panel-built">
+      <div id="builtBody"></div>
     </div>
     <!-- REPORTS TAB — rendered by src/views/reports.tsx -->
     <div class="tab-panel" id="panel-reports">

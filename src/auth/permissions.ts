@@ -6,6 +6,7 @@
 import { DISPLAY_NAME_KEY } from './session';
 import { loadNotificationState } from '../app/notifications';
 import { initBunkOrganizer } from '../app/bunk-organizer';
+import { initBuilt } from '../app/built';
 import { checkMaintenanceStatus } from '../app/maintenance';
 import { refreshAdminNotices } from '../app/admin-notices';
 import { updateAccountButton } from '../app/account-nav';
@@ -71,4 +72,5 @@ export function applyIdentityFromTokenPayload(payload: any): void {
   refreshAdminNotices();
   loadNotificationState();
   void initBunkOrganizer(currentUserRole, hasMinTier('editor'));
+  void initBuilt(currentUserRole);
 }

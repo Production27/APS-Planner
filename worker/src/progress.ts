@@ -13,6 +13,8 @@ import type { HubJob, HubFile, HubSnapshot } from './hub.ts';
 import { hubJobsFor, words } from './hub.ts';
 import { cutOfFile, stem, pctOf } from './saw.ts';
 import type { HubCut } from './saw.ts';
+import { fileKey } from './built.ts';
+import type { Tapped } from './built.ts';
 import { jobUnits, isRealTask, stageName, columnsOf, isJobVisible, isProjectArchived } from './mcp/schedule.ts';
 import type { McpUser } from './mcp/schedule.ts';
 import { roomGateway } from './mcp/handler.ts';
@@ -94,13 +96,17 @@ export function measure(files: FileFacts[], today: string): Measure {
     const mine = g.reduce((s, x) => s + x.feet, 0);
     if (!mine) return;
     designed += mine;
-    if (total === null) return;
+    // panels the shop marked built on the Built page (built.ts), file by file
+    const tapped = h.tapped ? g.reduce((s, x) => s + Math.min(x.feet, (h.tapped as Tapped).files[fileKey(x.file)] || 0), 0) : 0;
+    if (tapped && (h.tapped as Tapped).last > lastBuilt) lastBuilt = (h.tapped as Tapped).last;
+    if (total === null) { if (tapped) { anyBuilt = true; built += tapped; } return; }
     anyBuilt = true;
     h.built.filter((b) => !(b.sameAs && b.sameAs.length) && (part ? partOf(b.part) === part : true)).forEach((b) => b.days.forEach((d) => { if (d.date > lastBuilt) lastBuilt = d.date; }));
     // feet designed on this part's earlier floors come off first
     const firstFloor = g.map((x) => x.file.floor).sort()[0];
     const before = countedFiles(h).filter((x) => x.part === part && x.file.floor < firstFloor).reduce((s, x) => s + x.feet, 0);
-    built += Math.max(0, Math.min(mine, total - before));
+    // the feet sheet or the taps, whichever says more (a shop that switched to tapping stops filling the sheet)
+    built += Math.max(tapped, Math.max(0, Math.min(mine, total - before)));
   });
   return {
     cut: cw ? pctOf(Math.round(cdone * 100), Math.round(cw * 100)) : null,

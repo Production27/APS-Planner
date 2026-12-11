@@ -50,6 +50,7 @@ import { handleHubReport } from './report.ts';
 import { handleHubMail, handleInboundEmail } from './claude-mail.ts';
 import { handleSawSync, handleSawList } from './saw.ts';
 import { handleHubProgress } from './progress.ts';
+import { handleHubBuilt } from './built.ts';
 import { handleHubStages } from './stage-assign.ts';
 import { handleAssistantChat, handleAssistantConfirm, handleAssistantProbe } from './assistant/chat.ts';
 import { handleBunkOrganizerOpen, handleBunkOrganizerProxy, handleBunkOrganizerProbe } from './bunk-organizer.ts';
@@ -254,6 +255,10 @@ const router = {
     // How far along each job is, for the bars and the job titles (progress.ts).
     if (url.pathname === "/hub/progress" && request.method === "POST") {
       return handleHubProgress(request, env, corsHeaders);
+    }
+    // Panels built: the Built page (built.ts).
+    if (url.pathname === "/hub/built" && request.method === "POST") {
+      return handleHubBuilt(request, env, corsHeaders);
     }
     // Cut progress, sent by each saw PC (saw.ts). Bearer SAW_SYNC_TOKEN.
     if (url.pathname === "/hub/saw" && request.method === "POST") {

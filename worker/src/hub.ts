@@ -12,6 +12,8 @@
 //   hub|j|<id>        one record per job folder (id = the PO, or the folder path)
 //   hub|b|<id>|<i>    that folder's i-th Bunk Organizer plan (bunks, yard,
 //                     trucks), kept apart so one record stays small
+//   hub|w|<id>|<i>    the panels (name, inches) of that folder's i-th design file, for the
+//                     Built page (built.ts); read only when that page asks
 // Every sync replaces the whole set. It is a copy of what the drive shows, so
 // losing it costs nothing: the next scan writes it again.
 import type { Project, Job } from './types.ts';
@@ -28,6 +30,8 @@ export const HUB_PREFIX = 'hub|';
 const META_KEY = 'hub|meta';
 const JOB_PREFIX = 'hub|j|';
 const PLAN_PREFIX = 'hub|b|';
+const WALL_PREFIX = 'hub|w|';
+const MAX_WALLS = 1500;
 const MAX_BUNKS = 400;
 const BATCH = 128;
 export const HUB_MAX_BODY = 4 * 1024 * 1024;
@@ -43,8 +47,12 @@ declare global {
 
 import { readSaws, attachCuts, cutLines } from './saw.ts';
 import type { HubCut } from './saw.ts';
+import { readBuilt, attachBuilt } from './built.ts';
+import type { Tapped, Walls } from './built.ts';
 
-export interface HubFile { file: string; floor: string; part: string; date: string; folder?: string; panels?: number; feet?: number }
+// w = how many panels (name + length) are kept for this file in its hub|w| row; walls = those
+// panels on the way in (writeHub moves them to their row).
+export interface HubFile { file: string; floor: string; part: string; date: string; folder?: string; panels?: number; feet?: number; w?: number; walls?: Walls }
 export interface HubBuilt { file: string; part: string; date: string; feet: number; days: { date: string; feet: number }[]; sameAs?: string[] }
 // Bunk Organizer's summary of one floor (bunk-organizer/hub_export.py):
 // each bunk's walls bottom -> top, the yard's piles, what goes on each truck.
@@ -66,6 +74,8 @@ export interface HubJob {
   hours?: HubHours;
   // Cut progress the saws sent (saw.ts), matched to this folder's design files by name.
   cut?: HubCut[];
+  // Feet of panel the shop marked built on the Built page (built.ts).
+  tapped?: Tapped;
 }
 export interface HubHours { design: number; cut: number; panel: number; delivery: number; other: number; total: number; first: string; last: string; through: string }
 export interface HubMeta { scannedAt: string; source: string; receivedAt: number; count: number }
@@ -121,6 +131,15 @@ function cleanFile(x: AnyObj): HubFile {
   const p = n(x.panels), f = n(x.feet);
   if (p !== null) out.panels = p;
   if (f !== null) out.feet = f;
+  if (Array.isArray(x.walls)) {
+    const walls: Walls = [];
+    (x.walls as unknown[]).slice(0, MAX_WALLS).forEach((wl) => {
+      if (!Array.isArray(wl)) return;
+      const label = s(wl[0], 20), inches = typeof wl[1] === 'number' && isFinite(wl[1]) && wl[1] > 0 ? Math.round(wl[1] * 10) / 10 : 0;
+      if (label && inches) walls.push([label, inches]);
+    });
+    if (walls.length) out.walls = walls;
+  }
   return out;
 }
 
@@ -192,7 +211,15 @@ export async function writeHub(storage: KvStorage, meta: { scannedAt: string; so
         delete rest.plan;
         return rest;
       });
-      entries[JOB_PREFIX + encodeURIComponent(j.id)] = Object.assign({}, j, { bunkOrganizer: saves });
+      // each design file's panels in their own row; the record keeps the count
+      const design = (j.design || []).map((f, i) => {
+        if (!f.walls) return f;
+        entries[WALL_PREFIX + encodeURIComponent(j.id) + '|' + i] = f.walls;
+        const rest = Object.assign({}, f, { w: f.walls.length });
+        delete rest.walls;
+        return rest;
+      });
+      entries[JOB_PREFIX + encodeURIComponent(j.id)] = Object.assign({}, j, { bunkOrganizer: saves, design });
     });
     entries[META_KEY] = { scannedAt: meta.scannedAt, source: meta.source, receivedAt: now, count: jobs.length } as HubMeta;
     const all = Object.keys(entries);
@@ -205,7 +232,10 @@ export async function writeHub(storage: KvStorage, meta: { scannedAt: string; so
 }
 
 export async function readHub(storage: KvStorage): Promise<HubSnapshot> {
-  const rows = await storage.list<unknown>({ prefix: HUB_PREFIX });
+  // the job records and the plans; the panel rows (hub|w|) stay where they are
+  const [metaRow, jobRows, planRows] = await Promise.all([storage.get<HubMeta>(META_KEY), storage.list<unknown>({ prefix: JOB_PREFIX }), storage.list<unknown>({ prefix: PLAN_PREFIX })]);
+  const rows = new Map<string, unknown>([...jobRows, ...planRows]);
+  if (metaRow) rows.set(META_KEY, metaRow);
   let meta: HubMeta | null = null;
   const jobs: HubJob[] = [];
   const plans = new Map<string, HubBunkPlan>();
@@ -223,7 +253,17 @@ export async function readHub(storage: KvStorage): Promise<HubSnapshot> {
     });
   }
   attachCuts(jobs, await readSaws(storage));
+  attachBuilt(jobs, await readBuilt(storage));
   return { meta, jobs };
+}
+
+// The panels of one folder's design files: index in its design list -> [name, inches][].
+export async function readWalls(storage: KvStorage, hubId: string): Promise<Map<number, Walls>> {
+  const prefix = WALL_PREFIX + encodeURIComponent(hubId) + '|';
+  const rows = await storage.list<Walls>({ prefix });
+  const out = new Map<number, Walls>();
+  rows.forEach((v, k) => { const i = Number(k.slice(prefix.length)); if (Number.isInteger(i) && Array.isArray(v)) out.set(i, v); });
+  return out;
 }
 
 // ---- POST /hub/sync (the office PC's scanner) ----
@@ -374,6 +414,7 @@ export function hubJobLines(h: HubJob): string[] {
     lines.push('  - Design exported (.ehx files): ' + parts.join('; '));
   } else lines.push('  - Design exported: no .ehx files in the folder yet');
   if (h.cut && h.cut.length) lines.push(...cutLines(h.cut));
+  if (h.tapped) lines.push('  - Panels marked built in TeamSync (Built page): ' + h.tapped.feet.toLocaleString('en-US') + ' ft, last on ' + fmtDay(h.tapped.last));
   if (h.stacking.length) {
     const parts: string[] = [];
     groupByFloor(h.stacking).forEach((fs, fl) => { parts.push(floorLabel(fl) + ' ' + fmtDay(fs[fs.length - 1].date)); });
