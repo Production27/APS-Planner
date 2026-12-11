@@ -89,7 +89,8 @@ function draw(): void {
       '<div class="built-chips">' + g.panels.map((p, pi) =>
         '<button type="button" class="built-chip' + (p.d ? ' on' : '') + '" data-g="' + gi + '" data-p="' + pi + '" aria-pressed="' + !!p.d + '"' + (view!.canMark ? '' : ' disabled') +
         (p.d ? ' title="Built ' + escapeHtml(dayName(p.d, view!.today)) + '"' : '') + '>' + escapeHtml(p.id) + ' <small>' + len(p.in) + '</small></button>').join('') + '</div>' +
-      (view!.canMark ? '<div><button type="button" class="built-all" data-all="' + gi + '">' + (all ? 'Undo bunk' : 'Whole bunk') + '</button></div>' : '') + '</section>';
+      // one tap for a whole bunk; a whole design file (a floor with no bunk plan) is tapped panel by panel
+      (view!.canMark && /^Bunk /.test(g.name) ? '<div><button type="button" class="built-all" data-all="' + gi + '">' + (all ? 'Undo bunk' : 'Whole bunk') + '</button></div>' : '') + '</section>';
   }).join('') : '<p class="built-msg">This job has no panels to show yet.</p>';
   const days = view.days.slice(0, 5).map((d) => '<span>' + escapeHtml(dayName(d.date, view!.today)) + ' <b>' + feet(d.feet) + ' ft</b></span>').join('');
   body.innerHTML = '<div class="built-wrap">' +

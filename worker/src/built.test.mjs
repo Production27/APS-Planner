@@ -56,6 +56,10 @@ test('a scan keeps each file\'s panels in their own rows, and the Built page rea
   const reid = { username: 'reid', displayName: 'Reid', role: 'editor', assignedProjectId: null };
   const list = await builtRequest(storage, state, { action: 'jobs', user: reid }, '2026-12-11');
   assert.deepEqual(list.data.jobs, [{ projectId: 'p1', jobId: 'j1', name: 'Howard', rank: 0, built: 0, total: 40 }]);
+  // a job that is past the shop (Billing) with nothing marked is not offered
+  state.projects.p1.boardColumns[0].label = 'Billing';
+  assert.deepEqual((await builtRequest(storage, state, { action: 'jobs', user: reid }, '2026-12-11')).data.jobs, []);
+  state.projects.p1.boardColumns[0].label = 'Panel';
   const set = await builtRequest(storage, state, { action: 'set', user: reid, projectId: 'p1', jobId: 'j1', hub: sent.id, panels: [['vx/3rd/h3ext.ehx', '3E-1']], built: true }, '2026-12-11');
   assert.deepEqual([set.status, set.data.built, set.data.days], [200, 12, [{ date: '2026-12-11', feet: 12, ext: 12, int: 0 }]]);
   // an editor only has the jobs they are a member of, as everywhere in TeamSync

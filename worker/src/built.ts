@@ -30,7 +30,7 @@ type AnyObj = Record<string, any>;
 
 export const BUILT_PREFIX = 'built|';
 export const BUILT_MIN_TIER = 'editor';   // who may tap (Reid is an editor); everyone who sees the job may look
-const MAX_TAPS = 400;
+const MAX_TAPS = 600;
 
 // One built panel: the day, who tapped it, its length in inches, 'ext' | 'int' | ''.
 export interface Tap { d: string; by: string; in: number; k: string }
@@ -100,7 +100,7 @@ export function builtView(folders: HubJob[], walls: Map<string, Map<number, Wall
     const mine = walls.get(h.id) || new Map<number, Walls>();
     const byFloor = new Map<string, { f: HubFile; i: number }[]>();
     countedFiles(h).forEach((x) => { if (mine.get(x.i)) byFloor.set(x.f.floor, (byFloor.get(x.f.floor) || []).concat([x])); });
-    Array.from(byFloor.keys()).sort(natural).forEach((floor) => {
+    Array.from(byFloor.keys()).sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1) || natural(a, b)).forEach((floor) => {
       const files = (byFloor.get(floor) || []).sort((a, b) => natural(a.f.part || '~', b.f.part || '~') || natural(a.f.file, b.f.file));
       const keys = files.map((x) => fileKey(x.f));
       // every panel of the floor, by label (the first file that has it)
@@ -127,7 +127,7 @@ export function builtView(folders: HubJob[], walls: Map<string, Map<number, Wall
       files.forEach((x, fi) => {
         const rest = perFile[fi].filter((p) => !used.has(p));
         if (!rest.length) return;
-        const part = PART_NAME[partOf(x.f.part)] || x.f.file.replace(/\.ehx$/i, '');
+        const part = PART_NAME[partOf(x.f.part)] || (files.length === 1 && byFloor.size === 1 ? 'Panels' : x.f.file.replace(/\.ehx$/i, ''));
         const kinds = new Set(rest.map((p) => p.k));
         groups.push({ name: groups.length && plans.length ? part + ', not in a bunk yet' : part, kind: kinds.size === 1 ? rest[0].k : '', panels: rest });
       });
@@ -136,7 +136,7 @@ export function builtView(folders: HubJob[], walls: Map<string, Map<number, Wall
       const fl = floor ? (/^\d+$/.test(floor) ? 'Floor ' + floor : floor) : '';
       floors.push({
         id: h.id + '|' + floor, hub: h.id, files: keys, groups,
-        label: [building, fl].filter(Boolean).join(', ') || 'All panels',
+        label: [building, fl || (byFloor.size > 1 ? 'Other' : '')].filter(Boolean).join(', ') || 'All panels',
         built: Math.round(all.filter((p) => p.d).reduce((s, p) => s + p.in, 0) / 12), total: Math.round(all.reduce((s, p) => s + p.in, 0) / 12),
       });
     });
@@ -183,6 +183,7 @@ export async function builtRequest(storage: KvStorage, state: RoomState, body: A
         const rank = Math.min(...stages.map((s) => { const i = STAGE_RANK.findIndex((r) => s.indexOf(r) === 0); return i === -1 ? 9 : i; }), 9);
         const total = folders.reduce((s, h) => s + countedFiles(h).reduce((a, x) => a + (x.f.feet || 0), 0), 0);
         const built = folders.reduce((s, h) => s + (h.tapped ? h.tapped.feet : 0), 0);
+        if (rank === 9 && !built) return;   // not in Design, Cut, Panel or Deliver: nothing to build
         jobs.push({ projectId: pid, jobId: job.id, name: job.name, rank, built, total });
       });
     });
