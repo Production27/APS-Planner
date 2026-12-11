@@ -13,13 +13,16 @@
 //   POST /hub/built  { token, action: "jobs" }                      the jobs that have panels
 //                    { token, action: "get", projectId, jobId }     one job: floors, bunks, panels
 //                    { token, action: "set", projectId, jobId, hub, panels: [[file, label]...], built }
+//                    { token, action: "today" }                     the Panel page: built today / this week,
+//                                                                   what is being built now, what comes from Cut
 //   Bearer HUB_SYNC_TOKEN + { action: "all" }                       every tap (the office PC keeps a copy)
 import type { Project, Job, RoomState } from './types.ts';
 import type { KvStorage } from './room-storage.ts';
 import type { HubJob, HubFile, HubBunkPlan } from './hub.ts';
 import { readHub, readWalls, hubJobsFor } from './hub.ts';
-import { partOf } from './progress.ts';
-import { isJobVisible, cardsOf, columnsOf, isProjectArchived } from './mcp/schedule.ts';
+import { partOf, progressOf } from './progress.ts';
+import type { ProgressOut } from './progress.ts';
+import { isJobVisible, cardsOf, columnsOf, isProjectArchived, jobUnits, isRealTask, stageName, addDays } from './mcp/schedule.ts';
 import type { McpUser } from './mcp/schedule.ts';
 import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
@@ -162,6 +165,72 @@ export function applyTaps(row: BuiltRow, h: HubJob, mine: Map<number, Walls>, pa
 
 const STAGE_RANK = ['panel', 'cut', 'design', 'deliver'];
 
+// ---- The Panel page's "Today" (Karl, 2026-12-11: the APS layer's Panel stage) ----
+export interface TodayRow { projectId: string; jobId: string; name: string; unit: string; pct: number | null; start: string; finish: string; deliver: string; cut: number | null }
+export interface TodayDay { date: string; feet: number; ext: number; int: number; jobs: { name: string; feet: number }[] }
+export interface PanelToday { today: string; canMark: boolean; feet: { today: number; ext: number; int: number; week: number }; days: TodayDay[]; now: TodayRow[]; next: TodayRow[] }
+const day10 = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : '');
+const LATE_DAYS = 10;   // a Panel bar this long past its dates and not finished is not "now" any more
+const NEXT_DAYS = 7;
+
+export function panelToday(state: RoomState, hub: HubJob[], taps: Map<string, BuiltRow>, me: McpUser, today: string): PanelToday {
+  const now: TodayRow[] = [], next: TodayRow[] = [];
+  const perDay = new Map<string, { feet: number; ext: number; int: number; jobs: Map<string, number> }>();
+  const seenFolders = new Set<string>();
+  Object.keys(state.projects || {}).forEach((pid) => {
+    const p = state.projects[pid];
+    if (!p || isProjectArchived(p)) return;
+    const cols = columnsOf(p);
+    const out: ProgressOut = { jobs: {}, phases: {}, tasks: {} };
+    progressOf(p, hub, today, out, (job) => isJobVisible(job, p, me));
+    Object.values(p.jobs || {}).forEach((job) => {
+      if (!job || job.archived || !isJobVisible(job, p, me)) return;
+      // feet marked built, by day, under this job's name (a folder counts once)
+      hubJobsFor(job, p, hub).forEach((h) => {
+        const row = taps.get(h.id);
+        if (!row || seenFolders.has(h.id)) return;
+        seenFolders.add(h.id);
+        Object.values(row.walls).forEach((t) => {
+          const d = perDay.get(t.d) || { feet: 0, ext: 0, int: 0, jobs: new Map<string, number>() };
+          d.feet += t.in / 12; if (t.k === 'ext') d.ext += t.in / 12; else if (t.k === 'int') d.int += t.in / 12;
+          d.jobs.set(String(job.name), (d.jobs.get(String(job.name)) || 0) + t.in / 12);
+          perDay.set(t.d, d);
+        });
+      });
+      jobUnits(job).forEach((u) => {
+        const real = u.tasks.filter((t) => isRealTask(t));
+        const of = (re: RegExp) => real.filter((t) => re.test(stageName(t, cols).toLowerCase()) && day10(t.start));
+        const cutTask = of(/^cut/)[0], deliver = of(/^deliver/)[0];
+        of(/^panel/).forEach((t) => {
+          const start = day10(t.start), finish = day10(t.finish) || start;
+          const pct = out.tasks[String(t.id)];
+          const row: TodayRow = {
+            projectId: pid, jobId: String(job.id), name: String(job.name), unit: [u.phase, u.subPhase].filter(Boolean).join(' · '),
+            pct: pct === undefined ? null : pct, start, finish, deliver: deliver ? day10(deliver.start) : '',
+            cut: cutTask && out.tasks[String(cutTask.id)] !== undefined ? out.tasks[String(cutTask.id)] : null,
+          };
+          if (start > today) { if (start <= addDays(today, NEXT_DAYS)) next.push(row); return; }
+          if (finish >= today || (row.pct !== null && row.pct < 100 && finish >= addDays(today, -LATE_DAYS))) now.push(row);
+        });
+      });
+    });
+  });
+  const byDate = (a: TodayRow, b: TodayRow, k: 'start' | 'finish') => (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : a.name.localeCompare(b.name) || a.unit.localeCompare(b.unit, undefined, { numeric: true }));
+  now.sort((a, b) => byDate(a, b, 'finish'));
+  next.sort((a, b) => byDate(a, b, 'start'));
+  const days: TodayDay[] = Array.from(perDay.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 30).map(([date, d]) => ({
+    date, feet: Math.round(d.feet), ext: Math.round(d.ext), int: Math.round(d.int),
+    jobs: Array.from(d.jobs.entries()).map(([name, f]) => ({ name, feet: Math.round(f) })).sort((a, b) => b.feet - a.feet),
+  }));
+  // this week = Monday through today
+  const dow = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
+  const monday = addDays(today, -dow);
+  let week = 0;
+  perDay.forEach((d, date) => { if (date >= monday && date <= today) week += d.feet; });
+  const t = perDay.get(today);
+  return { today, canMark: tierAtLeast(me.role, BUILT_MIN_TIER), feet: { today: Math.round(t ? t.feet : 0), ext: Math.round(t ? t.ext : 0), int: Math.round(t ? t.int : 0), week: Math.round(week) }, days, now, next };
+}
+
 // Runs inside the room's Durable Object (room-do.ts /internal/built): it has the storage.
 export async function builtRequest(storage: KvStorage, state: RoomState, body: AnyObj, today: string): Promise<{ status: number; data: unknown }> {
   const me = body.user as McpUser;
@@ -169,6 +238,7 @@ export async function builtRequest(storage: KvStorage, state: RoomState, body: A
   const hub = await readHub(storage);
   const canMark = tierAtLeast(me.role, BUILT_MIN_TIER);
   const hasPanels = (h: HubJob) => h.design.some((f) => (f.w || 0) > 0);
+  if (body.action === 'today') return { status: 200, data: panelToday(state, hub.jobs, await readBuilt(storage), me, today) };
   if (body.action === 'jobs') {
     const jobs: AnyObj[] = [];
     Object.keys(state.projects || {}).forEach((pid) => {

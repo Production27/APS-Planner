@@ -2957,7 +2957,7 @@ test('gantt: the phone-only bulk toggle is hidden on desktop and shown on a phon
   await expect(page.locator('#ganttBulkTogglePhone')).toContainText(/Expand all|Collapse all/);
 });
 
-test('Navbar: Home is active at load, pages are icons in the left column, and the Jobs rail closes all the way on desktop', async ({ page }) => {
+test('Navbar: Home is active at load, pages are named tabs in the top bar beside the areas column, and the Jobs rail closes all the way on desktop', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.setViewportSize({ width: 1366, height: 800 });
@@ -2965,10 +2965,13 @@ test('Navbar: Home is active at load, pages are icons in the left column, and th
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
 
   await expect(page.locator('#tab-home')).toHaveClass(/active/);
-  // Gmail-style column: icons only, the name is the tooltip.
-  await expect(page.locator('#tab-home .nav-tab-label')).toBeHidden();
+  // The left column holds the areas (the APS layer, src/app/areas.ts); the pages are named tabs in the top bar.
+  await expect(page.locator('#tab-home .nav-tab-label')).toBeVisible();
   await expect(page.locator('#tab-gantt')).toHaveAttribute('title', 'Gantt Chart');
-  const col = await page.locator('#appNavNotch').boundingBox();
+  const col = await page.locator('#areaRail').boundingBox();
+  const tabs = await page.locator('#appNavNotch').boundingBox();
+  expect(tabs.x).toBeGreaterThan(col.x + col.width - 1);
+  expect(tabs.y).toBeLessThan(60);
   const menu = await page.locator('#jobRailToggleBtn').boundingBox();
   expect(col.x).toBeLessThan(2);
   expect(col.y).toBeGreaterThan(menu.y + menu.height);
@@ -3052,7 +3055,7 @@ test('Navbar on a phone: the island sits under the title, starts on Jobs, and sw
 test('Navbar: Calendar and Reports controls sit in the top bar on wide screens and move back onto the page when narrow', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
-  await page.setViewportSize({ width: 1366, height: 800 });
+  await page.setViewportSize({ width: 1500, height: 800 });   // 1440 and up since the page tabs share the top bar
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
 

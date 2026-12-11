@@ -1,0 +1,131 @@
+const { test, expect } = require('@playwright/test');
+const { APP_URL, seedSession, mockRoomWebSocket } = require('./helpers');
+
+// The APS layer (src/app/areas.ts): the areas down the left (Scheduling, Design, Panel), the
+// picked area's pages as tabs across the top. Scheduling is TeamSync as it was.
+// AREA_SHOTS=<folder> also saves pictures.
+const SHOTS = process.env.AREA_SHOTS || '';
+const HEADERS = { 'Access-Control-Allow-Origin': '*' };
+const TODAY = '2026-12-11';
+
+const today = {
+  today: TODAY, canMark: true, feet: { today: 412, ext: 210, int: 202, week: 1151 },
+  days: [{ date: TODAY, feet: 412, ext: 210, int: 202, jobs: [{ name: 'Howard Lake', feet: 300 }, { name: 'Modern Roots', feet: 112 }] }, { date: '2026-12-10', feet: 388, ext: 0, int: 388, jobs: [{ name: 'Howard Lake', feet: 388 }] }],
+  now: [
+    { projectId: 'p1', jobId: 'j1', name: 'Howard Lake', unit: 'F3 · Int NB', pct: 41, start: '2026-12-09', finish: TODAY, deliver: '2026-12-19', cut: 100 },
+    { projectId: 'p1', jobId: 'j2', name: 'Sawatzke', unit: '', pct: null, start: TODAY, finish: TODAY, deliver: '2026-12-14', cut: 100 },
+  ],
+  next: [{ projectId: 'p1', jobId: 'j3', name: 'Highland', unit: '4 F1 · Ext', pct: null, start: '2026-12-16', finish: '2026-12-18', deliver: '', cut: 31 }],
+};
+const view = { job: { projectId: 'p1', jobId: 'j2', name: 'Sawatzke' }, canMark: true, today: TODAY, days: [], built: 0, total: 12,
+  floors: [{ id: 'h|', label: 'All panels', hub: 'h', files: ['s.ehx'], groups: [{ name: 'Panels', kind: 'ext', panels: [{ id: '1E-1', f: 0, in: 144, k: 'ext', d: '' }] }], built: 0, total: 12 }] };
+
+async function setup(page, { built = true, bunks = false, width = 1366, height = 800, before } = {}) {
+  await page.setViewportSize({ width, height });
+  await seedSession(page, { role: 'admin' });
+  await mockRoomWebSocket(page);
+  await page.addInitScript(() => localStorage.setItem('gantt_tutorial_state_v1_testadmin', JSON.stringify({ neverShow: true })));
+  if (before) await page.addInitScript(before);
+  const asked = [];
+  await page.route('**/hub/built', (route) => {
+    const body = JSON.parse(route.request().postData() || '{}');
+    asked.push(body);
+    const reply = !built ? { jobs: [] } : body.action === 'jobs' ? { jobs: [{ projectId: 'p1', jobId: 'j1', name: 'Howard Lake', rank: 0, built: 0, total: 100 }, { projectId: 'p1', jobId: 'j2', name: 'Sawatzke', rank: 0, built: 0, total: 12 }], canMark: true }
+      : body.action === 'today' ? today : Object.assign({}, view, { job: { projectId: 'p1', jobId: body.jobId, name: body.jobId === 'j2' ? 'Sawatzke' : 'Howard Lake' } });
+    route.fulfill({ status: 200, contentType: 'application/json', headers: HEADERS, body: JSON.stringify(reply) });
+  });
+  if (bunks) {
+    await page.route('**/bo/open', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: HEADERS, body: JSON.stringify({ url: 'https://aps-planner-staging.production-db3.workers.dev/bo/s/abc.def/' }) }));
+    await page.route('https://aps-planner-staging.production-db3.workers.dev/bo/s/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>bo</title><h1>Bunk Organizer here</h1>' }));
+  }
+  await page.goto(APP_URL);
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  return asked;
+}
+
+test('areas: Scheduling is TeamSync as it was, with its pages named across the top', async ({ page }) => {
+  await setup(page, { bunks: true, width: 1500 });
+  // the column on the left holds the areas
+  const rail = await page.locator('#areaRail').boundingBox();
+  expect(rail.x).toBeLessThan(2);
+  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Design', 'Panel']);
+  await expect(page.locator('#area-sched')).toHaveClass(/active/);
+  // the pages are tabs in the top bar, to the right of the column; only Scheduling's show
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Home', 'Checklist', 'Calendar', 'Gantt Chart', 'Board', 'Reports']);
+  const tabs = await page.locator('#appNavNotch').boundingBox();
+  expect(tabs.x).toBeGreaterThan(rail.x + rail.width - 1);
+  expect(tabs.y).toBeLessThan(60);
+  await page.locator('#tab-gantt').click();
+  await expect(page.locator('#panel-gantt')).toHaveClass(/active/);
+  await expect(page.locator('#area-sched')).toHaveClass(/active/);
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/sched-gantt.png' }); }
+  // Calendar keeps its controls in the top bar; the other tabs drop to icons to leave them room
+  await page.locator('#tab-calendar').click();
+  await expect(page.locator('#appNavCtlCalendar #calTodayBtn')).toBeVisible();
+  await expect(page.locator('#tab-calendar .nav-tab-label')).toBeVisible();
+  await expect(page.locator('#tab-gantt .nav-tab-label')).toBeHidden();
+  const right = await page.locator('.app-nav-right').boundingBox();
+  const ctl = await page.locator('#appNavCtlCalendar').boundingBox();
+  expect(ctl.x + ctl.width).toBeLessThanOrEqual(right.x + 1);
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/sched-calendar.png' }); }
+});
+
+test('areas: Panel opens on Today; a job there opens the Built page on it; Feet per day lists the days', async ({ page }) => {
+  const asked = await setup(page);
+  await expect(page.locator('#area-design')).toBeHidden();            // no Bunk Organizer here: no Design
+  await page.locator('#area-panel').click();
+  await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
+  await expect(page.locator('#area-panel')).toHaveClass(/active/);
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Built', 'Feet per day']);
+  await expect(page.locator('.pt-big').first()).toHaveText('412 ft');
+  await expect(page.locator('.pt-big').nth(1)).toHaveText('1,151 ft');
+  await expect(page.locator('.pt-open')).toHaveCount(2);
+  await expect(page.locator('.pt-open').first()).toContainText('Howard Lake');
+  await expect(page.locator('.pt-open').first()).toContainText('F3 · Int NB · due today');
+  await expect(page.locator('.pt-open .pt-pct').first()).toHaveText('41%');
+  await expect(page.locator('#ptodayBody')).toContainText('Coming from Cut');
+  await expect(page.locator('#ptodayBody')).toContainText('cut 31%');
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-today.png' }); }
+
+  await page.locator('.pt-open').nth(1).click();                       // Sawatzke
+  await expect(page.locator('#panel-built')).toHaveClass(/active/);
+  await expect(page.locator('#builtJob')).toHaveValue('p1|j2');
+  expect(asked.some((b) => b.action === 'get' && b.jobId === 'j2')).toBe(true);
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-built.png' }); }
+
+  await page.locator('#tab-pfeet').click();
+  await expect(page.locator('.pt-table tr')).toHaveCount(3);
+  await expect(page.locator('.pt-table tr').nth(1)).toContainText('Today');
+  await expect(page.locator('.pt-table tr').nth(1)).toContainText('Howard Lake 300, Modern Roots 112');
+
+  // back to Scheduling: the page you were on there
+  await page.locator('#area-sched').click();
+  await expect(page.locator('#panel-home')).toHaveClass(/active/);
+  await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(6);
+});
+
+test('areas: TeamSync opens on the area you used last', async ({ page }) => {
+  await setup(page, { before: () => localStorage.setItem('teamsync_area_v1', 'panel') });
+  await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
+  await expect(page.locator('#area-panel')).toHaveClass(/active/);
+});
+
+test('areas on a phone: a strip of areas above the pages, only when there is more than one', async ({ page }) => {
+  await setup(page, { width: 390, height: 780 });
+  await expect(page.locator('#areaRail')).toBeVisible();
+  const areas = await page.locator('#areaRail').boundingBox();
+  const pages = await page.locator('#appNavNotch').boundingBox();
+  expect(pages.y).toBeGreaterThan(areas.y + areas.height - 1);
+  await page.locator('#area-panel').click();
+  await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'ptoday');
+  await expect(page.locator('.pt-big').first()).toBeVisible();
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(wide).toBeLessThanOrEqual(1);
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/phone-panel.png' }); }
+});
+
+test('areas on a phone: with only Scheduling there is no strip', async ({ page }) => {
+  await setup(page, { built: false, width: 390, height: 780 });
+  await expect(page.locator('#tab-jobs')).toBeVisible();
+  await expect(page.locator('#areaRail')).toBeHidden();
+});

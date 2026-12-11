@@ -12,9 +12,9 @@
 // toolbar is Preact, so ReportsView renders it into the slot through a
 // portal instead (see reports.tsx).
 
-// Wide screens only: below 1000px the controls don't fit next to the page
-// name, so they stay on the page (the matching CSS uses the same query).
-const DESKTOP = window.matchMedia('(min-width: 1000px) and (min-height: 481px)');
+// Wide screens only: below 1440px the controls don't fit next to the page
+// tabs, so they stay on the page (the matching CSS uses the same query).
+const DESKTOP = window.matchMedia('(min-width: 1440px) and (min-height: 481px)');
 
 export function pageControlsInHeader(): boolean {
   return DESKTOP.matches;

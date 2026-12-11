@@ -26,6 +26,7 @@ function server() {
   };
   const sets = [];
   return { sets, reply(body) {
+    if (body.action === 'today') return { today: TODAY, canMark: true, feet: { today: 0, ext: 0, int: 0, week: 0 }, days: [], now: [], next: [] };
     if (body.action === 'jobs') return { jobs: [{ projectId: 'p1', jobId: 'j1', name: 'Howard Lake', rank: 0, built: 24, total: 68 }], canMark: true };
     if (body.action === 'set') {
       sets.push(body);
@@ -50,6 +51,8 @@ async function setup(page, srv) {
 test('built tab: tapping a panel marks it built and the day\'s feet add up; "Whole bunk" does them all', async ({ page }) => {
   const srv = server();
   await setup(page, srv);
+  // Built is a page of the Panel area (src/app/areas.ts)
+  await page.locator('#area-panel').click();
   const tab = page.locator('#tab-built');
   await expect(tab).toBeVisible();
   await tab.click();
@@ -82,6 +85,7 @@ test('built tab: tapping a panel marks it built and the day\'s feet add up; "Who
 test('built tab on a phone: the page opens from the top bar and nothing runs off the side', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 800 });
   await setup(page, server());
+  await page.locator('#area-panel').click();
   await page.locator('#tab-built').click();
   await expect(page.locator('.built-chip').first()).toBeVisible();
   await page.locator('.built-chip', { hasText: '3I-1' }).click();

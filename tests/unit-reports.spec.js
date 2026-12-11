@@ -93,6 +93,7 @@ test('reports: open stages and weeks expand into their jobs', async ({ page }) =
 });
 
 test('reports: a customer filter scopes every figure, and the breakdown sets it', async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 800 });   // wide enough for the toolbar in the top bar
   await openApp(page);
   await seedHistory(page);
   await page.locator('.rep-card', { hasText: 'Breakdown' }).locator('.rep-seg button', { hasText: 'Customer' }).click();

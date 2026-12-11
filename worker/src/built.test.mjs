@@ -1,7 +1,7 @@
 // Panels built (built.ts): the Built page's view and taps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { builtView, applyTaps, tappedOf, fileKey, builtRequest } from './built.ts';
+import { builtView, applyTaps, tappedOf, fileKey, builtRequest, panelToday } from './built.ts';
 import { writeHub, readHub, readWalls, cleanHubJob } from './hub.ts';
 import { makeFakeStorage } from './test-fakes.mjs';
 
@@ -72,4 +72,24 @@ test('a scan keeps each file\'s panels in their own rows, and the Built page rea
   await writeHub(storage, { scannedAt: 'y', source: 'test' }, [cleanHubJob(sent)], 2);
   assert.equal((await readHub(storage)).jobs[0].tapped.feet, 12);
   assert.equal((await builtRequest(storage, state, { action: 'all', user: reid }, '2026-12-11')).data.rows.length, 1);
+});
+
+test('the Panel page: what is being built now, what comes from Cut, and the feet per day by job', () => {
+  const h = folder();
+  const task = (id, col, start, finish) => ({ id, columnId: col, name: col, start, finish });
+  const state = { projects: { p1: { name: 'P', boardColumns: [{ id: 'cut', label: 'Cut' }, { id: 'panel', label: 'Panel' }, { id: 'deliver', label: 'Deliver' }],
+    boardCards: { k1: { id: 'k1', jobId: 'j1', column: 'panel', customFields: { poNumber: 'APS2632' } }, k2: { id: 'k2', jobId: 'j2', column: 'cut', customFields: {} } },
+    jobs: {
+      j1: { id: 'j1', name: 'Howard', tasks: [task('c1', 'cut', '2026-12-07', '2026-12-08'), task('p1', 'panel', '2026-12-10', '2026-12-11'), task('d1', 'deliver', '2026-12-14', '2026-12-14')] },
+      j2: { id: 'j2', name: 'Later', tasks: [task('p2', 'panel', '2026-12-16', '2026-12-17'), task('p3', 'panel', '2026-11-01', '2026-11-02'), task('p4', 'panel', '2027-02-01', '2027-02-02')] },
+    } } } };
+  const row = { hub: h.id, walls: { 'vx/3rd/h3ext.ehx|3E-1': { d: '2026-12-11', by: 'reid', in: 144, k: 'ext' }, 'vx/3rd/h3intnb.ehx|3I-200': { d: '2026-12-09', by: 'reid', in: 96, k: 'int' }, 'vx/3rd/h3ext.ehx|3E-2': { d: '2026-12-01', by: 'reid', in: 144, k: 'ext' } } };
+  h.tapped = tappedOf(row);
+  const admin = { username: 'a', displayName: 'A', role: 'admin', assignedProjectId: null };
+  const t = panelToday(state, [h], new Map([[h.id, row]]), admin, '2026-12-11');   // a Friday
+  assert.deepEqual(t.feet, { today: 12, ext: 12, int: 0, week: 20 });
+  assert.deepEqual(t.days.map((d) => [d.date, d.feet, d.jobs]), [['2026-12-11', 12, [{ name: 'Howard', feet: 12 }]], ['2026-12-09', 8, [{ name: 'Howard', feet: 8 }]], ['2026-12-01', 12, [{ name: 'Howard', feet: 12 }]]]);
+  assert.deepEqual(t.now.map((r) => [r.name, r.pct, r.finish, r.deliver]), [['Howard', 80, '2026-12-11', '2026-12-14']]);   // 32 of 40 ft tapped
+  assert.deepEqual(t.next.map((r) => [r.name, r.start]), [['Later', '2026-12-16']]);   // long past and far off are left out
+  assert.equal(t.canMark, true);
 });

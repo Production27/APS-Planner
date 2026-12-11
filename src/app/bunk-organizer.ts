@@ -6,6 +6,7 @@
 // above): on start the app asks once for a link (POST /bo/open). The link carries a pass good for 12 hours;
 // opening the page after 6 hours asks for a fresh one.
 import { postUsersEndpoint } from './worker-client';
+import { refreshAreas } from './areas';
 
 const FRESH_MS = 6 * 60 * 60 * 1000;
 let link = '';
@@ -26,6 +27,7 @@ async function askForLink(): Promise<string> {
 function setTabShown(shown: boolean): void {
   const tab = document.getElementById('tab-bunks');
   if (tab) tab.hidden = !shown;
+  refreshAreas();
 }
 
 // After sign-in (applyIdentityFromTokenPayload): show the tab only when the Bunk Organizer is on and

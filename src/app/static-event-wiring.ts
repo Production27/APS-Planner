@@ -33,6 +33,7 @@ import { openAccountEmailModal, closeAccountEmailModal, saveMyEmail, connectGoog
 import { openCalendarFeedModal, closeCalendarFeedModal, copyCalendarFeedUrl, resetCalendarFeed, turnOffCalendarFeed, createCalendarFeed } from './calendar-feed';
 import { openConnectedAppsModal, closeConnectedAppsModal } from './connected-apps';
 import { toggleHelp } from '../views/help';
+import { initAreas } from './areas';
 
 declare global {
   function toggleSettingsMenu(): void;
@@ -128,6 +129,8 @@ export function initStaticEventListeners(): void {
       else switchTabMorphed(el.dataset.tab as string);
     });
   });
+  // The APS layer: the areas column (src/app/areas.ts) opens a page the same way a tab does.
+  initAreas((tab) => { if (phoneLayout.matches) setMobileView(tab); else switchTabMorphed(tab); });
   // On a phone the job list is the opening view, so Jobs starts active there.
   if (phoneLayout.matches && !document.body.dataset.mobileView) {
     document.querySelectorAll('#appNavNotch .nav-tab').forEach((b) => {

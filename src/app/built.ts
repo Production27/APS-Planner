@@ -9,6 +9,7 @@
 // The tab (#tab-built) stays hidden until the server says there is a job with panels to show.
 import { postUsersEndpoint } from './worker-client';
 import { escapeHtml } from '../utils/html';
+import { refreshAreas } from './areas';
 
 interface Panel { id: string; f: number; in: number; k: string; d: string }
 interface Group { name: string; kind: string; panels: Panel[] }
@@ -44,9 +45,16 @@ function dayName(iso: string, today: string): string {
 }
 const kindWord = (k: string) => (k === 'ext' ? 'Exterior' : k === 'int' ? 'Interior' : '');
 
+// The Panel area's three pages come and go together (Today and Feet per day are panel-today.ts).
 function setTabShown(shown: boolean): void {
-  const tab = document.getElementById('tab-built');
-  if (tab) tab.hidden = !shown;
+  ['tab-ptoday', 'tab-built', 'tab-pfeet'].forEach((id) => { const tab = document.getElementById(id); if (tab) tab.hidden = !shown; });
+  refreshAreas();
+}
+
+// The Panel page's rows open the Built page on their job.
+export function pickBuiltJob(jobId: string): void {
+  view = null; floorId = '';
+  try { localStorage.setItem(KEY, JSON.stringify({ job: jobId, floor: '' })); } catch (e) { /* not kept */ }
 }
 
 // After sign-in: show the tab when there is something to build. Asked once per signed-in role.
