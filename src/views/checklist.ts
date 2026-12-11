@@ -289,8 +289,17 @@ function buildMyChecklistRows(): MyChecklistRow[] {
       });
     });
   });
-  rows.sort(function (a, b) { return a.job.name.localeCompare(b.job.name); });
+  rows.sort(function (a, b) { return a.job.name.localeCompare(b.job.name) || myChecklistRowLabel(a).localeCompare(myChecklistRowLabel(b), undefined, { numeric: true }); });
   return rows;
+}
+
+// The name on a row's job tag: a job split into phases (Highland: "3 F1", "3 F2"...) has one
+// card and so one checklist per phase, and the same item shows once for each. The phase goes
+// in the tag so they can be told apart (Karl, 2026-12-11).
+function myChecklistRowLabel(row: MyChecklistRow): string {
+  const phases = getJobPhases(row.job);
+  const phase = phases.find(function (p) { return (p.id || null) === (row.card.phaseId || null); });
+  return row.job.name + (phases.length > 1 && phase && !phase.isDefault ? ' \u2014 ' + phase.name : '');
 }
 
 // One .ms-dropdown multi-select block's props — shared by the per-item
@@ -361,7 +370,7 @@ function buildMyChecklistRowProps(rows: MyChecklistRow[], groupByJob?: boolean):
       done: !!item.done,
       required: !!item.required,
       text: item.text,
-      jobName: row.job.name,
+      jobName: myChecklistRowLabel(row),
       jobColor: row.job.color || '#3949ab',
       columnLabel: row.columnLabel,
       assigneeDropdown: buildMyChecklistAssigneeDropdownProps(
