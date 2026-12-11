@@ -8,7 +8,10 @@
 //
 //   POST /hub/stages   Bearer HUB_SYNC_TOKEN (the office PC, as for /hub/sync)
 //     { action: "list" }                                   -> people and every project's stages
-//     { action: "assign", projectId, stage, username, dryRun }
+//     { action: "assign", projectId, stage, username, only, dryRun }
+//        only = the texts of the standard items that person gets (leave out for all of them);
+//        the stage's other open items are taken back from that person and stay with nobody
+//        (the steps Claude does itself: Karl, 2026-12-11, "some of these things are stuff you do").
 //     { action: "drop", projectId, jobIds, stage, items, dryRun }
 //        takes open items off those jobs' checklist for a stage (items = their texts; leave out
 //        for all of them), the same as removing them on the card. For jobs a step does not
@@ -52,13 +55,30 @@ export function stageRows(project: Project): StageRow[] {
 
 // The writes that give a stage to one person. Cards already in the stage get their open,
 // unclaimed items; nothing that somebody already took is touched, and nothing ticked.
-export function assignStage(project: Project, projectId: string, stageName: string, username: string, now: number): { messages: McpMessage[]; stage: string; items: number; cards: number } | { error: string } {
+export function assignStage(project: Project, projectId: string, stageName: string, username: string, now: number, onlyTexts?: string[] | null): { messages: McpMessage[]; stage: string; items: number; cards: number } | { error: string } {
   const columns = columnsOf(project);
   const col = findColumn(columns, stageName);
   if (!col) return { error: 'No stage named "' + stageName + '". Stages: ' + columns.map((c) => c.label).join(', ') + '.' };
   const messages: McpMessage[] = [];
-  if (!col.autoAssignChecklist || col.checklistAssigneeOverride !== username) {
-    const nextCols = columns.map((c) => (c.id === col.id ? Object.assign({}, c, { autoAssignChecklist: true, checklistAssigneeOverride: username }) : c));
+  let only: string[] | null = null;
+  if (onlyTexts) {
+    const defaults: AnyObj[] = Array.isArray(col.defaultChecklist) ? col.defaultChecklist : [];
+    const ids: string[] = [];
+    for (const t of onlyTexts) {
+      const d = defaults.find((x) => String(x.text || '').trim().toLowerCase() === String(t).trim().toLowerCase());
+      if (!d) return { error: 'The ' + col.label + ' checklist has no item "' + t + '". Items: ' + defaults.map((x) => x.text).join('; ') + '.' };
+      ids.push(String(d.id));
+    }
+    only = ids;
+  }
+  const sameOnly = JSON.stringify(Array.isArray(col.checklistAssignOnly) ? col.checklistAssignOnly : null) === JSON.stringify(only);
+  if (!col.autoAssignChecklist || col.checklistAssigneeOverride !== username || !sameOnly) {
+    const nextCols = columns.map((c) => {
+      if (c.id !== col.id) return c;
+      const n: AnyObj = Object.assign({}, c, { autoAssignChecklist: true, checklistAssigneeOverride: username });
+      if (only) n.checklistAssignOnly = only; else delete n.checklistAssignOnly;
+      return n;
+    });
     const rev = ((project.fieldRevisions || {}) as AnyObj).boardColumns || 0;
     messages.push({ type: 'setBoardColumns', projectId, baseFieldRevision: rev, value: nextCols } as unknown as McpMessage);
   }
@@ -66,7 +86,13 @@ export function assignStage(project: Project, projectId: string, stageName: stri
   cardsOf(project).filter((c) => c.column === col.id).forEach((card) => {
     const list = itemsOf(card, col);
     let changed = 0;
-    list.forEach((i) => { if (!i.done && !i.removed && !has(i.assignee)) { i.assignee = username; changed++; } });
+    list.forEach((i) => {
+      if (i.done || i.removed) return;
+      const mine = !only || only.indexOf(String(i.id)) !== -1;
+      if (mine && !has(i.assignee)) { i.assignee = username; changed++; }
+      // not one of theirs: take it back if it was handed to them
+      else if (!mine && (i.assignee === username || (Array.isArray(i.assignee) && i.assignee.length === 1 && i.assignee[0] === username))) { i.assignee = ''; changed++; }
+    });
     if (!changed) return;
     items += changed; cards++;
     const next = Object.assign({}, card, { checklists: Object.assign({}, card.checklists || {}, { [col.id]: list }), updatedAt: Math.max(now, (card.updatedAt || 0) + 1) });
@@ -123,7 +149,7 @@ export async function handleHubStages(request: Request, env: Env): Promise<Respo
     if (!project || isProjectArchived(project)) return json({ error: 'no such project' }, 400);
     const user = typeof body.username === 'string' ? await getUser(env, body.username) : null;
     if (!user) return json({ error: 'no TeamSync account named "' + body.username + '"' }, 400);
-    const plan = assignStage(project, body.projectId, String(body.stage || ''), user.username, Date.now());
+    const plan = assignStage(project, body.projectId, String(body.stage || ''), user.username, Date.now(), Array.isArray(body.only) ? body.only.map(String) : null);
     if ('error' in plan) return json({ error: plan.error }, 400);
     const summary = { stage: plan.stage, to: user.username, items: plan.items, cards: plan.cards };
     if (body.dryRun !== false || !plan.messages.length) return json(Object.assign({ saved: false }, summary), 200);

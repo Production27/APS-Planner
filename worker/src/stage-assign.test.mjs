@@ -46,3 +46,14 @@ test('dropItems takes open items off the named jobs only, ticked ones stay', () 
   assert.deepEqual(all.messages[0].card.checklists.d.map((i) => [i.id, i.removed, i.assignee]), [['a', true, ''], ['b', true, '']]);
   assert.deepEqual(dropItems(project(), 'p1', ['nobody'], 'Design', null, 100).messages, []);
 });
+
+test('assignStage with a short list: only those items are theirs, the rest are taken back', () => {
+  const p = project();
+  p.boardCards.k2.checklists = { d: [{ id: 'a', text: 'Panel review', done: false, assignee: 'karl' }, { id: 'b', text: 'Released', done: false, assignee: 'karl' }] };
+  const plan = assignStage(p, 'p1', 'Design', 'karl', 100, ['released']);
+  assert.deepEqual(plan.messages[0].value[0].checklistAssignOnly, ['b']);
+  const cards = plan.messages.filter((m) => m.type === 'upsertCard').map((m) => m.card);
+  assert.deepEqual(cards.find((c) => c.id === 'k1').checklists.d.map((i) => [i.id, i.assignee]), [['a', ''], ['own', ['reid']], ['b', 'karl']]);
+  assert.deepEqual(cards.find((c) => c.id === 'k2').checklists.d.map((i) => [i.id, i.assignee]), [['a', ''], ['b', 'karl']]);
+  assert.ok(assignStage(project(), 'p1', 'Design', 'karl', 100, ['No such item']).error);
+});

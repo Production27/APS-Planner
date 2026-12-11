@@ -309,7 +309,9 @@ export function runColumnEntryActions(card: AnyObj, columns: AnyObj[]): void {
     if (d && !items.some((i) => i.id === d.id)) items.push({ id: d.id, text: d.text, done: false, assignee: '' });
   });
   const assignee = col.checklistAssigneeOverride || (card.customFields && (card.customFields.foreman || card.customFields.pm)) || '';
-  if (assignee) items.forEach((i) => { if (!i.assignee) i.assignee = assignee; });
+  // checklistAssignOnly: only those standard items go to the person (the rest are nobody's)
+  const only: string[] | null = Array.isArray(col.checklistAssignOnly) ? col.checklistAssignOnly : null;
+  if (assignee) items.forEach((i) => { if (!i.assignee && (!only || only.indexOf(i.id) !== -1)) i.assignee = assignee; });
 }
 
 export function buildNewJob(project: Project, opts: { name: string; color: string; customer: string; stageDates: StageDates[] }, now: number, newId: () => string): { job: Job; card: BoardCard } {

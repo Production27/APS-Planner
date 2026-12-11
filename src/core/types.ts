@@ -118,6 +118,9 @@ export interface BoardColumn {
   scheduleDisconnected?: boolean;
   autoAssignChecklist?: boolean;
   checklistAssigneeOverride?: string;
+  // When set: only these standard items (ids) go to the stage's person; the rest stay with
+  // nobody (at APS: the steps Claude does itself). Not set = every item, as before.
+  checklistAssignOnly?: string[];
   defaultDuration?: number;
   stalledAfterDays?: number;
   [key: string]: unknown;

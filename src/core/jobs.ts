@@ -502,7 +502,8 @@ export function runColumnEntryActions(card: BoardCard, colId: string): void {
     // item someone picked up before this column's automation was turned
     // on, or before the card's foreman/PM was set.
     if (assignee) {
-      items.forEach(function (item) { if (!item.assignee) item.assignee = assignee; });
+      const only = Array.isArray(col.checklistAssignOnly) ? col.checklistAssignOnly : null;
+      items.forEach(function (item) { if (!item.assignee && (!only || only.indexOf(item.id) !== -1)) item.assignee = assignee; });
     }
   }
 }
