@@ -39,7 +39,6 @@ import { openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownL
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
 import { ensureUserRosterLoaded } from '../app/user-roster';
-import { taskProgress, cardProgress, jobProgress, progressLabel, fillOfPiece } from '../app/progress';
 import { renderCalBarsInto, type CalBarProps, type CalBarContent, type CalBarSegmentBlock } from './calendar-bar';
 import { renderWeekHourLabelsInto, renderWeekHourColsInto, type HourLabel, type WeekHourColumn, type WeekTimedEvent } from './calendar-hourgrid';
 import { getCalendarViewOptions, filterCalendarJobs, renderCalendarFilterBar } from './calendar-filters';
@@ -809,31 +808,6 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
     content = { kind: 'plain', timeLabel: null, linkGlyph: isJobSpan && linkGlyph, text: task.name, tagLabel: tagLabel || null, tagBackground: softChip(job.color).background };
   }
 
-  // The loading bars (app/progress.ts). Every Calendar bar is a run of a job's tasks (see
-  // buildSubUnitClusters): each task's own stretch is shaded from its left as far as that task is
-  // done, and the job's number ("Cut 78%") follows its name where the bar starts. A bar that
-  // wraps over two weeks fills its first week first (seg.spanWindowOffset = days into the run).
-  let progress: number | null = null;
-  let pctWords = '';
-  const pieceDays = (seg.colEnd - seg.colStart) + 1;
-  if (isJobSpan && !job.isLinkedReference) {
-    const about = cardProgress(job.id, seg.phaseId, seg.subPhaseId) || (seg.phaseId ? null : jobProgress(job.id));
-    pctWords = progressLabel(about);
-    if (clusterSegs && clusterSegs.length === 1) {
-      const one = clusterSegs[0];
-      const p1 = taskProgress(one.taskId);
-      if (p1 !== null && one.taskDays) progress = fillOfPiece(p1, one.taskDays, (seg.spanWindowOffset || 0) - (one.taskOffset || 0), pieceDays);
-    }
-  } else if (!isDue && !isCalEvt && !isJobSpan && task.start && task.finish) {
-    const p1 = taskProgress(task.id);
-    if (p1 !== null) {
-      const totalDays = Math.round((new Date(task.finish + 'T00:00:00').getTime() - new Date(task.start + 'T00:00:00').getTime()) / 86400000) + 1;
-      progress = fillOfPiece(p1, totalDays, seg.spanWindowOffset || 0, pieceDays);
-      pctWords = p1 + '%';
-    }
-  }
-  if (pctWords && content.kind === 'plain' && seg.isTrueStart) content.pctLabel = pctWords;
-
   // A cluster with more than one internal segment (a hand-off between two
   // tasks, or an overlap sitting inside an otherwise-solo run) still
   // renders as ONE bordered bar (see isMultiSegmentCluster above) — but
@@ -856,13 +830,11 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
       const clipStart = Math.max(0, s.startOffset - windowOffset);
       const clipEnd = Math.min(windowDays - 1, s.endOffset - windowOffset);
       if (clipEnd < clipStart) return;
-      const p1 = taskProgress(s.taskId);
       segments.push({
         key: String(i),
         left: clipStart * perDayPx,
         width: (clipEnd - clipStart + 1) * perDayPx,
         background: segmentFill(s.colors, s.taskCount),
-        progress: p1 !== null && s.taskDays ? fillOfPiece(p1, s.taskDays, (clipStart + windowOffset) - (s.taskOffset || 0), clipEnd - clipStart + 1) : null,
       });
     });
   }
@@ -875,7 +847,7 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
     background: isTimedCalEvt ? null : fillColor,
     color: isTimedCalEvt ? null : textColor,
     border: (!isTimedCalEvt && showJobBorder) ? ('2px ' + (job.isLinkedReference ? 'dashed' : 'solid') + ' ' + (job.color || '#3949ab')) : null,
-    title: task.name + (isCalEvt || isJobSpan ? '' : ' — ' + job.name + (seg.phaseName ? ' — ' + seg.phaseName : '') + (seg.subPhaseName ? ' — ' + seg.subPhaseName : '')) + (pctWords ? ' — ' + pctWords : '') + (job.isLinkedReference ? ' (linked, read-only — click to open in ' + (job.linkedFromProjectName || 'its project') + ')' : ''),
+    title: task.name + (isCalEvt || isJobSpan ? '' : ' — ' + job.name + (seg.phaseName ? ' — ' + seg.phaseName : '') + (seg.subPhaseName ? ' — ' + seg.subPhaseName : '')) + (job.isLinkedReference ? ' (linked, read-only — click to open in ' + (job.linkedFromProjectName || 'its project') + ')' : ''),
     jobId: job.id,
     taskId: task.id,
     phaseId: seg.phaseId || '',
@@ -888,7 +860,6 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
     dragHandles,
     segments,
     content,
-    progress,
   };
 }
 

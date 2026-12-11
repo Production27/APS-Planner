@@ -58,11 +58,9 @@ test('bars with a number get a loading strip and a percentage; cards get the job
   if (SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: SHOTS + '/board.png' }); }
 
   await page.evaluate(() => switchTabMorphed('calendar'));
-  // a job whose stages run on from one another is one bar: each stage's stretch has its own fill,
-  // and the job's number follows its name
-  await expect(page.locator('.cal-event-bar .cal-bar-segment .bar-progress').first()).toBeAttached();
-  await expect(page.locator('.cal-event-bar .bar-pct').first()).toHaveText('Built 31%');
-  expect(await page.locator('.cal-bar-segment .bar-progress').count()).toBeLessThan(await page.locator('.cal-bar-segment').count());
+  // the Calendar is left as it is (Karl, 2026-12-11): nothing is added to its bars
+  await expect(page.locator('.cal-event-bar').first()).toBeVisible();
+  expect(await page.locator('.cal-event-bar .bar-progress, .cal-event-bar .bar-pct').count()).toBe(0);
   if (SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: SHOTS + '/calendar.png' }); }
 });
 
