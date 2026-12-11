@@ -120,7 +120,9 @@ test('a11y: job cards and Board cards open from the keyboard through their title
   // Closed, the rail is hidden entirely (out of the Tab order too); open it first.
   await page.evaluate(() => toggleJobRail());
   const job = page.locator('#jobList .job-card button.job-card-title').first();
-  await job.focus();
+  // the rail slides in: the button takes focus only once it is showing
+  await expect(job).toBeVisible();
+  await expect(async () => { await job.focus(); await expect(job).toBeFocused({ timeout: 200 }); }).toPass();
   await page.keyboard.press('Enter');
   await expect(page.locator('#jobList .job-card.active')).toHaveCount(1);
 
