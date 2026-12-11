@@ -37,7 +37,7 @@ test('the Cut page: the bars running now, the ones starting this week, and each 
   ] }]);
   // someone below project admin sees only the files of jobs they can see (a member of none: none)
   const viewer = { username: 'v', displayName: 'V', role: 'viewer', assignedProjectId: null };
-  assert.deepEqual(cutToday(makeState(), [folder()], saws(), viewer, '2026-12-11').saws[0].files, []);
+  assert.deepEqual(cutToday(makeState(), [folder()], saws(), viewer, '2026-12-11').saws, []);
 });
 
 test('the Cut page is read through /hub/built { action: "cut" }', async () => {

@@ -78,6 +78,6 @@ export function cutToday(state: RoomState, hub: HubJob[], saws: SawRow[], me: Mc
     });
     files.sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : a.file.localeCompare(b.file, undefined, { numeric: true })));
     return { saw: row.saw, files: files.slice(0, MAX_FILES) };
-  });
+  }).filter((v) => v.files.length);   // a saw with nothing to show (a test sender, a saw long idle) is left off
   return { today, now, next, saws: views };
 }
