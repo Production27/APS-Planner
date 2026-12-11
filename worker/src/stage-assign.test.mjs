@@ -1,7 +1,7 @@
 // Giving a stage's checklist to one person (stage-assign.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assignStage, stageRows } from './stage-assign.ts';
+import { assignStage, stageRows, dropItems } from './stage-assign.ts';
 
 const project = () => ({
   fieldRevisions: { boardColumns: 4 },
@@ -36,4 +36,13 @@ test('assignStage turns the stage on for the person and hands over only open ite
   const p = project(); p.boardCards.k3.checklists = { c: [{ id: 'x', text: 'Lumber on hand', done: false, assignee: 'dwight' }] };
   assert.deepEqual(assignStage(p, 'p1', 'Cut', 'dwight', 100).messages, []);
   assert.ok(assignStage(project(), 'p1', 'Nope', 'karl', 100).error);
+});
+
+test('dropItems takes open items off the named jobs only, ticked ones stay', () => {
+  const plan = dropItems(project(), 'p1', ['j1', 'j3'], 'Design', ['released', 'Panel review'], 100);
+  assert.deepEqual([plan.items, plan.cards], [3, 2]);   // j1: Released (Panel review is ticked); j3: both
+  const all = dropItems(project(), 'p1', ['j2'], 'design', null, 100);
+  assert.deepEqual([all.items, all.cards], [2, 1]);
+  assert.deepEqual(all.messages[0].card.checklists.d.map((i) => [i.id, i.removed, i.assignee]), [['a', true, ''], ['b', true, '']]);
+  assert.deepEqual(dropItems(project(), 'p1', ['nobody'], 'Design', null, 100).messages, []);
 });

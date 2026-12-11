@@ -20,8 +20,8 @@ import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 
-// While Karl is looking at it: only admins get numbers. Set to 'viewer' to show everyone.
-export const PROGRESS_MIN_TIER = 'admin';
+// Karl, 2026-12-11: "Show the percentage done to everyone" (it was admins only while he looked).
+export const PROGRESS_MIN_TIER = 'viewer';
 // A saw reports the batches of its last 45 days; a design file older than that with no cut line
 // is unknown (cut long ago), not "nothing cut".
 const SAW_DAYS = 45;

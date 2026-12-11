@@ -9,6 +9,10 @@
 //   POST /hub/stages   Bearer HUB_SYNC_TOKEN (the office PC, as for /hub/sync)
 //     { action: "list" }                                   -> people and every project's stages
 //     { action: "assign", projectId, stage, username, dryRun }
+//     { action: "drop", projectId, jobIds, stage, items, dryRun }
+//        takes open items off those jobs' checklist for a stage (items = their texts; leave out
+//        for all of them), the same as removing them on the card. For jobs a step does not
+//        apply to: a parent-company job is not invoiced, a time-off entry is not a job.
 import type { Project } from './types.ts';
 import type { McpMessage } from './room-do.ts';
 import { listAllUsers, getUser, timingSafeEqualStr } from './users.ts';
@@ -72,6 +76,31 @@ export function assignStage(project: Project, projectId: string, stageName: stri
   return { messages, stage: String(col.label || ''), items, cards };
 }
 
+// The writes that take a stage's open items off some jobs (stored as removed, like the app does).
+export function dropItems(project: Project, projectId: string, jobIds: string[], stageName: string, texts: string[] | null, now: number): { messages: McpMessage[]; stage: string; items: number; cards: number } | { error: string } {
+  const columns = columnsOf(project);
+  const col = findColumn(columns, stageName);
+  if (!col) return { error: 'No stage named "' + stageName + '". Stages: ' + columns.map((c) => c.label).join(', ') + '.' };
+  const want = texts ? texts.map((t) => String(t).trim().toLowerCase()) : null;
+  const messages: McpMessage[] = [];
+  let items = 0, cards = 0;
+  cardsOf(project).filter((c) => jobIds.indexOf(String(c.jobId)) !== -1).forEach((card) => {
+    const list = itemsOf(card, col);
+    let changed = 0;
+    list.forEach((i) => {
+      if (i.done || i.removed) return;
+      if (want && want.indexOf(String(i.text || '').trim().toLowerCase()) === -1) return;
+      i.removed = true; i.assignee = ''; changed++;
+    });
+    if (!changed) return;
+    items += changed; cards++;
+    const next = Object.assign({}, card, { checklists: Object.assign({}, card.checklists || {}, { [col.id]: list }), updatedAt: Math.max(now, (card.updatedAt || 0) + 1) });
+    messages.push({ type: 'upsertCard', projectId, card: next } as unknown as McpMessage);
+  });
+  if (messages.length) messages.push({ type: 'logActivity', projectId, what: 'took ' + items + ' ' + col.label + ' checklist items off ' + cards + ' jobs they do not apply to' } as unknown as McpMessage);
+  return { messages, stage: String(col.label || ''), items, cards };
+}
+
 export async function handleHubStages(request: Request, env: Env): Promise<Response> {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
   const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
@@ -103,5 +132,19 @@ export async function handleHubStages(request: Request, env: Env): Promise<Respo
     if (res.limited || !r || !r.ok || !r.changed) return json(Object.assign({ saved: false, problem: res.limited ? 'too many changes this hour' : (r && (r.error || (r.rejected && r.rejected.reason))) || 'not saved' }, summary), 409);
     return json(Object.assign({ saved: true }, summary), 200);
   }
-  return json({ error: 'action must be "list" or "assign"' }, 400);
+  if (body.action === 'drop') {
+    const project = typeof body.projectId === 'string' ? state.projects[body.projectId] : undefined;
+    if (!project || isProjectArchived(project)) return json({ error: 'no such project' }, 400);
+    const jobIds = Array.isArray(body.jobIds) ? body.jobIds.map(String) : [];
+    if (!jobIds.length) return json({ error: 'jobIds is required' }, 400);
+    const plan = dropItems(project, body.projectId, jobIds, String(body.stage || ''), Array.isArray(body.items) ? body.items : null, Date.now());
+    if ('error' in plan) return json({ error: plan.error }, 400);
+    const summary = { stage: plan.stage, items: plan.items, cards: plan.cards };
+    if (body.dryRun !== false || !plan.messages.length) return json(Object.assign({ saved: false }, summary), 200);
+    const res = await room.apply(plan.messages);
+    const r = res.result as AnyObj | undefined;
+    if (res.limited || !r || !r.ok || !r.changed) return json(Object.assign({ saved: false, problem: res.limited ? 'too many changes this hour' : (r && (r.error || (r.rejected && r.rejected.reason))) || 'not saved' }, summary), 409);
+    return json(Object.assign({ saved: true }, summary), 200);
+  }
+  return json({ error: 'action must be "list", "assign" or "drop"' }, 400);
 }
