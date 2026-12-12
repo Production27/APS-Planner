@@ -300,7 +300,7 @@ function setMobileView(view: string): void {
     switchTab('reports');
   } else if (view === 'bunks') {
     switchTab('bunks');
-  } else if (view === 'built' || view === 'ptoday' || view === 'pfeet' || view === 'ctoday' || view === 'csaws' || view === 'dtoday' || view === 'dlist') {
+  } else if (view === 'built' || view === 'ptoday' || view === 'pfeet' || view === 'ctoday' || view === 'csaws' || view === 'dtoday' || view === 'dlist' || view === 'lyard') {
     switchTab(view);
   } else if (view === 'gantt') {
     switchTab('gantt');

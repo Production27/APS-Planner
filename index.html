@@ -236,7 +236,8 @@
   body[data-area="sched"] #appNavNotch .nav-tab:not([data-area="sched"]),
   body[data-area="design"] #appNavNotch .nav-tab:not([data-area="design"]),
   body[data-area="cut"] #appNavNotch .nav-tab:not([data-area="cut"]),
-  body[data-area="panel"] #appNavNotch .nav-tab:not([data-area="panel"]) { display: none !important; }
+  body[data-area="panel"] #appNavNotch .nav-tab:not([data-area="panel"]),
+  body[data-area="lumber"] #appNavNotch .nav-tab:not([data-area="lumber"]) { display: none !important; }
   /* The areas: a strip on phones (only when there is more than one), the left column on wider screens. */
   .area-rail { display: none; }
   .area-btn[hidden] { display: none !important; }
@@ -1826,6 +1827,8 @@
   .dl-item input { width: 20px; height: 20px; flex-shrink: 0; margin: 0; accent-color: var(--built); cursor: pointer; }
   .dl-item.done span { color: var(--text-light); text-decoration: line-through; }
   .built-wrap { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; display: flex; flex-direction: column; gap: 12px; }
+  .ly-row { grid-template-columns: minmax(0, 1fr); }
+  .ly-head { font-size: 20px; font-weight: 700; margin: 2px 0 2px; }
   .built-msg { margin: 40px auto; max-width: 520px; padding: 0 16px; font-size: 15px; color: var(--text-light); text-align: center; }
   .built-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--danger-tint); color: var(--danger-text); font-size: 14px; }
   body.dark-mode .built-note { background: #3a1f1f; }
@@ -3495,7 +3498,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="ctoday"] .manager-sidebar,
     body[data-mobile-view="csaws"] .manager-sidebar,
     body[data-mobile-view="dtoday"] .manager-sidebar,
-    body[data-mobile-view="dlist"] .manager-sidebar { display: none; }
+    body[data-mobile-view="dlist"] .manager-sidebar,
+    body[data-mobile-view="lyard"] .manager-sidebar { display: none; }
     body[data-mobile-view="home"] .app-shell-main,
     body[data-mobile-view="checklist"] .app-shell-main,
     body[data-mobile-view="board"] .app-shell-main,
@@ -3508,7 +3512,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="ctoday"] .app-shell-main,
     body[data-mobile-view="csaws"] .app-shell-main,
     body[data-mobile-view="dtoday"] .app-shell-main,
-    body[data-mobile-view="dlist"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
+    body[data-mobile-view="dlist"] .app-shell-main,
+    body[data-mobile-view="lyard"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
     /* The work card's inset only while it's showing (it collapses to zero
        width on the Jobs view, where a margin would leave a sliver). */
     body .app-shell-main { margin: 0; }
@@ -3524,7 +3529,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="ctoday"] .app-shell-main,
     body[data-mobile-view="csaws"] .app-shell-main,
     body[data-mobile-view="dtoday"] .app-shell-main,
-    body[data-mobile-view="dlist"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
+    body[data-mobile-view="dlist"] .app-shell-main,
+    body[data-mobile-view="lyard"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
     /* #formArea escapes that zero-width collapse via position:fixed —
        its width:min(888px,100%) then resolves against the viewport
        instead of its now-collapsed containing block, and fixed
@@ -4412,6 +4418,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <button type="button" class="area-btn" data-area="design" id="area-design" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19l-5 1z" fill="#8e6bd6"/><path d="M14 6l4 4" stroke="#fff" stroke-width="1.6"/></svg><span>Design</span></button>
     <button type="button" class="area-btn" data-area="cut" id="area-cut" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg><span>Cut</span></button>
     <button type="button" class="area-btn" data-area="panel" id="area-panel" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="#5c7fd6"/><path d="M8 5v14M13 5v14M18 5v14" stroke="#fff" stroke-width="1.6"/></svg><span>Panel</span></button>
+    <button type="button" class="area-btn" data-area="lumber" id="area-lumber" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#a1887f"/><rect x="3" y="10" width="18" height="4" rx="1" fill="#a1887f" opacity="0.85"/><rect x="3" y="5" width="18" height="4" rx="1" fill="#a1887f" opacity="0.7"/><circle cx="6" cy="7" r="1" fill="#fff"/><circle cx="6" cy="12" r="1" fill="#fff"/><circle cx="6" cy="17" r="1" fill="#fff"/></svg><span>Lumber</span></button>
   </nav>
   <nav class="app-nav-island" id="appNavNotch" aria-label="Views">
     <button type="button" class="nav-tab" data-tab="jobs" data-area="sched" id="tab-jobs" title="Jobs" aria-label="Jobs"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 8V6a2 2 0 012-2h2a2 2 0 012 2v2" stroke="#3949ab" stroke-width="1.8" fill="none" stroke-linecap="round"/><rect x="3" y="8" width="18" height="11" rx="2" fill="#3949ab"/></svg><span class="nav-tab-label">Jobs</span></button>
@@ -4432,6 +4439,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <button type="button" class="nav-tab" data-tab="built" data-area="panel" id="tab-built" title="Built" aria-label="Built" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="#1e7d3c"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Built</span></button>
     <button type="button" class="nav-tab" data-tab="pfeet" data-area="panel" id="tab-pfeet" title="Feet per day" aria-label="Feet per day" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="4" y="13" width="4" height="7" rx="1" fill="#00897b"/><rect x="10" y="8" width="4" height="12" rx="1" fill="#00897b"/><rect x="16" y="4" width="4" height="16" rx="1" fill="#00897b"/></svg><span class="nav-tab-label">Feet per day</span></button>
     <button type="button" class="nav-tab" data-tab="bunks" data-area="panel" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="5" y="10" width="14" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="7" y="5" width="10" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Bunk Organizer</span></button>
+    <button type="button" class="nav-tab" data-tab="lyard" data-area="lumber" id="tab-lyard" title="Lumber" aria-label="Lumber" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="3" y="10" width="18" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="3" y="5" width="18" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Lumber</span></button>
   </nav>
   <!-- Calendar's and Reports' own controls on wide screens
        (src/app/page-controls.ts); each slot shows only while its page is active. -->
@@ -4786,6 +4794,24 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     </div>
     <div class="tab-panel" id="panel-csaws">
       <div id="csawsBody" class="aps-page"></div>
+    </div>
+    <!-- LUMBER AREA: a placeholder until Dwight's lumber sorting and inventory program is ready (Karl, 2026-12-12). -->
+    <div class="tab-panel" id="panel-lyard">
+      <div id="lyardBody" class="aps-page"><div class="built-wrap">
+        <div class="pt-box"><div class="pt-cap">Lumber</div>
+          <div class="ly-head">Coming soon</div>
+          <p class="pt-sub">Dwight is building the lumber sorting and inventory program. When it is ready, it shows up here.</p>
+        </div>
+        <div class="pt-box"><div class="pt-cap">What this page will show</div>
+          <div class="pt-row ly-row"><div class="pt-name"><b>In the yard</b><small>how many of each size and length are on hand</small></div></div>
+          <div class="pt-row ly-row"><div class="pt-name"><b>Coming in</b><small>stock loads ordered and when they arrive</small></div></div>
+          <div class="pt-row ly-row"><div class="pt-name"><b>Going out</b><small>what each job in Cut pulls from the yard</small></div></div>
+          <div class="pt-row ly-row"><div class="pt-name"><b>Running low</b><small>what to order before the next jobs need it</small></div></div>
+        </div>
+        <div class="pt-box"><div class="pt-cap">Until then</div>
+          <p class="pt-sub">The yard count is the <b>Lumber Inventory</b> spreadsheet in the shared Inventory folder on Google Drive, and stock lumber bills are filed in <b>APS Stock Lumber Orders</b> there.</p>
+        </div>
+      </div></div>
     </div>
     <div class="tab-panel" id="panel-ptoday">
       <div id="ptodayBody" class="aps-page"></div>

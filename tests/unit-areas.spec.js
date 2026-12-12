@@ -52,7 +52,7 @@ test('areas: Scheduling is TeamSync as it was, with its pages under its button i
   // the column on the left holds the areas
   const rail = await page.locator('#areaRail').boundingBox();
   expect(rail.x).toBeLessThan(2);
-  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Cut', 'Panel']);   // the Bunk Organizer is a Panel page: no Design yet
+  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Cut', 'Panel', 'Lumber']);   // the Bunk Organizer is a Panel page: no Design yet
   // the logo and name top the column, the jobs button under them; the page's name leads the top bar
   const brand = await page.locator('.app-nav-brand').boundingBox();
   const menu = await page.locator('#jobRailToggleBtn').boundingBox();
@@ -220,4 +220,20 @@ test('areas: Design lists the jobs in the Design stage with their checklist, and
   // it is the card's own checklist that changed
   expect(await page.evaluate(() => boardCards[0].checklists.design.filter((i) => i.done).map((i) => i.id))).toEqual(['d1', 'd2']);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/design-list.png' }); }
+});
+
+test('areas: Lumber is a placeholder page until Dwight\'s program is ready', async ({ page }) => {
+  await setup(page);
+  await page.locator('#area-lumber').click();
+  await expect(page.locator('#panel-lyard')).toHaveClass(/active/);
+  await expect(page.locator('#area-lumber')).toHaveClass(/active/);
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Lumber']);
+  await expect(page.locator('#lyardBody')).toContainText('Dwight');
+  await expect(page.locator('#lyardBody .ly-row')).toHaveCount(4);
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/lumber.png' }); }
+});
+
+test('areas: no Lumber area without the APS pages', async ({ page }) => {
+  await setup(page, { built: false });
+  await expect(page.locator('#area-lumber')).toBeHidden();
 });

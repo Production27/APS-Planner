@@ -1,12 +1,12 @@
 // The APS layer (Karl, 2026-12-11): "treat the current TeamSync as just the scheduling tab and
 // build an APS layer over top of it". The column down the left holds the areas (Scheduling,
-// Design, Cut, Panel; Lumber when it exists); the pages of the area that is picked show right
+// Design, Cut, Panel, Lumber; Lumber is a placeholder page until Dwight's program is ready); the pages of the area that is picked show right
 // under its button (they were tabs across the top for a few hours). Scheduling is TeamSync as it always was.
 //
 // The pages are the same .nav-tab buttons as before (#appNavNotch); each carries data-area, and
 // CSS shows only those of body[data-area]. An area's button shows only when one of its pages is
 // available (the Bunk Organizer and the Built page switch themselves on after sign-in).
-export const AREA_FIRST: Record<string, string> = { sched: 'home', design: 'dtoday', cut: 'ctoday', panel: 'ptoday' };
+export const AREA_FIRST: Record<string, string> = { sched: 'home', design: 'dtoday', cut: 'ctoday', panel: 'ptoday', lumber: 'lyard' };
 const KEY = 'teamsync_area_v1';
 
 let go: (tab: string) => void = () => { /* set by initAreas */ };
