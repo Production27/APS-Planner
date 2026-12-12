@@ -254,3 +254,78 @@ test('areas: no Lumber area without the APS pages', async ({ page }) => {
   await setup(page, { built: false });
   await expect(page.locator('#area-lumber')).toBeHidden();
 });
+
+test('areas: Panel Checklist ticks the Panel checklist; Deliver lists the deliveries by week with the Deliver checklist', async ({ page }) => {
+  await setup(page, { built: false });
+  const names = await page.evaluate(() => {
+    const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const add = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return iso(d); };
+    const today = iso(new Date());
+    const dow = new Date(today + 'T12:00:00').getDay();
+    let monday = add(today, -((dow + 6) % 7));
+    if (dow === 6 || dow === 0) monday = add(monday, 7);
+    const thisWeek = dow === 6 || dow === 0 ? monday : today;
+    const nextWeek = add(monday, 8);
+    BOARD_COLUMNS.push({ id: 'cut', label: 'Cut' },
+      { id: 'panel', label: 'Panel', defaultChecklist: [{ id: 'p1', text: 'Exterior walls built' }, { id: 'p2', text: 'Interior walls built' }, { id: 'p3', text: 'Bunks stacked and labeled' }] },
+      { id: 'deliver', label: 'Deliver', defaultChecklist: [{ id: 'v1', text: 'Trucks planned' }, { id: 'v2', text: 'Delivery ticket made' }, { id: 'v3', text: 'Delivered' }] });
+    const out = [];
+    const plan = [
+      { column: 'panel', tasks: [['panel', add(today, -3), add(today, -1)], ['deliver', thisWeek, thisWeek]], checklists: { panel: [{ id: 'p1', text: 'Exterior walls built', done: true }] } },
+      { column: 'cut', tasks: [['panel', nextWeek, nextWeek], ['deliver', add(nextWeek, 1), add(nextWeek, 1)]] },
+      { column: 'deliver', tasks: [['deliver', add(today, -3), add(today, -3)]] },
+    ];
+    boardCards.slice(0, 3).forEach((card, i) => {
+      const p = plan[i];
+      card.column = p.column; card.manualColumn = card.column; card.manualColumnUntil = Date.now() + 3600000;
+      if (p.checklists) card.checklists = p.checklists;
+      const job = jobs.find((j) => j.id === card.jobId);
+      out.push(job.name);
+      const list = job.phases && job.phases.length ? job.phases.find((ph) => (ph.id || null) === (card.phaseId || null)).tasks : job.tasks;
+      p.tasks.forEach(([col, start, finish], k) => list.push({ id: 'x' + i + k, name: col, columnId: col, start, finish, order: 20 + k }));
+    });
+    renderAll();
+    return out;
+  });
+  await expect(page.locator('#area-panel')).toBeVisible();
+  await page.locator('#area-panel').click();
+  await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(2);
+  await expect(page.locator('#tab-plist')).toBeVisible();
+  await expect(page.locator('#tab-pdeliver')).toBeVisible();
+  // with no Built page here, Panel opens on its Checklist
+  await expect(page.locator('#panel-plist')).toHaveClass(/active/);
+  await expect(page.locator('#appNavPage')).toHaveText('Panel checklist');
+  // the job in Panel: its checklist, late (Panel was due yesterday)
+  const job = page.locator('#plistBody .pl-job');
+  await expect(job).toHaveCount(1);
+  await expect(job).toContainText(names[0]);
+  await expect(job.locator('.dl-head span')).toHaveText('1 of 3');
+  await expect(job.locator('.pl-sub')).toHaveClass(/late/);
+  await expect(job.locator('.pl-sub')).toContainText('was due');
+  await expect(page.locator('#plistBody')).toContainText('Coming from Cut');
+  await expect(page.locator('#plistBody .pl-next')).toContainText(names[1]);
+  await job.locator('.dl-item', { hasText: 'Interior walls built' }).locator('input').check();
+  await expect(page.locator('#plistBody .pl-job .dl-head span')).toHaveText('2 of 3');
+  expect(await page.evaluate(() => boardCards[0].checklists.panel.filter((i) => i.done).map((i) => i.id))).toEqual(['p1', 'p2']);
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-checklist.png' }); }
+
+  await page.locator('#tab-pdeliver').click();
+  await expect(page.locator('#appNavPage')).toHaveText('Deliver');
+  // a delivery whose day passed with nothing ticked
+  await expect(page.locator('#pdeliverBody .pd-passed')).toContainText(names[2]);
+  await expect(page.locator('#pdeliverBody .pd-passed')).toContainText('nothing ticked on the Deliver checklist');
+  // this week: the job in Panel, with how far its Panel checklist is and the Deliver checklist as buttons
+  const week = page.locator('#pdeliverBody .pt-box', { hasText: 'This week' });
+  await expect(week.locator('.pd-row')).toHaveCount(1);
+  await expect(week.locator('.pd-row')).toContainText(names[0]);
+  await expect(week.locator('.pd-row')).toContainText('Panel checklist 2 of 3');
+  await expect(week.locator('.pd-pill')).toHaveText(['Trucks planned', 'Delivery ticket made', 'Delivered']);
+  await week.locator('.pd-pill', { hasText: 'Trucks planned' }).click();
+  await expect(page.locator('#pdeliverBody .pt-box', { hasText: 'This week' }).locator('.pd-pill.done')).toHaveText(['Trucks planned']);
+  expect(await page.evaluate(() => boardCards[0].checklists.deliver.filter((i) => i.done).map((i) => i.id))).toEqual(['v1']);
+  // next week: the job coming from Cut, just its count
+  const next = page.locator('#pdeliverBody .pt-box', { hasText: 'Next week' });
+  await expect(next.locator('.pd-row')).toContainText(names[1]);
+  await expect(next.locator('.pd-row .pt-side')).toHaveText('0 of 3');
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-deliver.png' }); }
+});

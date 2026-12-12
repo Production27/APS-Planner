@@ -13,13 +13,13 @@ import { refreshAreas, goTab } from './areas';
 
 interface Row { card: BoardCard; job: Job; label: string; items: ChecklistItem[]; done: number; next: string; cut: string }
 
-const stage = (re: RegExp): BoardColumn | undefined => BOARD_COLUMNS.find((c) => re.test(String(c.label || '').trim().toLowerCase()));
-const day10 = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : '');
-function todayIso(): string {
+export const stage = (re: RegExp): BoardColumn | undefined => BOARD_COLUMNS.find((c) => re.test(String(c.label || '').trim().toLowerCase()));
+export const day10 = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : '');
+export function todayIso(): string {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
-function dayName(iso: string): string {
+export function dayName(iso: string): string {
   if (!iso) return '';
   if (iso === todayIso()) return 'today';
   const d = new Date(iso + 'T12:00:00');
@@ -28,7 +28,7 @@ function dayName(iso: string): string {
 
 // A card's checklist for one stage: what is stored (less what was removed), plus the stage's
 // standard items that card has not stored yet. Read only: nothing is written by looking.
-function itemsOf(card: BoardCard, col: BoardColumn): ChecklistItem[] {
+export function itemsOf(card: BoardCard, col: BoardColumn): ChecklistItem[] {
   const stored = (card.checklists && card.checklists[col.id]) || [];
   const ids = stored.map((i) => i.id);
   return stored.filter((i) => !i.removed).concat((col.defaultChecklist || []).filter((d) => ids.indexOf(d.id) === -1)

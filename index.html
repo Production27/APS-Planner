@@ -1829,6 +1829,33 @@
   .dl-item.done span { color: var(--text-light); text-decoration: line-through; }
   .built-wrap { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; display: flex; flex-direction: column; gap: 12px; }
   .ly-row { grid-template-columns: minmax(0, 1fr); }
+  /* The Panel area's Checklist and Deliver (src/app/panel-lists.ts) */
+  .pl-job { padding: 10px 0 6px; }
+  .pl-job + .pl-job { border-top: 1px solid var(--border); }
+  .pl-job .dl-head { margin-bottom: 2px; }
+  .pl-done { color: var(--built) !important; font-weight: 700; }
+  .pl-sub { font-size: 12.5px; color: var(--text-light); margin-bottom: 6px; }
+  .pl-sub.late { color: #a3480a; }
+  body.dark-mode .pl-sub.late { color: #f0a868; }
+  .pl-meter { margin-bottom: 4px; }
+  .pl-next { grid-template-columns: minmax(0, 1fr) auto; }
+  .pl-meter i { background: var(--built); }
+  .pd-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+  .pt-cap + .pd-row { border-top: 0; }
+  .pd-day { font-size: 13px; font-weight: 700; color: var(--text); }
+  .pd-ready { color: var(--built) !important; font-weight: 600; }
+  .pd-pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .pd-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font-size: 12.5px; font-weight: 600; color: var(--text); cursor: pointer; white-space: nowrap; }
+  .pd-pill input { width: 16px; height: 16px; margin: 0; accent-color: var(--built); cursor: pointer; }
+  .pd-pill.done { background: var(--built-bg); border-color: transparent; color: var(--built-ink); }
+  .pd-passed { background: #fff7ef; border-color: #f1c9a2; }
+  .pd-passed .pt-cap { color: #8a3d08; }
+  body.dark-mode .pd-passed { background: #3a2a1c; border-color: #6b4a2c; }
+  body.dark-mode .pd-passed .pt-cap { color: #f0a868; }
+  @media (max-width: 640px) {
+    .pd-row { grid-template-columns: 70px minmax(0, 1fr); }
+    .pd-row > .pd-pills, .pd-row > .pt-side { grid-column: 1 / -1; justify-content: flex-start; }
+  }
   .ly-head { font-size: 20px; font-weight: 700; margin: 2px 0 2px; }
   .built-msg { margin: 40px auto; max-width: 520px; padding: 0 16px; font-size: 15px; color: var(--text-light); text-align: center; }
   .built-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--danger-tint); color: var(--danger-text); font-size: 14px; }
@@ -3500,7 +3527,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="csaws"] .manager-sidebar,
     body[data-mobile-view="dtoday"] .manager-sidebar,
     body[data-mobile-view="dlist"] .manager-sidebar,
-    body[data-mobile-view="lyard"] .manager-sidebar { display: none; }
+    body[data-mobile-view="lyard"] .manager-sidebar,
+    body[data-mobile-view="plist"] .manager-sidebar,
+    body[data-mobile-view="pdeliver"] .manager-sidebar { display: none; }
     body[data-mobile-view="home"] .app-shell-main,
     body[data-mobile-view="checklist"] .app-shell-main,
     body[data-mobile-view="board"] .app-shell-main,
@@ -3514,7 +3543,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="csaws"] .app-shell-main,
     body[data-mobile-view="dtoday"] .app-shell-main,
     body[data-mobile-view="dlist"] .app-shell-main,
-    body[data-mobile-view="lyard"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
+    body[data-mobile-view="lyard"] .app-shell-main,
+    body[data-mobile-view="plist"] .app-shell-main,
+    body[data-mobile-view="pdeliver"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
     /* The work card's inset only while it's showing (it collapses to zero
        width on the Jobs view, where a margin would leave a sliver). */
     body .app-shell-main { margin: 0; }
@@ -3531,7 +3562,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="csaws"] .app-shell-main,
     body[data-mobile-view="dtoday"] .app-shell-main,
     body[data-mobile-view="dlist"] .app-shell-main,
-    body[data-mobile-view="lyard"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
+    body[data-mobile-view="lyard"] .app-shell-main,
+    body[data-mobile-view="plist"] .app-shell-main,
+    body[data-mobile-view="pdeliver"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
     /* #formArea escapes that zero-width collapse via position:fixed —
        its width:min(888px,100%) then resolves against the viewport
        instead of its now-collapsed containing block, and fixed
@@ -4443,9 +4476,11 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <button type="button" class="nav-tab" data-tab="ctoday" data-area="cut" id="tab-ctoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
     <button type="button" class="nav-tab" data-tab="csaws" data-area="cut" id="tab-csaws" title="Saws" aria-label="Saws" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#8d6e63"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg><span class="nav-tab-label">Saws</span></button>
     <button type="button" class="nav-tab" data-tab="ptoday" data-area="panel" id="tab-ptoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#3949ab"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
+    <button type="button" class="nav-tab" data-tab="plist" data-area="panel" id="tab-plist" title="Panel checklist" aria-label="Panel checklist" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#c62828"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Checklist</span></button>
     <button type="button" class="nav-tab" data-tab="built" data-area="panel" id="tab-built" title="Built" aria-label="Built" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="#1e7d3c"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Built</span></button>
     <button type="button" class="nav-tab" data-tab="pfeet" data-area="panel" id="tab-pfeet" title="Feet per day" aria-label="Feet per day" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="4" y="13" width="4" height="7" rx="1" fill="#00897b"/><rect x="10" y="8" width="4" height="12" rx="1" fill="#00897b"/><rect x="16" y="4" width="4" height="16" rx="1" fill="#00897b"/></svg><span class="nav-tab-label">Feet per day</span></button>
     <button type="button" class="nav-tab" data-tab="bunks" data-area="panel" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="5" y="10" width="14" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="7" y="5" width="10" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Bunk Organizer</span></button>
+    <button type="button" class="nav-tab" data-tab="pdeliver" data-area="panel" id="tab-pdeliver" title="Deliver" aria-label="Deliver" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="2" y="6" width="12" height="10" rx="1.5" fill="#e08a2c"/><path d="M14 9h4l3 3v4h-7z" fill="#e08a2c" opacity="0.75"/><circle cx="6.5" cy="17.5" r="2" fill="#8d6e63"/><circle cx="17.5" cy="17.5" r="2" fill="#8d6e63"/></svg><span class="nav-tab-label">Deliver</span></button>
     <button type="button" class="nav-tab" data-tab="lyard" data-area="lumber" id="tab-lyard" title="Lumber" aria-label="Lumber" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="3" y="10" width="18" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="3" y="5" width="18" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Lumber</span></button>
   </nav>
   <!-- Calendar's and Reports' own controls on wide screens
@@ -4828,6 +4863,13 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     </div>
     <div class="tab-panel" id="panel-ptoday">
       <div id="ptodayBody" class="aps-page"></div>
+    </div>
+    <!-- PANEL AREA: Checklist and Deliver — src/app/panel-lists.ts -->
+    <div class="tab-panel" id="panel-plist">
+      <div id="plistBody" class="aps-page"></div>
+    </div>
+    <div class="tab-panel" id="panel-pdeliver">
+      <div id="pdeliverBody" class="aps-page"></div>
     </div>
     <div class="tab-panel" id="panel-pfeet">
       <div id="pfeetBody" class="aps-page"></div>

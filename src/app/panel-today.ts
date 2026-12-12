@@ -29,6 +29,12 @@ async function load(): Promise<void> {
   catch (e) { problem = e instanceof Error && e.message ? e.message : 'This page couldn\'t be loaded. Try again in a moment.'; }
 }
 
+// The Panel checklist page shows how far each job is on the Built page: the rows being built now.
+export async function builtNow(): Promise<{ jobId: string; unit: string; pct: number | null }[]> {
+  if (!data) await load();
+  return data ? data.now : [];
+}
+
 function rowHtml(r: Row, i: number, kind: 'now' | 'next', today: string): string {
   const title = '<b>' + escapeHtml(r.name) + '</b><small>' + escapeHtml([
     r.unit,
