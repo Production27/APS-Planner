@@ -80,6 +80,16 @@ test('areas: Scheduling is TeamSync as it was; the areas run across the header, 
   await page.locator('#tab-gantt').click();
   await expect(page.locator('#panel-gantt')).toHaveClass(/active/);
   await expect(page.locator('#area-sched')).toHaveClass(/active/);
+  // the area buttons stay in one spot whatever the page's name (Karl, 2026-12-12)
+  const spot = async () => (await page.locator('#area-cut').boundingBox()).x;
+  const cutX = await spot();
+  await page.locator('#area-panel').click();
+  await page.locator('#tab-bunks').click();
+  await expect(page.locator('#appNavPage')).toHaveText('Bunk Organizer');
+  expect(await spot()).toBe(cutX);
+  await page.locator('#area-sched').click();
+  await page.locator('#tab-gantt').click();
+  expect(await spot()).toBe(cutX);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/sched-gantt.png' }); }
   // Calendar keeps its controls in the top bar
   await page.locator('#tab-calendar').click();

@@ -203,6 +203,7 @@
   .app-nav-logo svg { width: 15px; height: 15px; }
   .app-nav-page { display: none; }
   .app-nav-ctl { display: none; }
+  .app-nav-sub { display: contents; }
   .app-nav-island {
     display: flex; align-items: center; gap: 2px; padding: 4px; margin: 0 auto; min-width: 0;
     overflow-x: auto; scrollbar-width: none;
@@ -4077,15 +4078,14 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     .area-rail::-webkit-scrollbar { display: none; }
     body:not(.has-areas) .area-rail { visibility: hidden; }   /* a project with only Scheduling: no lone button */
     .app-nav-right { grid-row: 1; grid-column: 3; margin-left: 0; }
+    /* The page's name and its controls: a row of their own across the whole width, so the name's length
+       never moves the area buttons (Karl, 2026-12-12: "make them stay in one spot"). Both sit high in the
+       row, clear of the page under it (Karl: "a little higher"). */
+    .app-nav-sub { grid-row: 2; grid-column: 1 / -1; align-self: stretch; display: flex; align-items: flex-start; min-width: 0; }
     .app-nav-page {
-      grid-row: 2; grid-column: 1; display: block; margin-left: calc(var(--pages-col) - var(--s-3-5) + 6px);
+      display: block; flex-shrink: 0; margin: 3px 0 0 calc(var(--pages-col) - var(--s-3-5) + 6px);
       font-size: 20px; font-weight: 700; line-height: 26px; color: var(--text); white-space: nowrap;
     }
-    .app-nav-ctl { grid-row: 2; grid-column: 2 / 4; }
-    /* The name and the page's controls sit high in their row, clear of the page under it (Karl, 2026-12-12:
-       "a little higher... see how it's sticking down into the page below it"). */
-    .app-nav-page, .app-nav-ctl { align-self: start; margin-top: 6px; }
-    .app-nav-page { margin-top: 3px; }
     /* The top bar names the page now, so Reports drops its own heading. */
     #panel-reports .rep-top h2 { display: none; }
     /* Area buttons: white icon + label on the theme color, the open one a light tint (no white blocks). */
@@ -4418,10 +4418,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <!-- Gmail's ☰: shows or hides the job list (toggleJobRail()). -->
     <button type="button" class="app-nav-menu" id="jobRailToggleBtn" title="Show Jobs list" aria-label="Show Jobs list" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     <span class="app-nav-brand"><span class="app-nav-logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13"><rect x="3" y="5" width="10" height="3.5" rx="1.5" fill="#fff"/><rect x="7" y="10.5" width="14" height="3.5" rx="1.5" fill="#fff" opacity=".8"/><rect x="3" y="16" width="8" height="3.5" rx="1.5" fill="#fff" opacity=".6"/></svg></span>TeamSync</span>
-    <!-- The current page's name (Karl, 2026-09-29), kept in step by
-         switchTab() in src/views/home.ts. Desktop only; phones show the
-         active tab in the island instead. -->
-    <span class="app-nav-page" id="appNavPage">Home</span>
   </div>
   <!-- The APS layer (src/app/areas.ts): the areas across the header; the tabs after it are the pages of the area picked (the side column). -->
   <nav class="area-rail" id="areaRail" aria-label="Areas">
@@ -4454,9 +4450,15 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   </nav>
   <!-- Calendar's and Reports' own controls on wide screens
        (src/app/page-controls.ts); each slot shows only while its page is active. -->
-  <div class="app-nav-ctl">
-    <div class="app-nav-ctl-slot" id="appNavCtlCalendar"></div>
-    <div class="app-nav-ctl-slot" id="appNavCtlReports"></div>
+  <!-- The row under the header: the current page's name (kept in step by switchTab() in src/views/home.ts;
+       desktop only, phones show the active tab in the island instead), then that page's own controls.
+       Its own box, so a longer or shorter page name never moves the area buttons above it. -->
+  <div class="app-nav-sub">
+    <span class="app-nav-page" id="appNavPage">Home</span>
+    <div class="app-nav-ctl">
+      <div class="app-nav-ctl-slot" id="appNavCtlCalendar"></div>
+      <div class="app-nav-ctl-slot" id="appNavCtlReports"></div>
+    </div>
   </div>
   <div class="app-nav-right">
     <div class="presence-avatars" id="presenceAvatars"></div>
