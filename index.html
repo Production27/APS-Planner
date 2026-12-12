@@ -4068,13 +4068,13 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
       display: flex; position: fixed; left: 0; top: 0; bottom: 0; width: var(--pages-col); z-index: 2; padding-top: 110px;
       flex-direction: column; align-items: center; gap: 6px;
       overflow-y: auto; scrollbar-width: none; padding-bottom: 8px; box-sizing: border-box;
-      background: var(--area);
+      background: linear-gradient(180deg, var(--primary), var(--primary-light));
     }
     .area-rail::-webkit-scrollbar { display: none; }
-    /* The column is red, the same on every area (Karl, 2026-12-11; it changed color per area for
+    /* The column is the theme color (APS: red), the same on every area (Karl, 2026-12-11; it changed color per area for
        an hour). White labels and white icons, no white blocks (the open area is a lighter tint). The pages of the
        open area sit in a block the same light grey as the page, with the usual dark labels. */
-    body { --area: #b60b01; }   /* the APS logo's red (Desktop/APS Logo - Print Files) */
+    body { --area: var(--primary); }   /* the project's own theme color, as the Home banner (Karl: "the red that it used to be") */
     body::before, body.dark-mode::before { border-right: 0; }
     body .app-nav-brand { color: #fff; z-index: 3; }
     body .app-nav-brand .app-nav-logo { background: rgba(255,255,255,0.22); }

@@ -59,8 +59,8 @@ test('areas: Scheduling is TeamSync as it was, with its pages under its button i
   expect(brand.x + brand.width).toBeLessThanOrEqual(rail.width + 1);
   expect(menu.y).toBeGreaterThan(brand.y + brand.height - 1);
   expect((await page.locator('#area-sched').boundingBox()).y).toBeGreaterThan(menu.y + menu.height - 1);
-  // the column is red, on every area
-  expect(await page.locator('#areaRail').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(182, 11, 1)');
+  // the column is the project's theme color, as the Home banner, on every area
+  expect(await page.locator('#areaRail').evaluate((el) => getComputedStyle(el).backgroundImage)).toBe(await page.locator('#areaRail').evaluate(() => { const c = getComputedStyle(document.documentElement); const d = document.createElement('div'); d.style.background = 'linear-gradient(180deg, ' + c.getPropertyValue('--primary') + ', ' + c.getPropertyValue('--primary-light') + ')'; document.body.appendChild(d); const v = getComputedStyle(d).backgroundImage; d.remove(); return v; }));
   await expect(page.locator('#appNavPage')).toBeVisible();
   await expect(page.locator('#appNavPage')).toHaveText('Home');
   await expect(page.locator('#area-sched')).toHaveClass(/active/);
