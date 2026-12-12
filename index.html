@@ -4082,6 +4082,10 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
       font-size: 20px; font-weight: 700; line-height: 26px; color: var(--text); white-space: nowrap;
     }
     .app-nav-ctl { grid-row: 2; grid-column: 2 / 4; }
+    /* The name and the page's controls sit high in their row, clear of the page under it (Karl, 2026-12-12:
+       "a little higher... see how it's sticking down into the page below it"). */
+    .app-nav-page, .app-nav-ctl { align-self: start; margin-top: 6px; }
+    .app-nav-page { margin-top: 3px; }
     /* The top bar names the page now, so Reports drops its own heading. */
     #panel-reports .rep-top h2 { display: none; }
     /* Area buttons: white icon + label on the theme color, the open one a light tint (no white blocks). */
