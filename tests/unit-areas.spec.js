@@ -1,8 +1,8 @@
 const { test, expect } = require('@playwright/test');
 const { APP_URL, seedSession, mockRoomWebSocket } = require('./helpers');
 
-// The APS layer (src/app/areas.ts): the areas down the left (Scheduling, Design, Panel), the
-// picked area's pages as tabs across the top. Scheduling is TeamSync as it was.
+// The APS layer (src/app/areas.ts): the areas across the header (Scheduling, Design, Cut, Panel, Lumber),
+// the picked area's pages as icons in the grey column on the left. Scheduling is TeamSync as it was.
 // AREA_SHOTS=<folder> also saves pictures.
 const SHOTS = process.env.AREA_SHOTS || '';
 const HEADERS = { 'Access-Control-Allow-Origin': '*' };
@@ -47,32 +47,36 @@ async function setup(page, { built = true, bunks = false, width = 1366, height =
   return asked;
 }
 
-test('areas: Scheduling is TeamSync as it was, with its pages under its button in the column', async ({ page }) => {
+test('areas: Scheduling is TeamSync as it was; the areas run across the header, the pages are icons in the grey column', async ({ page }) => {
   await setup(page, { bunks: true, width: 1500 });
-  // the column on the left holds the areas
+  // the header across the top holds the logo and name, then the areas
   const rail = await page.locator('#areaRail').boundingBox();
-  expect(rail.x).toBeLessThan(2);
-  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Cut', 'Panel', 'Lumber']);   // the Bunk Organizer is a Panel page: no Design yet
-  // the logo and name top the column, the jobs button under them; the page's name leads the top bar
   const brand = await page.locator('.app-nav-brand').boundingBox();
-  const menu = await page.locator('#jobRailToggleBtn').boundingBox();
-  expect(brand.x + brand.width).toBeLessThanOrEqual(rail.width + 1);
-  expect(menu.y).toBeGreaterThan(brand.y + brand.height - 1);
-  expect((await page.locator('#area-sched').boundingBox()).y).toBeGreaterThan(menu.y + menu.height - 1);
-  // the column is the project's theme color, as the Home banner, on every area
-  expect(await page.locator('#areaRail').evaluate((el) => getComputedStyle(el).backgroundImage)).toBe(await page.locator('#areaRail').evaluate(() => { const c = getComputedStyle(document.documentElement); const d = document.createElement('div'); d.style.background = 'linear-gradient(180deg, ' + c.getPropertyValue('--primary') + ', ' + c.getPropertyValue('--primary-light') + ')'; document.body.appendChild(d); const v = getComputedStyle(d).backgroundImage; d.remove(); return v; }));
+  expect(rail.y + rail.height).toBeLessThanOrEqual(61);
+  expect(rail.x).toBeGreaterThan(brand.x + brand.width - 1);
+  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Cut', 'Panel', 'Lumber']);   // the Bunk Organizer is a Panel page: no Design yet
+  const sched = await page.locator('#area-sched').boundingBox();
+  const cutBtn = await page.locator('#area-cut').boundingBox();
+  expect(Math.abs(cutBtn.y - sched.y)).toBeLessThan(2);   // side by side
+  expect(cutBtn.x).toBeGreaterThan(sched.x + sched.width - 1);
+  // the header is the project's theme color, as the Home banner, on every area
+  const theme = await page.evaluate(() => { const c = getComputedStyle(document.documentElement); const d = document.createElement('div'); d.style.background = 'linear-gradient(90deg, ' + c.getPropertyValue('--primary') + ', ' + c.getPropertyValue('--primary-light') + ')'; document.body.appendChild(d); const v = getComputedStyle(d).backgroundImage; d.remove(); return v; });
+  expect(await page.locator('#appNav').evaluate((el) => getComputedStyle(el).backgroundImage)).toBe(theme);
   await expect(page.locator('#appNavPage')).toBeVisible();
   await expect(page.locator('#appNavPage')).toHaveText('Home');
+  const name = await page.locator('#appNavPage').boundingBox();
+  expect(name.y).toBeGreaterThan(rail.y + rail.height - 1);   // the page's name is under the header
   await expect(page.locator('#area-sched')).toHaveClass(/active/);
-  // the pages of the open area are named buttons; only Scheduling's show
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Home', 'Checklist', 'Calendar', 'Gantt Chart', 'Board', 'Reports']);
-  // ...in the column too, right under the area that is open
+  // the open area's pages are icons in the column on the left (the name is the tooltip); only Scheduling's show
+  await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(6);
+  await expect(page.locator('#tab-home')).toHaveAttribute('title', 'Home');
+  await expect(page.locator('#tab-home .nav-tab-label')).toBeHidden();
   const tabs = await page.locator('#appNavNotch').boundingBox();
-  const schedBtn = await page.locator('#area-sched').boundingBox();
-  const cutBtn = await page.locator('#area-cut').boundingBox();
-  expect(tabs.x + tabs.width).toBeLessThanOrEqual(rail.width + 1);
-  expect(tabs.y).toBeGreaterThan(schedBtn.y + schedBtn.height - 1);
-  expect(cutBtn.y).toBeGreaterThan(tabs.y + tabs.height - 1);
+  const menu = await page.locator('#jobRailToggleBtn').boundingBox();
+  expect(tabs.x).toBeLessThan(2);
+  expect(tabs.width).toBeLessThanOrEqual(69);
+  expect(menu.y).toBeGreaterThan(rail.y + rail.height - 1);   // the jobs button tops the column, under the header
+  expect(tabs.y).toBeGreaterThan(menu.y + menu.height - 1);
   await page.locator('#tab-gantt').click();
   await expect(page.locator('#panel-gantt')).toHaveClass(/active/);
   await expect(page.locator('#area-sched')).toHaveClass(/active/);
@@ -80,10 +84,13 @@ test('areas: Scheduling is TeamSync as it was, with its pages under its button i
   // Calendar keeps its controls in the top bar
   await page.locator('#tab-calendar').click();
   await expect(page.locator('#appNavCtlCalendar #calTodayBtn')).toBeVisible();
-  await expect(page.locator('#tab-gantt .nav-tab-label')).toBeVisible();
-  const right = await page.locator('.app-nav-right').boundingBox();
+  await expect(page.locator('#tab-gantt')).toBeVisible();
+  // ...in the row under the header, beside the page's name
   const ctl = await page.locator('#appNavCtlCalendar').boundingBox();
-  expect(ctl.x + ctl.width).toBeLessThanOrEqual(right.x + 1);
+  const nameBox = await page.locator('#appNavPage').boundingBox();
+  expect(ctl.y).toBeGreaterThan(59);
+  expect(ctl.x).toBeGreaterThan(nameBox.x + nameBox.width - 1);
+  expect(ctl.x + ctl.width).toBeLessThanOrEqual(1500);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/sched-calendar.png' }); }
 });
 

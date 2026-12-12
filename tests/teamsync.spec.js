@@ -2957,7 +2957,7 @@ test('gantt: the phone-only bulk toggle is hidden on desktop and shown on a phon
   await expect(page.locator('#ganttBulkTogglePhone')).toContainText(/Expand all|Collapse all/);
 });
 
-test('Navbar: Home is active at load, pages are named buttons under their area in the left column, and the Jobs rail closes all the way on desktop', async ({ page }) => {
+test('Navbar: Home is active at load, pages are icons in the left column, and the Jobs rail closes all the way on desktop', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.setViewportSize({ width: 1366, height: 800 });
@@ -2965,17 +2965,17 @@ test('Navbar: Home is active at load, pages are named buttons under their area i
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
 
   await expect(page.locator('#tab-home')).toHaveClass(/active/);
-  // The left column holds the areas (the APS layer, src/app/areas.ts); its pages are named buttons under it.
-  await expect(page.locator('#tab-home .nav-tab-label')).toBeVisible();
+  // The pages are icons in the grey column on the left (the name is the tooltip), under the ☰.
+  // A project without the APS pages has no area buttons in the header (src/app/areas.ts).
+  await expect(page.locator('#tab-home .nav-tab-label')).toBeHidden();
   await expect(page.locator('#tab-gantt')).toHaveAttribute('title', 'Gantt Chart');
-  const col = await page.locator('#areaRail').boundingBox();
+  await expect(page.locator('#areaRail')).toBeHidden();
   const tabs = await page.locator('#appNavNotch').boundingBox();
-  expect(tabs.x + tabs.width).toBeLessThanOrEqual(col.width + 1);
-  expect(tabs.y).toBeGreaterThan(col.y + 100);
   const menu = await page.locator('#jobRailToggleBtn').boundingBox();
-  expect(col.x).toBeLessThan(2);
-  const firstArea = await page.locator('#area-sched').boundingBox();
-  expect(firstArea.y).toBeGreaterThan(menu.y + menu.height);
+  expect(tabs.x).toBeLessThan(2);
+  expect(tabs.width).toBeLessThanOrEqual(69);
+  expect(menu.y).toBeGreaterThan(59);
+  expect(tabs.y).toBeGreaterThan(menu.y + menu.height - 1);
   // Desktop shows the job list with the ☰ at the top of the column; the column has no Jobs button here.
   await expect(page.locator('#tab-jobs')).toBeHidden();
   await expect(page.locator('#appNav #jobRailToggleBtn')).toBeVisible();
