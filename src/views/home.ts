@@ -56,7 +56,8 @@ import { showCutToday, showCutSaws } from '../app/cut-today';
 import { showDesignToday } from '../app/design-today';
 import { showPanelDeliver } from '../app/panel-lists';
 import { showPanelToday } from '../app/panel-today';
-import { syncAreaToTab } from '../app/areas';
+import { syncAreaToTab, pageName } from '../app/areas';
+import { drawHomeAreas, reloadHomeAreas } from '../app/home-areas';
 import { escapeHtml } from '../utils/html';
 import { toIsoDate, getDaysDiff, formatDate } from '../utils/date';
 import { tintedTextColor, ganttPastel, ganttPastelHex, softChip, boardColumnColors } from '../utils/color';
@@ -198,13 +199,14 @@ function switchTab(tab: string): void {
   document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
   const tabBtn = document.getElementById('tab-' + tab);
   if (tabBtn) { tabBtn.classList.add('active'); tabBtn.setAttribute('aria-current', 'page'); }
-  // The page name in the top bar is the tab's own name (its tooltip).
+  // The page name in the top bar is the tab's own name (its tooltip), with its area in front for an
+  // APS area's page ("Cut · Today", src/app/areas.ts pageName()).
   const pageTitle = document.getElementById('appNavPage');
-  if (pageTitle && tabBtn) pageTitle.textContent = tabBtn.title;
+  if (pageTitle && tabBtn) pageTitle.textContent = pageName(tab, tabBtn.title);
   const panel = document.getElementById('panel-' + tab);
   if (!panel) { switchTab('home'); return; }   // a page that is no longer there
   panel.classList.add('active');
-  if (tab === 'home') { renderHomeDashboard(); }
+  if (tab === 'home') { renderHomeDashboard(); reloadHomeAreas(); }
   else if (tab === 'gantt') { setTimeout(() => { renderGantt(); setupScrollSync(); }, 50); }
   else if (tab === 'board') { renderBoard(); }
   else if (tab === 'calendar') { renderCalendar(); setTimeout(initCalendarDragHandlers, 100); }
@@ -1666,6 +1668,7 @@ function renderHomeDashboard(): void {
   const overdueRows = buildHomeOverdueRows();
   const greetingEl = document.getElementById('homeGreeting');
   if (greetingEl) greetingEl.innerHTML = renderHomeGreeting();
+  drawHomeAreas();
   const checklistBody = document.getElementById('homeChecklistBody');
   if (checklistBody) {
     const checklistExpanded = homeExpandedWidgetId === 'checklist';

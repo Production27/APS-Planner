@@ -31,7 +31,7 @@ test('bunks tab: shown when the server gives a link; the page shows the program 
   await page.locator('#area-panel').click();
   await expect(tab).toBeVisible();
   await expect(page.locator('#panel-bunks')).toHaveClass(/active/);
-  await expect(page.locator('#appNavPage')).toHaveText('Bunk Organizer');
+  await expect(page.locator('#appNavPage')).toHaveText('Panel · Bunk Organizer');
   const frame = page.locator('#bunksBody iframe.bunks-frame');
   await expect(frame).toHaveAttribute('src', BO_URL);
   await expect(page.frameLocator('#bunksBody iframe').locator('#bo')).toHaveText('Bunk Organizer here');

@@ -30,10 +30,26 @@ function when(stamp: string, today: string): string {
   return dayName(stamp.slice(0, 10), today) + ' ' + ((h % 12) || 12) + ':' + m + (h < 12 ? ' AM' : ' PM');
 }
 
-async function load(): Promise<void> {
-  problem = '';
-  try { data = await postUsersEndpoint('hub/built', { action: 'cut' }) as Cut; }
-  catch (e) { problem = e instanceof Error && e.message ? e.message : 'This page couldn\'t be loaded. Try again in a moment.'; }
+// One ask at a time; Home's Cut tile (src/app/home-areas.ts) shares it and its answer.
+let loading: Promise<void> | null = null;
+export function loadCut(): Promise<void> {
+  if (!loading) {
+    loading = (async () => {
+      problem = '';
+      try { data = await postUsersEndpoint('hub/built', { action: 'cut' }) as Cut; }
+      catch (e) { problem = e instanceof Error && e.message ? e.message : 'This page couldn\'t be loaded. Try again in a moment.'; }
+    })().finally(() => { loading = null; });
+  }
+  return loading;
+}
+const load = loadCut;
+
+// The saw that cut last, for Home: "Saw 1 on Howard Lake, 62%" ('' before the saws' numbers are in).
+export function lastSawLine(): string {
+  if (!data) return '';
+  let best: { saw: string; f: SawFile } | null = null;
+  for (const s of data.saws) for (const f of s.files) if (f.last && (!best || f.last > best.f.last)) best = { saw: s.saw, f };
+  return best ? best.saw + ' on ' + (best.f.job || best.f.file) + ', ' + best.f.pct + '%' : '';
 }
 
 function sawBox(s: Saw, today: string): string {

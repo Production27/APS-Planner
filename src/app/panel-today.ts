@@ -24,10 +24,23 @@ function dayName(iso: string, today: string): string {
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
 }
 
-async function load(): Promise<void> {
-  problem = '';
-  try { data = await postUsersEndpoint('hub/built', { action: 'today' }) as Today; }
-  catch (e) { problem = e instanceof Error && e.message ? e.message : 'This page couldn\'t be loaded. Try again in a moment.'; }
+// One ask at a time; Home's Panel tile (src/app/home-areas.ts) shares it and its answer.
+let loading: Promise<void> | null = null;
+export function loadPanelToday(): Promise<void> {
+  if (!loading) {
+    loading = (async () => {
+      problem = '';
+      try { data = await postUsersEndpoint('hub/built', { action: 'today' }) as Today; }
+      catch (e) { problem = e instanceof Error && e.message ? e.message : 'This page couldn\'t be loaded. Try again in a moment.'; }
+    })().finally(() => { loading = null; });
+  }
+  return loading;
+}
+const load = loadPanelToday;
+
+// The feet marked built today, for Home (null before the numbers are in).
+export function feetBuiltToday(): number | null {
+  return data && data.feet ? data.feet.today : null;
 }
 
 function drawToday(): void {

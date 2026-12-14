@@ -1,13 +1,13 @@
 // The APS layer (Karl, 2026-12-11): "treat the current TeamSync as just the scheduling tab and
 // build an APS layer over top of it". The header across the top holds the areas (Scheduling,
-// Design, Cut, Panel, Lumber; Lumber is a placeholder page until Dwight's program is ready); the pages
+// Design, Cut, Panel, Deliver, Lumber; Lumber is a placeholder page until Dwight's program is ready); the pages
 // of the area that is picked show as icons in the grey column on the left (Karl, 2026-12-12; they were
 // tabs across the top, then buttons under each area in a colored column). Scheduling is TeamSync as it always was.
 //
 // The pages are the same .nav-tab buttons as before (#appNavNotch); each carries data-area, and
 // CSS shows only those of body[data-area]. An area's button shows only when one of its pages is
 // available (the Bunk Organizer and the Built page switch themselves on after sign-in).
-export const AREA_FIRST: Record<string, string> = { sched: 'home', design: 'dtoday', cut: 'ctoday', panel: 'ptoday', lumber: 'lyard' };
+export const AREA_FIRST: Record<string, string> = { sched: 'home', design: 'dtoday', cut: 'ctoday', panel: 'ptoday', deliver: 'pdeliver', lumber: 'lyard' };
 const KEY = 'teamsync_area_v1';
 
 let go: (tab: string) => void = () => { /* set by initAreas */ };
@@ -50,6 +50,36 @@ export function goTab(tab: string): void {
   go(tab);
 }
 
+// The area's name as its header button says it ("Panel"); '' for one that is not there.
+export function areaName(area: string): string {
+  const b = document.querySelector('#areaRail .area-btn[data-area="' + area + '"] span');
+  return b ? (b.textContent || '').trim() : '';
+}
+
+// The name in the row under the header: an APS area's page has its area in front ("Cut · Today"),
+// once when the two are the same ("Deliver"); Scheduling's pages are plain ("Calendar").
+export function pageName(tab: string, title: string): string {
+  const area = areaOfTab(tab);
+  if (area === 'sched') return title;
+  const name = areaName(area);
+  return !name || name === title ? title : name + ' · ' + title;
+}
+
+// The areas a person can open right now (their header button shows), in header order.
+export function shownAreas(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('#areaRail .area-btn')).filter((b) => !b.hidden).map((b) => b.dataset.area as string);
+}
+
+// Home's area tiles open an area the same way its header button does.
+export function pickArea(area: string): void {
+  navigated = true;
+  openArea(area);
+}
+
+// Home's area tiles follow the areas that show (set by src/app/home-areas.ts).
+let onAreasChanged: () => void = () => { /* none yet */ };
+export function watchAreas(fn: () => void): void { onAreasChanged = fn; }
+
 function openArea(area: string): void {
   const tabs = available(area);
   if (!tabs.length) return;
@@ -67,6 +97,7 @@ export function refreshAreas(): void {
     if (has) shown++;
   });
   document.body.classList.toggle('has-areas', shown > 1);
+  onAreasChanged();
   if (!ready || restored || navigated) return;
   let kept = '';
   try { kept = localStorage.getItem(KEY) || ''; } catch (e) { /* none */ }

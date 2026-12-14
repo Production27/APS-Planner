@@ -199,6 +199,9 @@
   .app-nav-left { gap: var(--s-2-5); }
   .app-nav-right { gap: var(--s-2-5); }
   .app-nav-brand { display: flex; align-items: center; gap: 9px; font-weight: 800; font-size: 17px; color: var(--text); white-space: nowrap; }
+  /* The TeamSync name goes to Home (src/app/static-event-wiring.ts); a button that looks as it always did. */
+  button.app-nav-brand { border: 0; background: none; padding: 0; margin: 0; font: inherit; font-weight: 800; font-size: 17px; letter-spacing: inherit; word-spacing: inherit; text-rendering: inherit; cursor: pointer; border-radius: 8px; }
+  button.app-nav-brand:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 3px; }
   .app-nav-logo { width: 28px; height: 28px; border-radius: 8px; background: var(--primary-light); display: grid; place-items: center; flex-shrink: 0; }
   .app-nav-logo svg { width: 15px; height: 15px; }
   .app-nav-page { display: none; }
@@ -238,6 +241,7 @@
   body[data-area="design"] #appNavNotch .nav-tab:not([data-area="design"]),
   body[data-area="cut"] #appNavNotch .nav-tab:not([data-area="cut"]),
   body[data-area="panel"] #appNavNotch .nav-tab:not([data-area="panel"]),
+  body[data-area="deliver"] #appNavNotch .nav-tab:not([data-area="deliver"]),
   body[data-area="lumber"] #appNavNotch .nav-tab:not([data-area="lumber"]) { display: none !important; }
   /* The areas: a strip on phones (only when there is more than one), across the header on wider screens. */
   .area-rail { display: none; }
@@ -2452,6 +2456,24 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     color: #fff; border-radius: var(--radius); padding: var(--s-5) var(--s-6); margin-bottom: var(--s-4); box-shadow: var(--shadow);
   }
   .home-greeting-text { font-size: var(--t-xl); font-weight: 700; }
+  /* The shop areas' tiles under the greeting (src/app/home-areas.ts): icon, area, one short line.
+     They share a row and wrap; two to a row on a phone. */
+  .home-areas { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-bottom: var(--s-4); flex-shrink: 0; }
+  .home-areas[hidden] { display: none; }
+  .home-area {
+    flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: var(--s-2-5); padding: 10px 14px;
+    background: var(--card); border: 1px solid transparent; border-radius: 14px; cursor: pointer; text-align: left;
+    font: inherit; color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 2px 8px rgba(0,0,0,0.05); transition: box-shadow .15s, transform .15s;
+  }
+  .home-area:hover { box-shadow: 0 2px 4px rgba(0,0,0,0.08), 0 8px 24px rgba(0,0,0,0.10); transform: translateY(-1px); }
+  .home-area:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+  body.dark-mode .home-area { border-color: var(--border); }
+  .home-area-icon { display: inline-flex; flex-shrink: 0; }
+  .home-area-icon svg { width: 22px; height: 22px; }
+  .home-area-text { min-width: 0; display: flex; flex-direction: column; }
+  .home-area-text b { font-size: var(--t-base); font-weight: 700; }
+  .home-area-text span { font-size: var(--t-base); color: var(--text-light); }
+  @media (max-width: 480px) { .home-areas { gap: var(--s-2); } .home-area { flex-basis: 100%; padding: 8px 12px; } }
   .home-greeting-date { font-size: var(--t-base); opacity: 0.85; margin-top: var(--s-0-5); }
   /* Three columns, not two — Job Chat (.home-widget-center below) takes
      the middle one as a tall span across both rows, so it sits BETWEEN
@@ -4098,6 +4120,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     .app-nav-brand { grid-row: 1; grid-column: 1; }
     body .app-nav-brand { color: #fff; }
     body .app-nav-brand .app-nav-logo { background: rgba(255,255,255,0.22); }
+    body button.app-nav-brand:focus-visible { outline-color: #fff; }
     .area-rail { grid-row: 1; grid-column: 2; display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
     .area-rail::-webkit-scrollbar { display: none; }
     body:not(.has-areas) .area-rail { visibility: hidden; }   /* a project with only Scheduling: no lone button */
@@ -4150,6 +4173,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   }
   @media (min-width: 481px) and (max-width: 1100px) and (min-height: 481px) {
     .manager-sidebar-header { min-width: 210px; }
+    /* Six areas still fit across the header at about 1000 wide (narrower, the strip scrolls in itself). */
+    .area-rail { gap: 2px; }
+    .area-btn { padding: 0 8px; }
   }
   /* Page controls in the top bar (src/app/page-controls.ts, same 1000px breakpoint):
      the period on the left by the tabs, view toggles and Filter on the right
@@ -4441,7 +4467,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   <div class="app-nav-left">
     <!-- Gmail's ☰: shows or hides the job list (toggleJobRail()). -->
     <button type="button" class="app-nav-menu" id="jobRailToggleBtn" title="Show Jobs list" aria-label="Show Jobs list" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-    <span class="app-nav-brand"><span class="app-nav-logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13"><rect x="3" y="5" width="10" height="3.5" rx="1.5" fill="#fff"/><rect x="7" y="10.5" width="14" height="3.5" rx="1.5" fill="#fff" opacity=".8"/><rect x="3" y="16" width="8" height="3.5" rx="1.5" fill="#fff" opacity=".6"/></svg></span>TeamSync</span>
+    <button type="button" class="app-nav-brand" id="brandHomeBtn" aria-label="TeamSync, go to Home" title="Go to Home"><span class="app-nav-logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13"><rect x="3" y="5" width="10" height="3.5" rx="1.5" fill="#fff"/><rect x="7" y="10.5" width="14" height="3.5" rx="1.5" fill="#fff" opacity=".8"/><rect x="3" y="16" width="8" height="3.5" rx="1.5" fill="#fff" opacity=".6"/></svg></span>TeamSync</button>
   </div>
   <!-- The APS layer (src/app/areas.ts): the areas across the header; the tabs after it are the pages of the area picked (the side column). -->
   <nav class="area-rail" id="areaRail" aria-label="Areas">
@@ -4449,12 +4475,13 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <button type="button" class="area-btn" data-area="design" id="area-design" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19l-5 1z" fill="#8e6bd6"/><path d="M14 6l4 4" stroke="#fff" stroke-width="1.6"/></svg><span>Design</span></button>
     <button type="button" class="area-btn" data-area="cut" id="area-cut" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg><span>Cut</span></button>
     <button type="button" class="area-btn" data-area="panel" id="area-panel" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="#5c7fd6"/><path d="M8 5v14M13 5v14M18 5v14" stroke="#fff" stroke-width="1.6"/></svg><span>Panel</span></button>
+    <button type="button" class="area-btn" data-area="deliver" id="area-deliver" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 7.5A1.5 1.5 0 013.5 6h9A1.5 1.5 0 0114 7.5V16H2z" fill="#00897b"/><path d="M14 9h3.6L21 12.6V16h-7z" fill="#00897b"/><path d="M15.6 10.6h1.6l2 2h-3.6z" fill="#fff"/><circle cx="6.5" cy="17" r="2.3" fill="#00897b" stroke="#fff" stroke-width="1.4"/><circle cx="17.5" cy="17" r="2.3" fill="#00897b" stroke="#fff" stroke-width="1.4"/></svg><span>Deliver</span></button>
     <button type="button" class="area-btn" data-area="lumber" id="area-lumber" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#a1887f"/><rect x="3" y="10" width="18" height="4" rx="1" fill="#a1887f" opacity="0.85"/><rect x="3" y="5" width="18" height="4" rx="1" fill="#a1887f" opacity="0.7"/><circle cx="6" cy="7" r="1" fill="#fff"/><circle cx="6" cy="12" r="1" fill="#fff"/><circle cx="6" cy="17" r="1" fill="#fff"/></svg><span>Lumber</span></button>
   </nav>
   <nav class="app-nav-island" id="appNavNotch" aria-label="Views">
     <button type="button" class="nav-tab" data-tab="jobs" data-area="sched" id="tab-jobs" title="Jobs" aria-label="Jobs"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 8V6a2 2 0 012-2h2a2 2 0 012 2v2" stroke="#3949ab" stroke-width="1.8" fill="none" stroke-linecap="round"/><rect x="3" y="8" width="18" height="11" rx="2" fill="#3949ab"/></svg><span class="nav-tab-label">Jobs</span></button>
     <button type="button" class="nav-tab active" aria-current="page" data-tab="home" data-area="sched" id="tab-home" title="Home" aria-label="Home"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 01-1 1h-4v-5h-6v5H5a1 1 0 01-1-1z" fill="#5c6bc0"/></svg><span class="nav-tab-label">Home</span></button>
-    <button type="button" class="nav-tab" data-tab="checklist" data-area="sched" id="tab-checklist" title="Checklist" aria-label="Checklist"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Checklist</span><span class="badge" id="myChecklistCount">0</span></button>
+    <button type="button" class="nav-tab" data-tab="checklist" data-area="sched" id="tab-checklist" title="My Checklist" aria-label="My Checklist"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">My Checklist</span><span class="badge" id="myChecklistCount">0</span></button>
     <button type="button" class="nav-tab" data-tab="calendar" data-area="sched" id="tab-calendar" title="Calendar" aria-label="Calendar"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" fill="#fff" stroke="#e53935" stroke-width="1.5"/><rect x="3" y="5" width="18" height="4" rx="2" fill="#e53935"/><rect x="6" y="13" width="3" height="3" fill="#e53935"/><rect x="10.5" y="13" width="3" height="3" fill="#e53935"/><rect x="15" y="13" width="3" height="3" fill="#e53935"/></svg><span class="nav-tab-label">Calendar</span></button>
     <button type="button" class="nav-tab" data-tab="gantt" data-area="sched" id="tab-gantt" title="Gantt Chart" aria-label="Gantt Chart"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="10" height="3.5" rx="1" fill="#3949ab"/><rect x="3" y="10.2" width="16" height="3.5" rx="1" fill="#3949ab" opacity="0.75"/><rect x="3" y="16.5" width="7" height="3.5" rx="1" fill="#3949ab" opacity="0.5"/></svg><span class="nav-tab-label">Gantt Chart</span></button>
     <button type="button" class="nav-tab" data-tab="board" data-area="sched" id="tab-board" title="Board" aria-label="Board"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V6z" fill="#f0ad4e"/></svg><span class="nav-tab-label">Board</span><span class="badge" id="boardCount">0</span></button>
@@ -4468,7 +4495,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <button type="button" class="nav-tab" data-tab="ptoday" data-area="panel" id="tab-ptoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#3949ab"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
     <button type="button" class="nav-tab" data-tab="built" data-area="panel" id="tab-built" title="Built" aria-label="Built" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="#1e7d3c"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Built</span></button>
     <button type="button" class="nav-tab" data-tab="bunks" data-area="panel" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="5" y="10" width="14" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="7" y="5" width="10" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Bunk Organizer</span></button>
-    <button type="button" class="nav-tab" data-tab="pdeliver" data-area="panel" id="tab-pdeliver" title="Deliver" aria-label="Deliver" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="2" y="6" width="12" height="10" rx="1.5" fill="#e08a2c"/><path d="M14 9h4l3 3v4h-7z" fill="#e08a2c" opacity="0.75"/><circle cx="6.5" cy="17.5" r="2" fill="#8d6e63"/><circle cx="17.5" cy="17.5" r="2" fill="#8d6e63"/></svg><span class="nav-tab-label">Deliver</span></button>
+    <button type="button" class="nav-tab" data-tab="pdeliver" data-area="deliver" id="tab-pdeliver" title="Deliver" aria-label="Deliver" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="2" y="6" width="12" height="10" rx="1.5" fill="#e08a2c"/><path d="M14 9h4l3 3v4h-7z" fill="#e08a2c" opacity="0.75"/><circle cx="6.5" cy="17.5" r="2" fill="#8d6e63"/><circle cx="17.5" cy="17.5" r="2" fill="#8d6e63"/></svg><span class="nav-tab-label">Deliver</span></button>
     <button type="button" class="nav-tab" data-tab="lyard" data-area="lumber" id="tab-lyard" title="Lumber" aria-label="Lumber" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="3" y="10" width="18" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="3" y="5" width="18" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Lumber</span></button>
   </nav>
   <!-- Calendar's and Reports' own controls on wide screens
@@ -4535,13 +4562,15 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <div class="tab-panel active" id="panel-home">
       <div class="home-wrapper">
         <div class="home-greeting-banner" id="homeGreeting"></div>
+        <!-- The shop areas' front door (src/app/home-areas.ts): one tile per area, each opens it. -->
+        <div class="home-areas" id="homeAreas" hidden></div>
         <div class="home-grid">
           <!-- Left group — Checklist over Board, its own 2-row nested
                grid (see .home-grid-left's own CSS) so this side's row
                split stays independent of the right group's. -->
           <div class="home-grid-left">
             <div class="home-widget" id="homeWidgetChecklist">
-              <div class="home-widget-header" data-goto="checklist"><button type="button" class="home-widget-goto" title="Go to Checklist"><span class="home-widget-icon tint-green"><svg viewBox="0 0 24 24" width="15" height="15" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span> Checklist <span class="home-widget-subtitle">My Open Items</span></button><button class="home-widget-expand-btn" data-widget="checklist" title="Expand" aria-label="Expand Checklist"><svg viewBox="0 0 24 24" width="13" height="13" xmlns="http://www.w3.org/2000/svg"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+              <div class="home-widget-header" data-goto="checklist"><button type="button" class="home-widget-goto" title="Go to My Checklist"><span class="home-widget-icon tint-green"><svg viewBox="0 0 24 24" width="15" height="15" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span> My Checklist <span class="home-widget-subtitle">Open Items</span></button><button class="home-widget-expand-btn" data-widget="checklist" title="Expand" aria-label="Expand My Checklist"><svg viewBox="0 0 24 24" width="13" height="13" xmlns="http://www.w3.org/2000/svg"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
               <div class="home-widget-body" id="homeChecklistBody" tabindex="0" role="region" aria-label="My open checklist items"></div>
             </div>
             <div class="home-widget" id="homeWidgetWorkflow">

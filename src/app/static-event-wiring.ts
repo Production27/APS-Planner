@@ -33,7 +33,8 @@ import { openAccountEmailModal, closeAccountEmailModal, saveMyEmail, connectGoog
 import { openCalendarFeedModal, closeCalendarFeedModal, copyCalendarFeedUrl, resetCalendarFeed, turnOffCalendarFeed, createCalendarFeed } from './calendar-feed';
 import { openConnectedAppsModal, closeConnectedAppsModal } from './connected-apps';
 import { toggleHelp } from '../views/help';
-import { initAreas } from './areas';
+import { initAreas, goTab } from './areas';
+import { initHomeAreas } from './home-areas';
 
 declare global {
   function toggleSettingsMenu(): void;
@@ -131,6 +132,9 @@ export function initStaticEventListeners(): void {
   });
   // The APS layer: the areas column (src/app/areas.ts) opens a page the same way a tab does.
   initAreas((tab) => { if (phoneLayout.matches) setMobileView(tab); else switchTabMorphed(tab); });
+  // Home's area tiles (src/app/home-areas.ts) and the TeamSync name in the header, which goes to Home.
+  initHomeAreas();
+  on('brandHomeBtn', () => goTab('home'));
   // On a phone the job list is the opening view, so Jobs starts active there.
   if (phoneLayout.matches && !document.body.dataset.mobileView) {
     document.querySelectorAll('#appNavNotch .nav-tab').forEach((b) => {

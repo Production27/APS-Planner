@@ -74,7 +74,7 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'checklist',
-    title: 'Checklist',
+    title: 'My Checklist',
     body: () => (
       <ul>
         <li>Every open item assigned to you, across every job you can see.</li>

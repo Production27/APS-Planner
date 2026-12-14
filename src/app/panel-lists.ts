@@ -1,4 +1,4 @@
-// The Panel area's Deliver page (Karl picked it 2026-12-12 from
+// The Deliver area's page (its own area since 2026-12-14; Karl picked it 2026-12-12 from
 // https://claude.ai/artifact/436v2D5LaqV1CSG9fEHzVB): the deliveries by day, this week and next,
 // with the Deliver checklist as tap buttons and how many trucks the Bunk Organizer planned
 // (POST /hub/built { action: "trucks" }); on top, the deliveries whose day has passed with that
@@ -22,7 +22,7 @@ function checkbox(cardId: string, item: ChecklistItem, can: boolean): string {
   return '<input type="checkbox" data-card="' + escapeHtml(cardId) + '" data-item="' + escapeHtml(String(item.id)) + '"' + (item.done ? ' checked' : '') + (can ? '' : ' disabled') + '>';
 }
 
-interface DRow { info: Info; items: ChecklistItem[]; panelItems: ChecklistItem[]; parts: { part: string; date: string }[]; date: string }
+export interface DRow { info: Info; items: ChecklistItem[]; panelItems: ChecklistItem[]; parts: { part: string; date: string }[]; date: string }
 
 function partsText(parts: { part: string; date: string }[]): string {
   const days: { date: string; parts: string[] }[] = [];
@@ -56,14 +56,13 @@ export function truckHint(plans: TruckPlan[] | undefined, phaseName: string): st
   return n ? n + (n === 1 ? ' truck' : ' trucks') + ' planned in Bunk Organizer' : '';
 }
 
-function drawDeliver(): void {
-  const body = document.getElementById('pdeliverBody');
-  if (!body) return;
+// The deliveries by when: day passed with the Deliver checklist not done (last 30 days), this week
+// (to Sunday; on a Saturday or Sunday the coming week), next week. Home's Deliver tile counts the same.
+export function deliveries(): { passed: DRow[]; week: DRow[]; later: DRow[] } | null {
   const deliver = stage(/^deliver/);
-  if (!deliver) { body.innerHTML = '<p class="built-msg">This project\'s Board has no Deliver stage.</p>'; return; }
+  if (!deliver) return null;
   const panel = stage(/^panel/);
   const today = todayIso();
-  // This week runs to Sunday; on a Saturday or Sunday "this week" is the coming one.
   const dow = new Date(today + 'T12:00:00').getDay();
   let monday = plusDays(today, -((dow + 6) % 7));
   if (dow === 6 || dow === 0) monday = plusDays(monday, 7);
@@ -85,6 +84,16 @@ function drawDeliver(): void {
   });
   const byDate = (a: DRow, b: DRow) => a.date.localeCompare(b.date) || a.info.label.localeCompare(b.info.label, undefined, { numeric: true });
   [passed, week, later].forEach((l) => l.sort(byDate));
+  return { passed, week, later };
+}
+
+function drawDeliver(): void {
+  const body = document.getElementById('pdeliverBody');
+  if (!body) return;
+  const deliver = stage(/^deliver/);
+  const lists = deliveries();
+  if (!deliver || !lists) { body.innerHTML = '<p class="built-msg">This project\'s Board has no Deliver stage.</p>'; return; }
+  const { passed, week, later } = lists;
   const can = hasMinTier('editor');
   const row = (r: DRow, pills: boolean, kind: string) => {
     const pDone = countOf(r.panelItems);

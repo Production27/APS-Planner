@@ -61,7 +61,7 @@ function presenceInitials(displayName: string | null | undefined): string {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
-const PRESENCE_VIEW_LABELS: Record<string, string> = { home: 'Home', checklist: 'Checklist', gantt: 'Gantt Chart', board: 'Board', calendar: 'Calendar', reports: 'Reports', jobs: 'Jobs' };
+const PRESENCE_VIEW_LABELS: Record<string, string> = { home: 'Home', checklist: 'My Checklist', gantt: 'Gantt Chart', board: 'Board', calendar: 'Calendar', reports: 'Reports', jobs: 'Jobs' };
 
 // Deterministic per-user delay (not random-per-render, which would make
 // the pulse visibly jitter/restart every time presence re-broadcasts) so
