@@ -7,10 +7,6 @@ import { escapeHtml } from '../utils/html';
 import { splitViaClaude } from '../utils/via-claude';
 import { hasMinTier } from '../auth/permissions';
 import { getActiveProject } from './project';
-import { applyHomeReflowTracks, renderHomeWorkflowMiniBoard } from '../views/home';
-
-// Must match .activity-sidebar's own CSS `width: 300px`.
-const ACTIVITY_SIDEBAR_WIDTH = 300;
 
 export function toggleActivitySidebar(): void {
   const sidebar = document.getElementById('activitySidebar')!;
@@ -23,60 +19,10 @@ export function toggleActivitySidebar(): void {
   const wasOpen = !sidebar.classList.contains('collapsed');
   if (!wasOpen && !hasMinTier('projectAdmin')) return;
 
-  // This sidebar's own width transition resizes .panels-container (a flex
-  // sibling), which in turn resizes the Home dashboard's grid — but that
-  // grid's column widths are pinned to real pixel values (see
-  // applyHomeReflowTracks()) that don't self-adjust the way fr units
-  // would, and opening/closing this sidebar never fires a real `window`
-  // resize event to trigger the recompute a widget-expand click or an
-  // actual window resize would (Karl's original report: the layout never
-  // shifted back on close). Measure .home-grid's width and compute its
-  // POST-toggle target BEFORE actually toggling — reading it after would
-  // land mid-transition (a moving target, not the real end value) and
-  // waiting for the sidebar's own transitionend before even starting the
-  // grid's recompute is what produced the first fix's OWN bug: a visible
-  // ~700ms stall (250ms sidebar transition, THEN a separate 450ms grid
-  // transition, one after the other) before anything moved (Karl: "like a
-  // solid second later"). Computing the target up front lets both
-  // transitions run in parallel instead, so the dashboard visibly shifts
-  // in step with the sidebar sliding, the same feel widget-expand already
-  // has.
-  const homePanel = document.getElementById('panel-home');
-  const gridEl = homePanel && homePanel.classList.contains('active')
-    ? document.querySelector('#panel-home .home-grid') as HTMLElement | null : null;
-  const targetWidth = gridEl
-    ? gridEl.getBoundingClientRect().width + (wasOpen ? ACTIVITY_SIDEBAR_WIDTH : -ACTIVITY_SIDEBAR_WIDTH)
-    : null;
-
   sidebar.classList.toggle('collapsed');
   const isOpen = !sidebar.classList.contains('collapsed');
   btn.classList.toggle('active', isOpen);
   if (isOpen) renderActivityLogSidebar();
-
-  if (gridEl && targetWidth !== null) {
-    // .home-grid's default transition (.45s) is tuned for the
-    // widget-expand toggle, not this — starting both this sidebar's own
-    // .25s width transition and the grid's recompute at the same instant
-    // still isn't enough, since the grid's animation would keep visibly
-    // trickling for longer after the sidebar's had already finished
-    // sliding (see .home-grid.sidebar-sync's own CSS comment). Borrow the
-    // sidebar's own duration/easing for the length of this one toggle so
-    // they finish together, then hand it back once settled.
-    gridEl.classList.add('sidebar-sync');
-    applyHomeReflowTracks(targetWidth);
-    const onGridSettled = function (e2: Event) {
-      if (e2.target !== gridEl) return;
-      gridEl.removeEventListener('transitionend', onGridSettled);
-      gridEl.classList.remove('sidebar-sync');
-      // applyHomeReflowTracks() wrote new column widths onto .home-grid —
-      // re-measuring the workflow mini-board's bars immediately would
-      // land mid-flight of that transition, the exact mismeasurement
-      // toggleHomeWidgetExpand() already works around for the same
-      // reason. Only safe to do now that it's settled.
-      renderHomeWorkflowMiniBoard();
-    };
-    gridEl.addEventListener('transitionend', onGridSettled);
-  }
 }
 
 export function timeAgo(ts: number): string {

@@ -1,20 +1,20 @@
 // Job Manager: comments/replies on a job. Pure logic + rendering for the
 // Job Manager drawer's own comments panel (#jobCommentsPanel) — the
 // "post a comment"/"post a reply" functions (postJobComment/postJobReply)
-// are also called directly by Home's Job Chat widget (see
-// postHomeJobChatComment()/addHomeJobReply() in home.ts), which real-
+// are also called directly by Job Chat in the left rail (see
+// postJobChatComment()/addChatReply() in job-chat.ts), which real-
 // imports formatCommentWhen/postJobComment/postJobReply from here.
 import type { Job } from '../core/types';
 import { findJob } from '../core/models';
 import { genId } from '../utils/id';
 import { getStoredDisplayName, getStoredUsername, DISPLAY_NAME_KEY } from '../auth/session';
 import { logActivity } from '../sync/outbound';
-import { renderHomeJobChat } from './home';
+import { renderJobChatIfShown } from './job-chat';
 import { renderJobCommentFeedInto, type JobChatItemProps, type JobChatReply } from './job-comment-item';
 
 // One shared formatter: toLocaleString() with options builds a new
 // formatter on every call, which made this the single most expensive
-// step of a Home redraw on a large project. Same output either way.
+// step of a Job Chat redraw on a large project. Same output either way.
 const COMMENT_WHEN_FORMAT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 export function formatCommentWhen(when: number | undefined): string {
   return when ? COMMENT_WHEN_FORMAT.format(new Date(when)) : 'Imported';
@@ -24,8 +24,8 @@ export function renderJobComments(job: Job): void {
   // The drawer only ever shows ONE job's comments at a time, in a single
   // shared #jobCommentsList element — without this guard, calling this
   // for a job other than whichever one the drawer currently has open
-  // (e.g. deleteJobComment()/addJobReply() reached from the Home Job
-  // Chat widget, which acts on jobs regardless of what's open) would
+  // (e.g. deleteJobComment()/addJobReply() reached from Job Chat,
+  // which acts on jobs regardless of what's open) would
   // silently overwrite that list with the WRONG job's comments while the
   // rest of the drawer (title, fields) kept showing the job that's
   // actually open.
@@ -50,7 +50,7 @@ export function renderJobComments(job: Job): void {
   applyPermissionGating(); // rebuilt on every comment/reply edit, outside renderAll()'s own sweep
 }
 
-// Same shared shape Home's own Job Chat feed uses (job-comment-item.tsx)
+// Same shared shape Job Chat's feed uses (job-comment-item.tsx)
 // minus the jobName/jobColor/onOpenJob fields — this panel is already
 // scoped to one job, so there's no "which job" bubble to show. See that
 // file's own header comment for why this is a genuine reuse rather than
@@ -98,8 +98,8 @@ export function toggleReplyBox(commentId: string, event?: Event): void {
   }
 }
 
-// Shared by the drawer's own reply box and the Home Job Chat widget's
-// (see toggleHomeReplyBox()/addHomeJobReply() in home.ts) — the actual
+// Shared by the drawer's own reply box and Job Chat's
+// (see toggleChatReplyBox()/addChatReply() in job-chat.ts) — the actual
 // "post a reply" logic only cares about jobId/commentId/text, not which
 // UI surface it came from. Returns the new reply object, or null if
 // nothing was posted (empty text, unknown job/comment).
@@ -124,7 +124,7 @@ export function postJobReply(jobId: string, commentId: string, text: string | fa
   saveJobs();
   logActivity('replied to a comment on job "' + job.name + '"');
   renderJobComments(job); // no-op unless job.id === editingJobId — see that function's own guard
-  renderHomeJobChat();
+  renderJobChatIfShown();
   return reply;
 }
 
@@ -143,7 +143,7 @@ export function deleteJobReply(jobId: string, commentId: string, replyId: string
   comment.replies = ((comment.replies as any[]) || []).filter(function (r) { return r.id !== replyId; });
   saveJobs();
   renderJobComments(job);
-  renderHomeJobChat();
+  renderJobChatIfShown();
 }
 
 // Ctrl/Cmd+Enter posts the reply — mirrors handleJobCommentKey below.
@@ -154,8 +154,8 @@ export function handleReplyKey(event: KeyboardEvent, jobId: string, commentId: s
   }
 }
 
-// Shared by the drawer's own compose box and the Home Job Chat widget's
-// (see postHomeJobChatComment() in home.ts) — same reasoning as
+// Shared by the drawer's own compose box and Job Chat's
+// (see postJobChatComment() in job-chat.ts) — same reasoning as
 // postJobReply() above. Returns the new comment object, or null if
 // nothing was posted.
 export function postJobComment(jobId: string, text: string, important: boolean): any {
@@ -178,7 +178,7 @@ export function postJobComment(jobId: string, text: string, important: boolean):
   logActivity('commented on job "' + job.name + '"' + (important ? ' (marked important)' : ''));
   renderJobComments(job); // no-op unless job.id === editingJobId — see that function's own guard
   renderJobList();
-  renderHomeJobChat();
+  renderJobChatIfShown();
   return comment;
 }
 
@@ -200,7 +200,7 @@ export function deleteJobComment(jobId: string, commentId: string): void {
   saveJobs();
   renderJobComments(job);
   renderJobList();
-  renderHomeJobChat();
+  renderJobChatIfShown();
 }
 
 // Ctrl/Cmd+Enter posts — plain Enter still inserts a newline, since comments

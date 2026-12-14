@@ -2263,228 +2263,7 @@ test('setMobileView: tapping the already-active view goes to Home, and switching
   expect(result.mobileViewAfter).toBe('calendar');
 });
 
-test('toggleHomeWidgetExpand: expanding a widget marks it (and only it) as expanded, and toggling it again collapses back to idle', async ({ page }) => {
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-
-  const result = await page.evaluate(() => {
-    toggleHomeWidgetExpand('board');
-    const afterExpand = {
-      expandedId: homeExpandedWidgetId,
-      boardHasClass: document.getElementById('homeWidgetWorkflow').classList.contains('is-expanded'),
-      checklistHasClass: document.getElementById('homeWidgetChecklist').classList.contains('is-expanded'),
-      stageBodyExpandedView: document.getElementById('homeStageBody').classList.contains('is-expanded-view'),
-    };
-    toggleHomeWidgetExpand('board'); // same key again — collapses back to idle
-    const afterCollapse = {
-      expandedId: homeExpandedWidgetId,
-      boardHasClass: document.getElementById('homeWidgetWorkflow').classList.contains('is-expanded'),
-    };
-    return { afterExpand, afterCollapse };
-  });
-
-  expect(result.afterExpand).toEqual({ expandedId: 'board', boardHasClass: true, checklistHasClass: false, stageBodyExpandedView: true });
-  expect(result.afterCollapse).toEqual({ expandedId: null, boardHasClass: false });
-});
-
-test('toggleHomeWidgetExpand: is a no-op below the 900px desktop breakpoint', async ({ page }) => {
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.setViewportSize({ width: 700, height: 800 });
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-
-  const expandedId = await page.evaluate(() => {
-    toggleHomeWidgetExpand('board');
-    return homeExpandedWidgetId;
-  });
-
-  expect(expandedId).toBeNull();
-});
-
-test('applyHomeReflowTracks: computes real pixel grid tracks, and collapses Job Chat to a thin strip when a corner widget is expanded', async ({ page }) => {
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-  await page.evaluate(() => switchTabMorphed('home'));
-  await page.waitForFunction(() => getActiveTab() === 'home');
-
-  const result = await page.evaluate(() => {
-    applyHomeReflowTracks();
-    const idleColumns = getComputedStyle(document.querySelector('#panel-home .home-grid')).gridTemplateColumns;
-
-    toggleHomeWidgetExpand('gantt'); // a corner widget, not Job Chat's own center column
-    const jobChatCollapsed = document.getElementById('homeWidgetJobChat').classList.contains('is-collapsed-thin');
-    const expandedColumns = getComputedStyle(document.querySelector('#panel-home .home-grid')).gridTemplateColumns;
-
-    return {
-      idleColumnCount: idleColumns.split(' ').length,
-      idleIsPixels: /^[\d.]+px( [\d.]+px)*$/.test(idleColumns),
-      jobChatCollapsed,
-      expandedColumnCount: expandedColumns.split(' ').length,
-    };
-  });
-
-  expect(result.idleColumnCount).toBe(3);
-  expect(result.idleIsPixels).toBe(true);
-  expect(result.jobChatCollapsed).toBe(true);
-  expect(result.expandedColumnCount).toBe(3);
-});
-
-test('window resize: auto-collapses an expanded widget once the window narrows past the mobile breakpoint', async ({ page }) => {
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-
-  await page.evaluate(() => toggleHomeWidgetExpand('board'));
-  const expandedBefore = await page.evaluate(() => homeExpandedWidgetId);
-
-  await page.setViewportSize({ width: 700, height: 800 });
-  await page.waitForTimeout(300); // the resize listener's own debounce/settle work
-
-  const result = await page.evaluate(() => ({
-    expandedAfter: homeExpandedWidgetId,
-    stageBodyExpandedView: document.getElementById('homeStageBody').classList.contains('is-expanded-view'),
-  }));
-
-  expect(expandedBefore).toBe('board');
-  expect(result.expandedAfter).toBeNull();
-  expect(result.stageBodyExpandedView).toBe(false);
-});
-
-test('renderHomeOverdueWidget: overdue/today/soon cards produce three separately-tiered dismissible alerts', async ({ page }) => {
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-
-  // Two separate single-card scenarios (rather than one job of each tier
-  // together) so a bucket that's off by one card still shows up as a
-  // present/absent alert instead of an unchanged count — e.g. a
-  // today<->soon classification swap wouldn't change either tier's count
-  // when exactly one card sits in each, but it would flip which alert
-  // exists when only one non-overdue card is seeded at a time.
-  const todayOnly = await page.evaluate(() => {
-    const cards = boardCards.filter(function (c) { return !isFinishedColumnId(c.column); });
-    const today = new Date(new Date().toDateString());
-    cards[0].due = toIsoDate(new Date(today.getTime() - 2 * 86400000)); // overdue
-    cards[1].due = toIsoDate(today); // due today, nothing due "soon"
-    renderHomeDashboard();
-    const container = document.getElementById('homeOverdueBody');
-    const todayEl = container.querySelector('#homeAlert-calendar-today');
-    return {
-      overdueText: container.querySelector('#homeAlert-calendar-overdue .home-widget-alert-text').textContent,
-      todayText: todayEl ? todayEl.querySelector('.home-widget-alert-text').textContent : null,
-      todayTierClass: todayEl ? todayEl.className : null,
-      soonAbsent: !container.querySelector('#homeAlert-calendar-soon'),
-    };
-  });
-
-  expect(todayOnly.overdueText).toBe('1 job overdue');
-  expect(todayOnly.todayText).toBe('1 job due today');
-  expect(todayOnly.todayTierClass).toContain('tier-today');
-  expect(todayOnly.soonAbsent).toBe(true);
-
-  const soonOnly = await page.evaluate(() => {
-    const cards = boardCards.filter(function (c) { return !isFinishedColumnId(c.column); });
-    const today = new Date(new Date().toDateString());
-    cards.forEach(function (c) { c.due = ''; }); // clear the previous test's dates
-    cards[0].due = toIsoDate(new Date(today.getTime() + 2 * 86400000)); // due soon, nothing overdue/today
-    renderHomeDashboard();
-    const container = document.getElementById('homeOverdueBody');
-    const soonEl = container.querySelector('#homeAlert-calendar-soon');
-    return {
-      todayAbsent: !container.querySelector('#homeAlert-calendar-today'),
-      soonText: soonEl ? soonEl.querySelector('.home-widget-alert-text').textContent : null,
-      soonTierClass: soonEl ? soonEl.className : null,
-    };
-  });
-
-  expect(soonOnly.todayAbsent).toBe(true);
-  expect(soonOnly.soonText).toBe('1 job due soon');
-  expect(soonOnly.soonTierClass).toContain('tier-soon');
-});
-
-test('dismissHomeWidgetAlert: dismissing an alert hides it and persists across re-render, but a changed underlying set brings a new alert back', async ({ page }) => {
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-
-  const result = await page.evaluate(() => {
-    const card = boardCards.find(function (c) { return !isFinishedColumnId(c.column); });
-    const today = new Date(new Date().toDateString());
-    card.due = toIsoDate(new Date(today.getTime() - 2 * 86400000));
-    renderHomeDashboard();
-    const beforeDismiss = !!document.querySelector('#homeOverdueBody #homeAlert-calendar-overdue');
-
-    // dismissHomeWidgetAlert() itself only removes a live DOM element and
-    // writes localStorage — it doesn't re-render, so simulate the render
-    // pipeline's own next call afterward via isHomeWidgetAlertDismissed().
-    const rows1 = buildHomeOverdueRows();
-    const signature1 = rows1.filter(function (r) { return r.isOverdue; }).map(function (r) { return r.card.id; }).slice().sort().join(',');
-    dismissHomeWidgetAlert({ stopPropagation: function () {} }, 'calendar-overdue', signature1);
-    renderHomeDashboard();
-    const afterDismissSameData = !!document.querySelector('#homeOverdueBody #homeAlert-calendar-overdue');
-
-    // Now a second card also becomes overdue — the alert's ids (and so its
-    // signature) changed, so the old dismissal shouldn't suppress it.
-    const secondCard = boardCards.find(function (c) { return !isFinishedColumnId(c.column) && c.id !== card.id; });
-    secondCard.due = toIsoDate(new Date(today.getTime() - 1 * 86400000));
-    renderHomeDashboard();
-    const afterSetChanged = !!document.querySelector('#homeOverdueBody #homeAlert-calendar-overdue');
-
-    return { beforeDismiss, afterDismissSameData, afterSetChanged };
-  });
-
-  expect(result.beforeDismiss).toBe(true);
-  expect(result.afterDismissSameData).toBe(false);
-  expect(result.afterSetChanged).toBe(true);
-});
-
-test('renderHomeWorkflowMiniBoard: renders one bar per board column with counts matching real card placement', async ({ page }) => {
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-  await page.evaluate(() => switchTabMorphed('home'));
-  await page.waitForFunction(() => getActiveTab() === 'home');
-
-  const result = await page.evaluate(() => {
-    const firstColId = BOARD_COLUMNS[0].id;
-    const expectedCount = boardCards.filter(function (c) { return c.column === firstColId; }).length;
-    renderHomeWorkflowMiniBoard();
-    const bar = document.querySelector('.wsm-bar-col[data-column="' + firstColId + '"] .wsm-bar-count');
-    return { expectedCount: expectedCount, renderedCount: bar ? Number(bar.textContent) : null };
-  });
-
-  expect(result.expectedCount).toBeGreaterThan(0);
-  expect(result.renderedCount).toBe(result.expectedCount);
-});
-
-test('renderHomeTodayScheduleWidget: flags a job whose schedule is fully done but still sitting in a non-finished column via the gantt-unclosed alert', async ({ page }) => {
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-
-  const result = await page.evaluate(() => {
-    const job = jobs.find(function (j) { return !j.archived && j.tasks && j.tasks.length; });
-    const yesterday = toIsoDate(new Date(Date.now() - 86400000));
-    job.tasks.forEach(function (t) { t.start = yesterday; t.finish = yesterday; });
-    renderHomeDashboard();
-    const alertText = document.querySelector('#homeTodayBody #homeAlert-gantt-unclosed .home-widget-alert-text');
-    return { alertText: alertText ? alertText.textContent : null };
-  });
-
-  expect(result.alertText).toMatch(/finished, not closed out/);
-});
-
-test('buildHomeJobChatFeed: aggregates comments across visible non-archived jobs, newest first, excluding an archived job\'s comments', async ({ page }) => {
+test('buildJobChatFeed: aggregates comments across visible non-archived jobs, newest first, excluding an archived job\'s comments', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
@@ -2501,7 +2280,7 @@ test('buildHomeJobChatFeed: aggregates comments across visible non-archived jobs
     jobC.comments = [{ id: 'c-archived', author: 'Carl', text: 'should not appear', when: 3000 }];
     const originalArchived = jobC.archived;
     jobC.archived = true;
-    const rows = buildHomeJobChatFeed();
+    const rows = buildJobChatFeed();
     jobC.archived = originalArchived; // restore for any later assertions in this test
     return rows.map(function (r) { return r.comment.id; });
   });
@@ -2509,39 +2288,39 @@ test('buildHomeJobChatFeed: aggregates comments across visible non-archived jobs
   expect(result).toEqual(['c-new', 'c-old']);
 });
 
-test('postHomeJobChatComment: posting via the real Home Job Chat UI adds a comment to the picked job and renders it in the feed', async ({ page }) => {
+test('postJobChatComment: posting via the real Job Chat in the rail adds a comment to the picked job and renders it in the feed', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-  await page.evaluate(() => switchTabMorphed('home'));
-  await page.waitForFunction(() => getActiveTab() === 'home');
   await page.evaluate(() => localStorage.setItem('gantt_display_name_v1', 'Test Admin'));
+  await page.locator('#jobChatToggleBtn').click();
+  await expect(page.locator('#jobChatPane')).toBeVisible();
 
   // The select now comes up on a blank "Select a job…" placeholder (see
-  // renderHomeJobChatComposeOptions()'s own comment — it used to default
+  // renderComposeOptions()'s own comment in job-chat.ts — it used to default
   // to whichever job sorted first, an easy way to post to the wrong job's
   // chat without noticing), and Post stays disabled until a real job is
   // actually chosen. Exercise that real flow rather than relying on an
   // implicit default the way this test used to.
+  await expect(page.locator('#jobChatPostBtn')).toBeDisabled();
   const targetJobId = await page.evaluate(() => {
-    renderHomeJobChat();
-    const select = document.getElementById('homeJobChatJobPicker');
+    const select = document.getElementById('jobChatJobPicker');
     return select.options[1].value; // first real job, after the placeholder
   });
-  await page.selectOption('#homeJobChatJobPicker', targetJobId);
-  await expect(page.locator('#homeJobChatPostBtn')).toBeEnabled();
+  await page.selectOption('#jobChatJobPicker', targetJobId);
+  await expect(page.locator('#jobChatPostBtn')).toBeEnabled();
 
-  await page.fill('#homeJobChatInput', 'A brand new job chat message');
-  await page.click('#homeJobChatPostBtn');
+  await page.fill('#jobChatInput', 'A brand new job chat message');
+  await page.click('#jobChatPostBtn');
 
   const result = await page.evaluate((jobId) => {
     const found = findJob(jobId);
     const comments = found.job.comments || [];
     return {
       lastComment: comments[comments.length - 1],
-      inputCleared: document.getElementById('homeJobChatInput').value === '',
-      listHtml: document.getElementById('homeJobChatList').textContent,
+      inputCleared: document.getElementById('jobChatInput').value === '',
+      listHtml: document.getElementById('jobChatList').textContent,
     };
   }, targetJobId);
 
@@ -2551,32 +2330,31 @@ test('postHomeJobChatComment: posting via the real Home Job Chat UI adds a comme
   expect(result.listHtml).toContain('A brand new job chat message');
 });
 
-test('toggleHomeReplyBox/addHomeJobReply: replying to a comment via the real UI persists the reply onto the comment', async ({ page }) => {
+test('toggleChatReplyBox/addChatReply: replying to a comment in Job Chat persists the reply onto the comment', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-  await page.evaluate(() => switchTabMorphed('home'));
-  await page.waitForFunction(() => getActiveTab() === 'home');
   await page.evaluate(() => localStorage.setItem('gantt_display_name_v1', 'Test Admin'));
 
   const jobId = await page.evaluate(() => {
+    jobs.forEach((j) => { j.comments = []; });
     jobs[0].comments = [{ id: 'reply-target', author: 'Alice', text: 'original comment', when: Date.now() }];
-    renderHomeJobChat();
+    toggleJobChat();
     return jobs[0].id;
   });
 
-  await page.click('#homeJobChatList .job-comment-reply-btn');
-  const rowVisible = await page.evaluate(() => document.getElementById('home-reply-row-reply-target').style.display === 'flex');
-  await page.fill('#home-reply-ta-reply-target', 'a real reply');
-  await page.evaluate(() => addHomeJobReply(jobs[0].id, 'reply-target'));
+  await page.click('#jobChatList .job-comment-reply-btn');
+  const rowVisible = await page.evaluate(() => document.getElementById('chat-reply-row-reply-target').style.display === 'flex');
+  await page.fill('#chat-reply-ta-reply-target', 'a real reply');
+  await page.evaluate(() => addChatReply(jobs[0].id, 'reply-target'));
 
   const result = await page.evaluate((jid) => {
     const found = findJob(jid);
     const comment = found.job.comments.find(function (c) { return c.id === 'reply-target'; });
     return {
       replies: comment.replies,
-      taCleared: document.getElementById('home-reply-ta-reply-target').value === '',
+      taCleared: document.getElementById('chat-reply-ta-reply-target').value === '',
     };
   }, jobId);
 
@@ -2585,43 +2363,6 @@ test('toggleHomeReplyBox/addHomeJobReply: replying to a comment via the real UI 
   expect(result.replies[0].text).toBe('a real reply');
   expect(result.replies[0].author).toBe('Test Admin');
   expect(result.taCleared).toBe(true);
-});
-
-test('renderHomeDashboard: dispatches the Calendar widget to its real expanded month grid when expanded, and back to the compact mini-month when collapsed', async ({ page }) => {
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-
-  const compactBefore = await page.evaluate(() => {
-    // renderHomeOverdueWidget() shows its empty state (no .home-mini-cal-grid
-    // at all) when nothing is overdue/due-soon — seed one so the compact
-    // path actually renders the mini-month grid this test is checking for.
-    const card = boardCards.find(function (c) { return !isFinishedColumnId(c.column); });
-    card.due = toIsoDate(new Date());
-    renderHomeDashboard();
-    return !!document.querySelector('#homeOverdueBody .home-mini-cal-grid');
-  });
-
-  const expandedState = await page.evaluate(() => {
-    toggleHomeWidgetExpand('calendar');
-    renderHomeDashboard();
-    return {
-      hasCompactGrid: !!document.querySelector('#homeOverdueBody .home-mini-cal-grid'),
-      hasRealMonthGrid: !!document.querySelector('#homeOverdueBody .calendar-days'),
-    };
-  });
-
-  const compactAfter = await page.evaluate(() => {
-    toggleHomeWidgetExpand('calendar'); // collapse back
-    renderHomeDashboard();
-    return !!document.querySelector('#homeOverdueBody .home-mini-cal-grid');
-  });
-
-  expect(compactBefore).toBe(true);
-  expect(expandedState.hasCompactGrid).toBe(false);
-  expect(expandedState.hasRealMonthGrid).toBe(true);
-  expect(compactAfter).toBe(true);
 });
 
 test('maintenance mode: a non-admin sees the full-screen overlay when it is active', async ({ page }) => {
@@ -2743,34 +2484,6 @@ test('board: dragging empty space scrolls the board sideways; buttons and cards 
   await expect(wrapper).not.toHaveClass(/board-panning/);
 });
 
-test('home: open Jobs rail, expand and close a widget, close the rail — the dashboard grid fills its width again', async ({ page }) => {
-  await page.setViewportSize({ width: 1600, height: 900 });
-  await seedSession(page, { role: 'admin' });
-  await mockRoomWebSocket(page);
-  await page.goto(APP_URL);
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-  await page.waitForFunction(() => getActiveTab() === 'home');
-
-  // Sum of the grid's pinned column widths (+ two 16px gaps) vs the grid's real width.
-  const slack = () => page.evaluate(() => {
-    const g = document.querySelector('#panel-home .home-grid');
-    const cols = getComputedStyle(g).gridTemplateColumns.split(' ').map(parseFloat);
-    return Math.round(g.getBoundingClientRect().width - (cols[0] + cols[1] + cols[2] + 32));
-  });
-
-  const expandBtn = page.locator('#panel-home .home-widget-expand-btn').first();
-  await page.locator('#jobRailToggleBtn').click();
-  await page.waitForTimeout(500);
-  expect(Math.abs(await slack())).toBeLessThanOrEqual(2); // fits while the rail is open too
-  await expandBtn.click();
-  await page.waitForTimeout(600);
-  await expandBtn.click();
-  await page.waitForTimeout(600);
-  await page.locator('#jobRailToggleBtn').click();
-  await page.waitForTimeout(500);
-  expect(Math.abs(await slack())).toBeLessThanOrEqual(2);
-});
-
 test('calendar: going Day -> Month or Day -> Week leaves no day-view items behind in the grid', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
@@ -2815,7 +2528,7 @@ test('card editor: Archive archives the card\'s job, closes the editor, and Undo
   await expect.poll(() => page.evaluate((id) => findJob(id).job.archived, jobId)).toBe(false);
 });
 
-test('finished trigger: a job whose card sits in a finished board drops off the Gantt, Calendar and Home schedule, and comes back when moved out', async ({ page }) => {
+test('finished trigger: a job whose card sits in a finished board drops off the Gantt and Calendar, and comes back when moved out', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
@@ -2842,7 +2555,6 @@ test('finished trigger: a job whose card sits in a finished board drops off the 
     return {
       calendar: inRows(buildCalendarJobRows(getVisibleJobs())),
       flat: inRows(flattenJobs(getVisibleJobs())),
-      homeToday: inRows(buildHomeTodayScheduleRows()),
       ganttBars: { done: document.querySelectorAll('#panel-gantt [data-job-id="' + ids.done + '"]').length > 0, open: document.querySelectorAll('#panel-gantt [data-job-id="' + ids.open + '"]').length > 0 },
     };
   }, ids);
@@ -2857,14 +2569,12 @@ test('finished trigger: a job whose card sits in a finished board drops off the 
   let c = await counts();
   expect(c.calendar).toEqual({ done: false, open: true });
   expect(c.flat).toEqual({ done: false, open: true });
-  expect(c.homeToday).toEqual({ done: false, open: true });
   expect(c.ganttBars).toEqual({ done: false, open: true });
 
   await place(ids.activeCol);
   await page.waitForTimeout(400);
   c = await counts();
   expect(c.calendar).toEqual({ done: true, open: true });
-  expect(c.homeToday).toEqual({ done: true, open: true });
   expect(c.ganttBars).toEqual({ done: true, open: true });
 });
 
@@ -2957,17 +2667,19 @@ test('gantt: the phone-only bulk toggle is hidden on desktop and shown on a phon
   await expect(page.locator('#ganttBulkTogglePhone')).toContainText(/Expand all|Collapse all/);
 });
 
-test('Navbar: Home is active at load, pages are icons in the left column, and the Jobs rail closes all the way on desktop', async ({ page }) => {
+test('Navbar: Home shows at load, pages are icons in the left column, and the Jobs rail closes all the way on desktop', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.setViewportSize({ width: 1366, height: 800 });
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
 
-  await expect(page.locator('#tab-home')).toHaveClass(/active/);
-  // The pages are icons in the grey column on the left (the name is the tooltip), under the ☰.
-  // A project without the APS pages has no area buttons in the header (src/app/areas.ts).
-  await expect(page.locator('#tab-home .nav-tab-label')).toBeHidden();
+  await expect(page.locator('#panel-home')).toHaveClass(/active/);
+  await expect(page.locator('#tab-home')).toHaveCount(0);   // Home has no page button; the TeamSync name opens it
+  // The pages are icons in the grey column on the left (the name is the tooltip), under the ☰ and Job Chat.
+  // A project without the APS pages has no area buttons in the header (src/app/areas.ts), so
+  // Scheduling's pages stay in the column on Home.
+  await expect(page.locator('#tab-gantt .nav-tab-label')).toBeHidden();
   await expect(page.locator('#tab-gantt')).toHaveAttribute('title', 'Gantt Chart');
   await expect(page.locator('#areaRail')).toBeHidden();
   const tabs = await page.locator('#appNavNotch').boundingBox();
@@ -2993,11 +2705,11 @@ test('Navbar: Home is active at load, pages are icons in the left column, and th
   await expect(page.locator('#panel-gantt')).toHaveClass(/active/);
   await expect(page.locator('#appNavPage')).toHaveText('Gantt Chart');
   await expect(page.locator('#tab-gantt')).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#tab-home')).not.toHaveClass(/active/);
 
-  await page.locator('#tab-home').click();
+  await page.locator('#brandHomeBtn').click();
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
-  await expect(page.locator('#tab-home')).toHaveClass(/active/);
+  await expect(page.locator('#appNavPage')).toHaveText('Home');
+  await expect(page.locator('#appNavNotch .nav-tab.active')).toHaveCount(0);
 });
 
 test('Navbar: the Account avatar shows your initials and opens the Account menu under it; the cog opens Settings', async ({ page }) => {
@@ -3050,7 +2762,8 @@ test('Navbar on a phone: the island sits under the title, starts on Jobs, and sw
   await expect(page.locator('#tab-jobs')).not.toHaveClass(/active/);
   await page.locator('#tab-board').click();
   await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'home');
-  await expect(page.locator('#tab-home')).toHaveClass(/active/);
+  await expect(page.locator('#panel-home')).toHaveClass(/active/);
+  await expect(page.locator('#appNavNotch .nav-tab.active')).toHaveCount(0);
 });
 
 test('Navbar: Calendar and Reports controls sit in the top bar on wide screens and move back onto the page when narrow', async ({ page }) => {

@@ -169,16 +169,12 @@ import {
   handleJobAttachmentUpload, removeJobAttachment,
 } from './views/job-form';
 import {
-  getActiveTab, switchTabMorphed, homeWidgetGoTo, clearHomeTabMorphNames, switchTab, toggleJobRail, setMobileView,
-  applyHomeReflowTracks, toggleHomeWidgetExpand, buildHomeOverdueRows, buildHomeStalledRows, buildHomeStageSummary,
-  buildHomeTodayScheduleRows, buildHomeUpcomingScheduleRows, buildHomeGanttUnclosedRows, renderHomeGreeting,
-  getDismissedHomeWidgetAlerts,
-  isHomeWidgetAlertDismissed, dismissHomeWidgetAlert, renderHomeWorkflowMiniBoard,
-  renderHomeWorkflowExpandedBoard, buildHomeJobChatFeed,
-  renderHomeJobChatComposeOptions, renderHomeJobChat, postHomeJobChatComment,
-  updateHomeJobChatComposeState,
-  toggleHomeReplyBox, addHomeJobReply, handleHomeReplyKey, renderHomeDashboard,
+  getActiveTab, switchTabMorphed, switchTab, toggleJobRail, setMobileView,
+  buildHomeOverdueRows, buildHomeStalledRows, buildHomeStageSummary, renderHomeDashboard,
 } from './views/home';
+import {
+  toggleJobChat, renderJobChat, buildJobChatFeed, postJobChatComment, updateJobChatComposeState, toggleChatReplyBox, addChatReply,
+} from './views/job-chat';
 
 declare global {
   interface Window {
@@ -752,34 +748,20 @@ declare global {
     setMyChecklistStageAssignee: typeof setMyChecklistStageAssignee;
     getActiveTab: typeof getActiveTab;
     switchTabMorphed: typeof switchTabMorphed;
-    homeWidgetGoTo: typeof homeWidgetGoTo;
-    clearHomeTabMorphNames: typeof clearHomeTabMorphNames;
     switchTab: typeof switchTab;
     toggleJobRail: typeof toggleJobRail;
     setMobileView: typeof setMobileView;
-    applyHomeReflowTracks: typeof applyHomeReflowTracks;
-    toggleHomeWidgetExpand: typeof toggleHomeWidgetExpand;
     buildHomeOverdueRows: typeof buildHomeOverdueRows;
     buildHomeStalledRows: typeof buildHomeStalledRows;
     buildHomeStageSummary: typeof buildHomeStageSummary;
-    buildHomeTodayScheduleRows: typeof buildHomeTodayScheduleRows;
-    buildHomeUpcomingScheduleRows: typeof buildHomeUpcomingScheduleRows;
-    buildHomeGanttUnclosedRows: typeof buildHomeGanttUnclosedRows;
-    renderHomeGreeting: typeof renderHomeGreeting;
-    getDismissedHomeWidgetAlerts: typeof getDismissedHomeWidgetAlerts;
-    isHomeWidgetAlertDismissed: typeof isHomeWidgetAlertDismissed;
-    dismissHomeWidgetAlert: typeof dismissHomeWidgetAlert;
-    renderHomeWorkflowMiniBoard: typeof renderHomeWorkflowMiniBoard;
-    renderHomeWorkflowExpandedBoard: typeof renderHomeWorkflowExpandedBoard;
-    buildHomeJobChatFeed: typeof buildHomeJobChatFeed;
-    renderHomeJobChatComposeOptions: typeof renderHomeJobChatComposeOptions;
-    renderHomeJobChat: typeof renderHomeJobChat;
-    postHomeJobChatComment: typeof postHomeJobChatComment;
-    updateHomeJobChatComposeState: typeof updateHomeJobChatComposeState;
-    toggleHomeReplyBox: typeof toggleHomeReplyBox;
-    addHomeJobReply: typeof addHomeJobReply;
-    handleHomeReplyKey: typeof handleHomeReplyKey;
     renderHomeDashboard: typeof renderHomeDashboard;
+    toggleJobChat: typeof toggleJobChat;
+    renderJobChat: typeof renderJobChat;
+    buildJobChatFeed: typeof buildJobChatFeed;
+    postJobChatComment: typeof postJobChatComment;
+    updateJobChatComposeState: typeof updateJobChatComposeState;
+    toggleChatReplyBox: typeof toggleChatReplyBox;
+    addChatReply: typeof addChatReply;
   }
 }
 
@@ -1337,31 +1319,17 @@ window.setMyChecklistItemAssignee = setMyChecklistItemAssignee;
 window.setMyChecklistStageAssignee = setMyChecklistStageAssignee;
 window.getActiveTab = getActiveTab;
 window.switchTabMorphed = switchTabMorphed;
-window.homeWidgetGoTo = homeWidgetGoTo;
-window.clearHomeTabMorphNames = clearHomeTabMorphNames;
 window.switchTab = switchTab;
 window.toggleJobRail = toggleJobRail;
 window.setMobileView = setMobileView;
-window.applyHomeReflowTracks = applyHomeReflowTracks;
-window.toggleHomeWidgetExpand = toggleHomeWidgetExpand;
 window.buildHomeOverdueRows = buildHomeOverdueRows;
 window.buildHomeStalledRows = buildHomeStalledRows;
 window.buildHomeStageSummary = buildHomeStageSummary;
-window.buildHomeTodayScheduleRows = buildHomeTodayScheduleRows;
-window.buildHomeUpcomingScheduleRows = buildHomeUpcomingScheduleRows;
-window.buildHomeGanttUnclosedRows = buildHomeGanttUnclosedRows;
-window.renderHomeGreeting = renderHomeGreeting;
-window.getDismissedHomeWidgetAlerts = getDismissedHomeWidgetAlerts;
-window.isHomeWidgetAlertDismissed = isHomeWidgetAlertDismissed;
-window.dismissHomeWidgetAlert = dismissHomeWidgetAlert;
-window.renderHomeWorkflowMiniBoard = renderHomeWorkflowMiniBoard;
-window.renderHomeWorkflowExpandedBoard = renderHomeWorkflowExpandedBoard;
-window.buildHomeJobChatFeed = buildHomeJobChatFeed;
-window.renderHomeJobChatComposeOptions = renderHomeJobChatComposeOptions;
-window.renderHomeJobChat = renderHomeJobChat;
-window.postHomeJobChatComment = postHomeJobChatComment;
-window.updateHomeJobChatComposeState = updateHomeJobChatComposeState;
-window.toggleHomeReplyBox = toggleHomeReplyBox;
-window.addHomeJobReply = addHomeJobReply;
-window.handleHomeReplyKey = handleHomeReplyKey;
 window.renderHomeDashboard = renderHomeDashboard;
+window.toggleJobChat = toggleJobChat;
+window.renderJobChat = renderJobChat;
+window.buildJobChatFeed = buildJobChatFeed;
+window.postJobChatComment = postJobChatComment;
+window.updateJobChatComposeState = updateJobChatComposeState;
+window.toggleChatReplyBox = toggleChatReplyBox;
+window.addChatReply = addChatReply;

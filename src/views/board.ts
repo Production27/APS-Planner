@@ -91,7 +91,6 @@ declare global {
   function saveWorkflowItems(): void;
   function saveFieldOptions(): void;
   function renderCalendar(): void;
-  function renderHomeWorkflowExpandedBoard(): void;
   function renderJobCustomFieldsGrid(values: Record<string, unknown>): void;
   function renderJobTeamFieldsGrid(values: Record<string, unknown>): void;
   function collectJobCustomFieldValues(): Record<string, unknown>;
@@ -447,7 +446,6 @@ function moveCardToColumn(cardId: string, targetColumnId: string): void {
   }
   saveBoardCards();
   renderBoard();
-  if (homeExpandedWidgetId === 'board') renderHomeWorkflowExpandedBoard();
   showToast('Moved to "' + (targetCol ? targetCol.label : targetColumnId) + '"', 'success');
 }
 
@@ -945,14 +943,6 @@ function autoSaveCardForm(): void {
     if (isPanelActive('gantt')) renderGantt();
     if (isPanelActive('calendar')) renderCalendar();
   }
-  // renderBoard() only touches the real (possibly hidden) Board tab's own
-  // DOM — a card edited via the Home widget's own expanded-in-place Board
-  // (see renderHomeWorkflowExpandedBoard()) is a separate render of the
-  // same buildCardEl() cards, so without this the expanded view kept
-  // showing the pre-edit card until the user left Home and came back
-  // (Karl's report: "updated a card in the expanded view... didn't save"
-  // — it did save, just wasn't visible there yet).
-  if (homeExpandedWidgetId === 'board') renderHomeWorkflowExpandedBoard();
 }
 
 // Attached once at init, same reasoning as initJobFormAutosaveListeners:
@@ -991,7 +981,6 @@ function deleteCardFromModal(): void {
   saveBoardCards();
   deleteCardFromShared(activeProjectId, cardId);
   renderBoard();
-  if (homeExpandedWidgetId === 'board') renderHomeWorkflowExpandedBoard();
   closeCardModal();
   showToast('Card deleted', 'info');
 }
@@ -1377,15 +1366,10 @@ function renderBoard(): void {
   }
 }
 
-// Still imperative, unchanged — this is home.ts's own
-// renderHomeWorkflowExpandedBoard() reusing the pre-Preact card-building
-// logic to append real card elements into ITS OWN plain innerHTML-rebuilt
-// container (a totally separate concern from the real Board tab's
-// col-body-<id>, which is now Preact's — see buildCardProps() below).
-// Kept as its own separate function rather than unified with
-// buildCardProps() (e.g. via a throwaway Preact root per call) to keep
-// this piece scoped to the real Board tab; Home's own mini-board widget
-// converting to Preact is its own separate, not-yet-investigated piece.
+// Still imperative, unchanged: the pre-Preact card-building logic, which
+// Home's old expanded-in-place Board widget used (that widget is gone;
+// Karl 2026-12-14). The real Board tab's col-body-<id> is Preact's — see
+// buildCardProps() below. Kept because its tests pin the badges' rules.
 function buildCardEl(card: BoardCard, stalledFloors?: Record<string, number>): HTMLElement {
   const el = document.createElement('div');
   const hasOverride = !!(card.manualColumn && card.manualColumnUntil && Date.now() < card.manualColumnUntil);
@@ -1896,7 +1880,6 @@ function reconnectCard(cardId: string, event?: Event): void {
   saveBoardCards();
   logActivity('reconnected "' + card.title + '" to the schedule');
   renderBoard();
-  if (homeExpandedWidgetId === 'board') renderHomeWorkflowExpandedBoard();
   showToast('Card reconnected to schedule', 'success');
 }
 

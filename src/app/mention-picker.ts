@@ -1,11 +1,11 @@
 // @mention picker for the comment boxes (roadmap A4): typing @ in a job
-// comment, a reply, or Home's Job Chat box lists teammates; picking one
+// comment, a reply, or Job Chat's message box lists teammates; picking one
 // writes "@Their Name ". The mentioned person gets a notification
 // (mentionsMe() in src/app/notifications.ts looks for exactly that text).
 import { ensureUserRosterLoaded } from './user-roster';
 import { escapeHtml } from '../utils/html';
 
-const FIELDS = '#newJobCommentText, #homeJobChatInput, textarea[id^="reply-ta-"]';
+const FIELDS = '#newJobCommentText, #jobChatInput, textarea[id^="reply-ta-"]';
 const MAX = 6;
 
 let box: HTMLUListElement | null = null;

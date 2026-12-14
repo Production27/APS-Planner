@@ -49,6 +49,7 @@ const SCREENS = {
   'calendar event dialog': () => { switchTabMorphed('calendar'); openAddCalendarEvent('2026-09-24'); },
   'tour prompt': () => { switchTabMorphed('home'); tutorialNotifShow(); },
   'board column menu': () => { switchTabMorphed('board'); document.querySelector('.board-col-settings-btn').click(); },
+  'job chat': () => { switchTabMorphed('home'); toggleJobChat(); },
 };
 
 for (const dark of [false, true]) {

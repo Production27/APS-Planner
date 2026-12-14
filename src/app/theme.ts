@@ -34,7 +34,7 @@ export function toggleDarkMode(): void {
 // ===== THEME COLOR =====
 // .app-header is display:none (see its own rule), so this picker drives
 // --primary/--primary-light instead — what buttons, active tabs, badges,
-// and the Home banner actually render from. A single picked color
+// and the header actually render from. A single picked color
 // becomes --primary-light (what most of those render as flat); --primary
 // (the darker anchor
 // gradients pair it with) is derived via darkenColor() rather than

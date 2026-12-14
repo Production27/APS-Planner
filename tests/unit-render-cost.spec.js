@@ -3,7 +3,7 @@ const { APP_URL, seedSession } = require('./helpers');
 
 // A7 steps 3-4: the batched local copy in IndexedDB (saveProjects /
 // flushProjectsToLocalCache in src/app/project.ts, src/app/local-store.ts),
-// the Home Job Chat page size, the validated lookup indexes behind
+// the Job Chat page size, the validated lookup indexes behind
 // findJob()/getPhaseCard() (src/core/models.ts) and the shared date
 // formatter (src/utils/date.ts).
 
@@ -138,21 +138,20 @@ test('a localStorage copy too big to fit on page close is dropped instead of bre
   await expect.poll(async () => (await idbGet(page)).text.includes('Too Big')).toBe(true);
 });
 
-test('Home Job Chat shows the newest 100 messages, with a button for older ones', async ({ page }) => {
+test('Job Chat shows the newest 100 messages, with a button for older ones', async ({ page }) => {
   await open(page);
   // Every other job's comments are cleared so the feed holds exactly these 130.
   await page.evaluate(() => {
     jobs.forEach((j) => { j.comments = []; });
     const job = jobs.find((j) => !j.archived && isJobVisibleToMe(j));
     job.comments = Array.from({ length: 130 }, (_, i) => ({ id: 'feed-' + i, author: 'A', text: 'Message ' + i, when: Date.now() - i * 60000, replies: [] }));
-    switchTab('home');
-    renderHomeDashboard();
+    toggleJobChat();
   });
-  const items = page.locator('#homeJobChatList .job-comment-item');
+  const items = page.locator('#jobChatList .job-comment-item');
   await expect(items).toHaveCount(100);
-  await expect(page.locator('#homeJobChatList')).toContainText('Message 0');
-  await expect(page.locator('#homeJobChatList')).not.toContainText('Message 129');
-  const more = page.locator('#homeJobChatList .job-chat-show-older');
+  await expect(page.locator('#jobChatList')).toContainText('Message 0');
+  await expect(page.locator('#jobChatList')).not.toContainText('Message 129');
+  const more = page.locator('#jobChatList .job-chat-show-older');
   await expect(more).toHaveText('Show older messages (30)');
   await more.click();
   await expect(items).toHaveCount(130);

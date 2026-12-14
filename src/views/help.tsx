@@ -61,14 +61,26 @@ const SECTIONS: Section[] = [
     ),
   },
   {
+    id: 'chat',
+    title: 'Job Chat',
+    body: () => (
+      <ul>
+        <li>The speech bubble under the <b>☰</b> opens Job Chat along the left edge, in place of the jobs list. Press it again to close it.</li>
+        <li>Every message on every job you can see, newest first.</li>
+        <li>Pick a job, type your message and press Enter or <b>Post</b> (if your role allows it).</li>
+        <li>Click a job's name on a message to open that job.</li>
+      </ul>
+    ),
+  },
+  {
     id: 'home',
     title: 'Home',
     body: () => (
       <ul>
-        <li>Your day at a glance: your open checklist items, the Board summary, Job Chat, the calendar and today's schedule.</li>
-        <li>Click a widget's title to go to its full page.</li>
-        <li>The expand button in a widget's corner makes it bigger without leaving Home.</li>
-        <li><b>Job Chat</b> lets you pick a job and message the team about it.</li>
+        <li>The <b>TeamSync</b> name at the top left always brings you back to Home.</li>
+        <li>Home shows the path of a job: each step from bid to billing, in order, with the jobs in that step now.</li>
+        <li>A bar shows how far a job is. A red <b>late</b> mark shows one that is behind.</li>
+        <li>Click a step to open its page. Click a job to open its card.</li>
       </ul>
     ),
   },
@@ -207,7 +219,7 @@ const SECTIONS: Section[] = [
 
 // The section that opens first for each page (tab ids from switchTab()).
 const SECTION_FOR_TAB: Record<string, string> = {
-  home: 'home', checklist: 'checklist', calendar: 'calendar', gantt: 'gantt', board: 'board', reports: 'reports', jobs: 'jobs',
+  home: 'home', checklist: 'checklist', calendar: 'calendar', gantt: 'gantt', board: 'board', reports: 'reports', jobs: 'jobs', jobchat: 'chat',
 };
 
 function HelpPanel({ openId, onClose, onTour }: { openId: string; onClose: () => void; onTour: () => void }) {
@@ -253,7 +265,8 @@ export function closeHelp(returnFocus?: boolean): void {
 export function openHelp(sectionId?: string): void {
   const p = panel();
   const w = window as unknown as { getActiveTab?: () => string };
-  const tab = document.body.dataset.mobileView === 'jobs' ? 'jobs' : (w.getActiveTab ? w.getActiveTab() : 'home');
+  const mobile = document.body.dataset.mobileView;
+  const tab = mobile === 'jobs' || mobile === 'jobchat' ? mobile : document.body.classList.contains('job-chat-open') ? 'jobchat' : (w.getActiveTab ? w.getActiveTab() : 'home');
   const openId = sectionId || SECTION_FOR_TAB[tab] || 'start';
   // Rendered fresh on each open so the Gantt key's stage colors match the
   // Board right now. Cleared first so each <details> takes its new open state.

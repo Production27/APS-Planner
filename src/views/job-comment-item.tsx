@@ -3,26 +3,22 @@ import { splitViaClaude } from '../utils/via-claude';
 
 // One comment thread (a job comment + its replies) — shared by two
 // consumers with the identical visual/interaction shape, just one field
-// apart: Home dashboard's cross-job Job Chat feed (#homeJobChatList, see
-// renderHomeJobChat() in home.ts) and the Job Manager drawer's own
+// apart: the cross-job Job Chat feed in the left rail (#jobChatList, see
+// renderJobChat() in job-chat.ts) and the Job Manager drawer's own
 // per-job comments panel (#jobCommentsList, see renderJobComments() in
 // job-comments.ts). Both are static, empty elements from index.html
 // exclusively written to by their own render function and nothing else,
 // same "safe to hand over directly, no wrapper needed" case as Calendar's
 // hourly grid (see calendar-hourgrid.tsx's own comment).
 //
-// The one difference: Home's feed spans every visible job, so each item
+// The one difference: Job Chat's feed spans every visible job, so each item
 // needs a "which job" bubble (jobName/jobColor/onOpenJob); the drawer is
 // already scoped to one job, so it omits all three — the bubble just
 // isn't rendered when jobName is undefined, rather than this being two
-// near-duplicate components. Genuinely the same UI two different contexts
-// happen to need, unlike Calendar/Board's own duplicate mini-widgets
-// (home-calendar.tsx/home-board-expanded.tsx), which stayed deliberately
-// separate because THEIR duplication was specialized rendering logic, not
-// just a reused visual shape.
+// near-duplicate components.
 //
-// A reply row's open/closed state (toggleHomeReplyBox()/toggleReplyBox(),
-// still in home.ts/job-comments.ts, unchanged) is a classList/style.display
+// A reply row's open/closed state (toggleChatReplyBox()/toggleReplyBox(),
+// in job-chat.ts/job-comments.ts) is a classList/style.display
 // toggle entirely outside this component's own props, same as Board's
 // settings dropdown (see board-column-chrome.tsx's own comment) — Preact
 // only ever rewrites a prop whose declared value actually changed, and
@@ -129,7 +125,7 @@ function JobChatItem(p: JobChatItemProps) {
 }
 
 // olderCount/onShowOlder: the feed can be capped to the newest N (see
-// Home's HOME_JOB_CHAT_PAGE); older messages load on request.
+// Job Chat's PAGE in job-chat.ts); older messages load on request.
 function JobChatList({ items, olderCount, onShowOlder }: { items: JobChatItemProps[]; olderCount?: number; onShowOlder?: () => void }) {
   if (!items.length) return <div class="job-comments-empty">No comments yet.</div>;
   return (

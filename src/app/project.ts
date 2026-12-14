@@ -22,6 +22,7 @@ import { renderBoard, closeCardModal } from '../views/board';
 import { renderJobList, updateJobCount } from '../views/job-list';
 import { renderMyChecklist } from '../views/checklist';
 import { renderHomeDashboard } from '../views/home';
+import { renderJobChatIfShown } from '../views/job-chat';
 import { cancelEdit } from '../views/job-form';
 import { applyThemeColor, applyProjectBgVisual, getSavedThemeColor, normalizeThemeColor, DEFAULT_THEME_COLOR } from './theme';
 import { ensureCardIds, ensureJobTasksMatchColumns, ensureJobHasCards, migrateOrphanedCards, ensureJobAndTaskIds } from '../core/jobs';
@@ -533,6 +534,7 @@ export function renderAll(): void {
   renderCalendar();
   renderMyChecklist();
   renderHomeDashboard();
+  renderJobChatIfShown();
   renderReportsIfActive();
   refreshStagePages();
   updateProjectToggle();
@@ -596,17 +598,17 @@ export function applyPermissionGating(): void {
       (el as HTMLElement).style.display = 'none';
     });
   }
-  // Home Job Chat's Post button: the generic data-min-tier sweep above
+  // Job Chat's Post button: the generic data-min-tier sweep above
   // already re-enables it on every render for anyone with commenter+
-  // tier, which would silently undo updateHomeJobChatComposeState()'s
+  // tier, which would silently undo updateJobChatComposeState()'s
   // "no job picked yet" disable the moment any render ran afterward
   // (renderAll()'s own trailing applyPermissionGating() call included).
   // Re-asserted here instead, since this function is the one thing
   // guaranteed to run last after any re-render (see its own comment up
   // top) — only ever adds the disable, never removes one the tier check
   // above already decided.
-  const jobChatPostBtn = document.getElementById('homeJobChatPostBtn') as HTMLButtonElement | null;
-  const jobChatPicker = document.getElementById('homeJobChatJobPicker') as HTMLSelectElement | null;
+  const jobChatPostBtn = document.getElementById('jobChatPostBtn') as HTMLButtonElement | null;
+  const jobChatPicker = document.getElementById('jobChatJobPicker') as HTMLSelectElement | null;
   if (jobChatPostBtn && jobChatPicker && !jobChatPostBtn.disabled && !jobChatPicker.value) {
     jobChatPostBtn.disabled = true;
   }

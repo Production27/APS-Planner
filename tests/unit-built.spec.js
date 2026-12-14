@@ -101,6 +101,6 @@ test('built tab on a phone: the page opens from the top bar and nothing runs off
 
 test('built tab: stays hidden when no job has panels', async ({ page }) => {
   await setup(page, null);
-  await expect(page.locator('#tab-home')).toBeVisible();
+  await expect(page.locator('#panel-home')).toHaveClass(/active/);
   await expect(page.locator('#tab-built')).toBeHidden();
 });

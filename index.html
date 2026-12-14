@@ -235,14 +235,18 @@
   .nav-tab:hover:not(.active) { background: var(--chrome-hover); }
   .nav-tab.active { background: var(--nav-active); }
   .nav-tab:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 1px; }
-  #tab-jobs { display: none; }
-  /* The APS layer (src/app/areas.ts): only the picked area's pages show in the tab strip. */
-  body[data-area="sched"] #appNavNotch .nav-tab:not([data-area="sched"]),
-  body[data-area="design"] #appNavNotch .nav-tab:not([data-area="design"]),
-  body[data-area="cut"] #appNavNotch .nav-tab:not([data-area="cut"]),
-  body[data-area="panel"] #appNavNotch .nav-tab:not([data-area="panel"]),
-  body[data-area="deliver"] #appNavNotch .nav-tab:not([data-area="deliver"]),
-  body[data-area="lumber"] #appNavNotch .nav-tab:not([data-area="lumber"]) { display: none !important; }
+  #tab-jobs, #tab-jobchat { display: none; }
+  /* The APS layer (src/app/areas.ts): only the picked area's pages show in the tab strip. Jobs and
+     Job Chat (phones only) belong to no area. On Home no area is picked: no page shows, unless the
+     project has only Scheduling (no area buttons), when Scheduling's pages stay the way to them. */
+  body[data-area="sched"] #appNavNotch .nav-tab[data-area]:not([data-area="sched"]),
+  body[data-area="design"] #appNavNotch .nav-tab[data-area]:not([data-area="design"]),
+  body[data-area="cut"] #appNavNotch .nav-tab[data-area]:not([data-area="cut"]),
+  body[data-area="panel"] #appNavNotch .nav-tab[data-area]:not([data-area="panel"]),
+  body[data-area="deliver"] #appNavNotch .nav-tab[data-area]:not([data-area="deliver"]),
+  body[data-area="lumber"] #appNavNotch .nav-tab[data-area]:not([data-area="lumber"]),
+  body.has-areas[data-area="home"] #appNavNotch .nav-tab[data-area],
+  body:not(.has-areas)[data-area="home"] #appNavNotch .nav-tab[data-area]:not([data-area="sched"]) { display: none !important; }
   /* The areas: a strip on phones (only when there is more than one), across the header on wider screens. */
   .area-rail { display: none; }
   .area-btn[hidden] { display: none !important; }
@@ -490,91 +494,6 @@
 
   .tab-panel { display: none; height: 100%; overflow: hidden; }
     .tab-panel.active { display: block; }
-
-  /* Morph transition for homeWidgetGoTo()/switchTabMorphed() — the
-     browser's View Transitions API screenshots the page before/after
-     switchTab() runs inside document.startViewTransition() and
-     cross-fades between them by default. Root here only ever covers
-     whatever's LEFT once the sidebar and the hero widget/panel (both
-     below) are pulled into their own named layers — Home's greeting
-     banner/stats/other widgets on the way out (root-old), essentially
-     nothing on the way in (root-new — the destination tab's entire
-     visible content IS the hero, not root).
-     OLD stays fully visible the whole time rather than fading — Karl's
-     own report: fading root out made Home look like it disappeared
-     first and the new panel arrived after, instead of the panel
-     visibly expanding OVER a Home page that was still sitting right
-     there. The hero group already paints above root by default (it's a
-     later sibling in the view-transition pseudo-tree), so leaving OLD
-     alone is what actually produces "growing window over the
-     homepage" — Home stays put and simply gets covered by the hero's
-     own growing rect, same as a real window opening over a desktop.
-     NEW can't ALSO just hold at opacity:1 the same way, though, even
-     though it's "empty" — ::view-transition-new paints ABOVE old, so a
-     new snapshot sitting at opacity:1 for the full duration is a fully
-     opaque (if content-less) rectangle permanently blanking OLD out
-     from frame one, which is worse than fading — nothing of Home would
-     ever show. Held invisible until right before the pseudo-element
-     tree tears down instead, then ramped up fast so the handoff to the
-     real (already-correct) DOM underneath doesn't visibly pop. */
-  ::view-transition-old(root) { animation: aps-root-stay 0.38s linear both; }
-  ::view-transition-new(root) { animation: aps-root-reveal-late 0.38s linear both; }
-  @keyframes aps-root-stay { from, to { opacity: 1; } }
-  @keyframes aps-root-reveal-late { 0%, 85% { opacity: 0; } 100% { opacity: 1; } }
-
-  /* Kept in its own named layer so it's pulled OUT of the root capture
-     — without this it would still cross-fade/scale right along with
-     root the way it used to (Karl's own report: "the jobs sidebar
-     changes... I don't want it to look like it's part of the
-     transition"), even though nothing about the sidebar itself actually
-     changes across a Home <-> tab switch. A REAL animation that just
-     holds opacity:1 throughout, not animation:none — a pseudo-element
-     with no animation at all never fires a defined end, and Chrome
-     leaves that one snapshot's old/new pair stuck on screen forever
-     instead of tearing it down when the rest of the transition finishes
-     (confirmed: the real DOM/.active state updates correctly the whole
-     time, only the rendered pixels got stuck — a pure paint leftover,
-     not a logic bug). Same duration as the hero group so nothing here
-     finishes earlier or later than everything else. */
-  .manager-sidebar { view-transition-name: aps-sidebar; }
-  ::view-transition-old(aps-sidebar), ::view-transition-new(aps-sidebar) {
-    animation: aps-sidebar-hold 0.38s linear both;
-  }
-  @keyframes aps-sidebar-hold { from, to { opacity: 1; } }
-
-  /* Shared-element half of the same transition — see switchTabMorphed()
-     in the script below, which is what actually assigns/clears this name
-     on whichever Home widget or tab-panel is the "hero" for a given Home
-     <-> tab switch (My Open Items <-> Checklist, Overdue & Due Soon <->
-     Calendar, Workflow Summary <-> Board, Today's Schedule <-> Gantt).
-     An element carrying this name is pulled OUT of the root capture
-     above into its own layer, so it grows/shrinks between the widget's
-     on-screen rect and the full panel instead of just cross-fading in
-     place with everything else. Only one duration/easing needed (not
-     separate forward/reverse ones) since the browser interpolates
-     between whatever the "old" and "new" rects actually are each time,
-     symmetric either direction. */
-  ::view-transition-group(aps-home-tab-morph) {
-    animation-duration: 0.38s;
-    animation-timing-function: cubic-bezier(.4,0,.2,1);
-  }
-  /* The browser's own default here is a cross-fade between the old
-     (small, widget-shaped) and new (full panel) snapshots — even
-     staggered (a brief version of this used to fade old out a little
-     before fading new in), any blending between two images that look
-     nothing alike still reads as "a fade," not as the actual page
-     getting bigger. A hard cut instead — old fully visible, then
-     instantly gone; new fully invisible, then instantly there — exactly
-     at the halfway point of the container's own continuous grow/shrink
-     (the group animation just above keeps running the whole time,
-     unaffected by this). With no blending to see, the only thing left
-     to watch IS the container resizing, which is what makes it read as
-     one continuous piece of content getting bigger instead of one page
-     fading as another arrives. */
-  ::view-transition-old(aps-home-tab-morph) { animation: aps-hero-swap-out 0.38s linear both; }
-  ::view-transition-new(aps-home-tab-morph) { animation: aps-hero-swap-in 0.38s linear both; }
-  @keyframes aps-hero-swap-out { 0%, 50% { opacity: 1; } 50.01%, 100% { opacity: 0; } }
-  @keyframes aps-hero-swap-in { 0%, 50% { opacity: 0; } 50.01%, 100% { opacity: 1; } }
 
   /* ===== CALENDAR TAB ===== */
   .calendar-wrapper { height: 100%; display: flex; flex-direction: column; padding: var(--s-4) var(--s-5); overflow: hidden; }
@@ -1596,8 +1515,7 @@
   .form-group input:focus, .form-group textarea:focus, .form-group select:focus { border-color: var(--primary-light); box-shadow: 0 0 0 3px rgba(57,73,171,0.1); }
   /* Keyboard-only focus ring (mouse clicks don't trigger :focus-visible) —
      until now only form fields had any focus treatment at all; buttons,
-     links, and anything given an explicit tabindex (see the Home widget
-     headers below) had none. Additive, not a replacement for the
+     links, and anything given an explicit tabindex had none. Additive, not a replacement for the
      form-field rule above. */
   button:focus-visible, .btn:focus-visible, a:focus-visible, [tabindex]:focus-visible {
     outline: 2px solid var(--primary-light); outline-offset: 2px; border-radius: 6px;
@@ -2235,7 +2153,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   /* Falls back to var(--text) — the old flat color — only if some future
      card-building path forgets to set --bct-light (both current ones do:
      board-card.tsx's Preact card and board.ts's older imperative
-     buildCardEl(), used by Home's board widgets — see
+     buildCardEl() — see
      BoardCardProps.titleColorLight's own comment). */
   /* Real <button> for keyboard/screen readers, styled as the title text. */
   button.board-card-title { display: block; background: none; border: 0; padding: 0; font-family: inherit; text-align: left; width: 100%; cursor: pointer; }
@@ -2417,8 +2335,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   }
   .my-checklist-empty svg { flex: none; opacity: 0.45; }
   .my-checklist-empty-caption { font-size: var(--t-sm); color: var(--text-light); }
-  /* The list's own card — matches .home-widget's recipe so this page
-     reads as part of the same app as Home/Board instead of a bare list
+  /* The list's own card — the same card recipe as the Today pages, so this page
+     reads as part of the same app as Board instead of a bare list
      floating on the page background. */
   .my-checklist-card {
     background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
@@ -2437,154 +2355,77 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   }
   .my-checklist-group-header:first-child { padding-top: var(--s-1); }
 
-  /* ===== HOME TAB ===== */
-  /* Personal dashboard — the default landing tab (see the static
-     "active" class on #panel-home; there's no per-user preference for
-     this, it's just always Home; the navbar's Home tab, or clicking
-     the active tab again, gets back here). A greeting banner, then five widgets (Checklist/Calendar
-     stacked left, Board/Gantt stacked right, Job Chat spanning the
-     center column — see .home-widget-center's own comment); each piece
-     is just an innerHTML target renderHomeDashboard() fills in — see
-     the "HOME DASHBOARD" JS
-     section for the data side. Palette reuses the app's own tokens
-     throughout (--primary/--danger/--warning/--success etc.) rather than
-     inventing a new one, so it reads as part of this app, not a bolted-on
-     widget skin. */
-  .home-wrapper { height: 100%; overflow-y: auto; padding: var(--s-5) var(--s-6) var(--s-7); display: flex; flex-direction: column; }
-  .home-greeting-banner {
-    background: linear-gradient(135deg, var(--primary), var(--primary-light));
-    color: #fff; border-radius: var(--radius); padding: var(--s-5) var(--s-6); margin-bottom: var(--s-4); box-shadow: var(--shadow);
+  /* ===== HOME: THE PATH OF A JOB (src/app/home-path.ts) =====
+     Karl, 2026-12-14 ("A, the path of a job"): the steps a job goes through, numbered, each with
+     its icon, name, a few words, who owns it and the jobs in it now. One row, left to right, with
+     an arrow between steps when there is room (about 1080px of page); under that the steps stack
+     top to bottom with the arrow pointing down (a phone, or the Jobs rail open on a laptop). The
+     steps sit straight on the chrome, like the job rail. */
+  #homePathBody { container: hp / inline-size; padding: var(--s-5) var(--s-6) var(--s-7); }
+  .hp-path { list-style: none; margin: 0 auto; padding: 0; max-width: 1800px; display: flex; flex-direction: column; gap: 30px; }
+  .hp-step {
+    position: relative; min-width: 0; display: flex; gap: 18px;
+    background: var(--card); border: 1px solid transparent; border-radius: 16px; padding: 14px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 2px 8px rgba(0,0,0,0.05);
   }
-  .home-greeting-text { font-size: var(--t-xl); font-weight: 700; }
-  /* The shop areas' tiles under the greeting (src/app/home-areas.ts): icon, area, one short line.
-     They share a row and wrap; two to a row on a phone. */
-  .home-areas { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-bottom: var(--s-4); flex-shrink: 0; }
-  .home-areas[hidden] { display: none; }
-  .home-area {
-    flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: var(--s-2-5); padding: 10px 14px;
-    background: var(--card); border: 1px solid transparent; border-radius: 14px; cursor: pointer; text-align: left;
-    font: inherit; color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 2px 8px rgba(0,0,0,0.05); transition: box-shadow .15s, transform .15s;
+  body.dark-mode .hp-step { border-color: var(--border); }
+  /* the arrow to the next step: a line and a head, pointing down while the steps are stacked */
+  .hp-step:not(:last-child)::before { content: ""; position: absolute; left: 27px; top: 100%; width: 2px; height: 22px; background: var(--text-light); }
+  .hp-step:not(:last-child)::after { content: ""; position: absolute; left: 22px; top: calc(100% + 21px); border: 6px solid transparent; border-top: 8px solid var(--text-light); border-bottom: 0; }
+  .hp-side { flex: 0 0 210px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .hp-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .hp-head {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin: 0; padding: 0;
+    border: 0; border-radius: 10px; background: transparent; font: inherit; color: var(--text); text-align: left; cursor: pointer;
   }
-  .home-area:hover { box-shadow: 0 2px 4px rgba(0,0,0,0.08), 0 8px 24px rgba(0,0,0,0.10); transform: translateY(-1px); }
-  .home-area:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
-  body.dark-mode .home-area { border-color: var(--border); }
-  .home-area-icon { display: inline-flex; flex-shrink: 0; }
-  .home-area-icon svg { width: 22px; height: 22px; }
-  .home-area-text { min-width: 0; display: flex; flex-direction: column; }
-  .home-area-text b { font-size: var(--t-base); font-weight: 700; }
-  .home-area-text span { font-size: var(--t-base); color: var(--text-light); }
-  @media (max-width: 480px) { .home-areas { gap: var(--s-2); } .home-area { flex-basis: 100%; padding: 8px 12px; } }
-  .home-greeting-date { font-size: var(--t-base); opacity: 0.85; margin-top: var(--s-0-5); }
-  /* Three columns, not two — Job Chat (.home-widget-center below) takes
-     the middle one as a tall span across both rows, so it sits BETWEEN
-     the other four vertically (two stacked on its left, two stacked on
-     its right), not as a horizontal band splitting the two rows. Giving
-     it explicit placement (column 2, spanning both rows) is also what
-     makes the other four still land correctly without needing their own
-     explicit placement at all: CSS Grid reserves an explicitly-placed
-     item's cells FIRST, then auto-flows the rest of the DOM in row-major
-     order around whatever's left — column 1 fills row 1 then row 2, same
-     for column 3, automatically producing the two-stacked-per-side
-     layout from plain DOM order (My Open Items, Overdue & Due Soon, Job
-     Chat, Workflow Summary, Today's Schedule). */
-  /* 0.8fr center column — Job Chat a little narrower than the other two
-     (Karl's own call) — and grid-template-rows on the two-row desktop
-     layout (see the min-width:901px block below) is what makes the whole
-     grid stretch to fill leftover vertical space in .home-wrapper
-     (flex:1 there) instead of shrink-wrapping to content and leaving a
-     dead gap underneath once the stat row above this was removed —
-     .home-widget's own row height then comes from its GRID CELL, not its
-     content, with .home-widget-body's flex:1 (see its own rule) filling
-     whatever's left inside each card after the header/alert. */
-  /* Single row of 3 columns now (left group | Job Chat | right group) —
-     each group is its OWN nested 2-row grid (.home-grid-left/-right,
-     further down) rather than Checklist/Board/Calendar/Gantt being 4
-     direct auto-placed items of one shared 2-row grid. That split is
-     what lets each side's row proportions move independently — see
-     applyHomeReflowTracks()'s own comment for why a shared row list
-     caused Karl-reported side effects (Calendar/Gantt ending up
-     lopsided just because Board, a different column, was expanding). */
-  .home-grid { display: grid; grid-template-columns: 1fr 0.8fr 1fr; gap: var(--s-4); transition: grid-template-columns .45s cubic-bezier(.22,.61,.36,1); }
-  @media (prefers-reduced-motion: reduce) { .home-grid, .home-grid-left, .home-grid-right { transition: none; } }
-  /* Suppressed for the duration of a live window resize (see the
-     'resize' listener below) — the .45s transition exists for the
-     deliberate expand/collapse toggle; applying it to every resize-driven
-     pixel-column recompute too meant a window drag kept restarting a
-     brand-new .45s animation toward a moving target every tick instead of
-     tracking the cursor, which read as laggy/rubber-banding rather than
-     smooth (Karl: "doesn't move very smoothly when the window expands and
-     contracts"). */
-  .home-grid.is-resizing-live,
-  .home-grid.is-resizing-live .home-grid-left,
-  .home-grid.is-resizing-live .home-grid-right { transition: none; }
-  /* Used only while the Activity Log sidebar is opening/closing (see
-     toggleActivitySidebar()) — its own width transition is .25s, but this
-     grid's default .45s cubic-bezier is tuned for the widget-expand
-     toggle. Starting both together still isn't enough: the grid's own
-     animation kept visibly trickling for ~150ms AFTER the sidebar had
-     already finished sliding (measured directly, frame by frame) — read
-     as sluggish/laggy (Karl: "still slow") even though both started at
-     the same instant. Matching this transition's duration/easing to the
-     sidebar's own for the length of that one interaction makes them
-     finish together instead of one trailing the other. */
-  .home-grid.sidebar-sync { transition: grid-template-columns .25s ease; }
-  /* Same idea for the Jobs rail (toggleJobRail()), whose width slides in .15s. */
-  .home-grid.rail-sync { transition: grid-template-columns .3s ease; }
-  /* One widget can be "expanded in place" (see toggleHomeWidgetExpand()) —
-     its own grid row/column grows via an inline style JS sets on
-     .home-grid/.home-grid-left/.home-grid-right (HOME_REFLOW_TRACK),
-     everyone else just gets smaller, nobody leaves the grid. Desktop-only
-     (>900px) — see .home-widget-expand-btn's own media-query hide below;
-     below that the grid is already a single stacked column where "expand
-     and shove siblings aside" doesn't mean anything. */
-  .home-widget-expand-btn {
-    appearance: none; border: none; background: none; color: var(--text-light); cursor: pointer;
-    width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
-    flex-shrink: 0; margin-left: auto; transition: background .15s, color .15s;
+  .hp-head:hover .hp-name { text-decoration: underline; }
+  .hp-head:focus-visible, .hp-chip:focus-visible, .hp-more:focus-visible, .hp-also:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+  .hp-top { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+  .hp-num {
+    width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
+    background: var(--primary-light); color: #fff; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums;
   }
-  .home-widget-expand-btn:hover { background: rgba(0,0,0,0.06); color: var(--text); }
-  body.dark-mode .home-widget-expand-btn:hover { background: rgba(139,157,245,0.18); color: var(--primary-ondark); }
-  .home-widget.is-expanded .home-widget-expand-btn { color: var(--primary-light); transform: rotate(180deg); }
-  body.dark-mode .home-widget.is-expanded .home-widget-expand-btn { color: var(--primary-ondark); }
-  .home-widget.is-expanded { box-shadow: var(--shadow-hover); }
-  .home-widget.is-expanded .job-chat-feed { max-height: none; }
-  /* Job Chat collapses to a thin icon+expand-button strip whenever a
-     CORNER widget (not itself) is the one expanded — see
-     applyHomeReflowTracks()'s own fixed-52px column for it in that
-     case. Not just "smaller," genuinely closed: no compose bar, no
-     feed, nothing to scroll — Karl's own ask, since a 0.55fr share was
-     still wide enough to half-render a compose row no one could use at
-     that width anyway. */
-  .home-widget.is-collapsed-thin .home-widget-body { display: none; }
-  .home-widget.is-collapsed-thin .home-widget-jobchat-label { display: none; }
-  .home-widget.is-collapsed-thin .home-widget-header {
-    flex-direction: column; padding: var(--s-2-5) var(--s-1); gap: var(--s-1-5);
+  .hp-icon { display: inline-flex; }
+  .hp-icon svg { width: 38px; height: 38px; display: block; }
+  .hp-plain-icon { color: var(--primary-light); }
+  .hp-name { font-size: 21px; font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
+  .hp-what { font-size: 13.5px; color: var(--text-light); line-height: 1.3; }
+  .hp-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 9px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-light); }
+  .hp-count b { font-size: 20px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; margin-right: 2px; }
+  .hp-who { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; min-width: 0; }
+  .hp-who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hp-jobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+  .hp-chip {
+    display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; margin: 0; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--bg); font: inherit; color: var(--text); text-align: left; cursor: pointer;
   }
-  .home-widget.is-collapsed-thin .home-widget-expand-btn { margin-left: 0; }
-  @media (max-width: 900px) { .home-widget-expand-btn { display: none; } }
-  @media (min-width: 901px) {
-    .home-grid { flex: 1; min-height: 0; }
+  .hp-chip:hover { border-color: var(--primary-light); }
+  .hp-chip-name { font-size: 13.5px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+  .hp-chip-line { display: flex; align-items: center; gap: 6px; min-height: 16px; }
+  .hp-meter { flex: 1; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+  .hp-meter i { display: block; height: 100%; border-radius: 3px; background: var(--meter); }
+  .hp-pct { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hp-day { font-size: 12.5px; font-weight: 600; color: var(--text-light); }
+  .hp-late { margin-left: auto; padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 16px; color: var(--danger-text); }
+  .hp-more, .hp-also { margin: 0; padding: 4px 2px; border: 0; background: transparent; font: inherit; cursor: pointer; }
+  .hp-more { align-self: flex-start; font-size: 13.5px; font-weight: 700; color: var(--primary-light); }
+  body.dark-mode .hp-more { color: var(--primary-ondark); }
+  .hp-more:hover, .hp-also:hover { text-decoration: underline; }
+  .hp-also { display: block; margin: 22px auto 0; font-size: 14px; color: var(--text-light); text-align: center; }
+  /* A phone (or anything narrower): each step's header over its jobs. */
+  @container hp (max-width: 620px) {
+    .hp-step { flex-direction: column; gap: 10px; }
+    .hp-side { flex-basis: auto; }
+    .hp-jobs { grid-template-columns: minmax(0, 1fr); }
   }
-  .home-grid-left, .home-grid-right {
-    display: grid; grid-template-rows: 1fr 1fr; gap: var(--s-4); min-height: 0;
-    transition: grid-template-rows .45s cubic-bezier(.22,.61,.36,1);
-  }
-  @media (max-width: 900px) {
-    /* .home-grid becomes a plain 3-item flex column (left group, Job
-       Chat, right group) instead of a CSS grid — order:1 on Job Chat
-       (below) needs to move an actual flex/grid ITEM, and each group
-       staying a real container (not display:contents-unwrapped) is what
-       keeps that reliable; order silently failed to reorder past a
-       display:contents boundary the one time this was tried that way. */
-    .home-grid { display: flex; flex-direction: column; gap: var(--s-4); }
-    /* Each group drops its desktop 1fr/1fr row split for a plain stack —
-       Checklist above Board, Calendar above Gantt, each its natural
-       height instead of forced-even halves of the group. */
-    .home-grid-left, .home-grid-right { display: flex; flex-direction: column; gap: var(--s-4); }
-    /* "Last is fine" on mobile was a separate call from "center" on
-       desktop (still true) — order moves the whole Job Chat widget after
-       both groups once flattened to one column. */
-    .home-widget-center { order: 1; }
+  /* Room for the whole path in one row: the steps side by side, the arrows pointing right. */
+  @container hp (min-width: 1080px) {
+    .hp-path:not(.hp-many) { flex-direction: row; align-items: stretch; gap: 26px; }
+    .hp-path:not(.hp-many) .hp-step { flex: 1 1 0; flex-direction: column; gap: 10px; }
+    .hp-path:not(.hp-many) .hp-side { flex-basis: auto; }
+    .hp-path:not(.hp-many) .hp-jobs { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .hp-path:not(.hp-many) .hp-step:not(:last-child)::before { left: 100%; top: 33px; width: 17px; height: 2px; }
+    .hp-path:not(.hp-many) .hp-step:not(:last-child)::after { left: calc(100% + 17px); top: 28px; border: 6px solid transparent; border-left: 8px solid var(--text-light); border-right: 0; }
   }
   /* Compose row — same container/input recipe as .my-checklist-add-bar
      (job-picker + text + button), including the var(--bg)-on-var(--card)
@@ -2616,319 +2457,29 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   .job-chat-source:hover { border-color: var(--primary-light); color: var(--primary); }
   body.dark-mode .job-chat-source:hover { color: var(--primary-ondark); }
   .job-chat-source-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-  /* Taller than the other widgets' 260px cap (.home-widget-body's base
-     rule) — a chat feed is the one widget here people plausibly want to
-     scroll back through, not just glance at four rows of. */
-  .job-chat-feed { max-height: 420px; }
-  .home-widget {
-    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
-    box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden;
-    transition: box-shadow .15s;
-  }
-  .home-widget:hover { box-shadow: var(--shadow-hover); }
-  /* Clickable — jumps to the widget's corresponding tab (see
-     homeWidgetGoTo()); each icon is literally the same glyph as that
-     tab's own rail icon, so the destination is already implied visually. */
-  .home-widget-header {
-    font-size: var(--t-base); font-weight: 700; color: var(--text); padding: var(--s-3) var(--s-3-5);
-    border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: var(--s-2); flex-shrink: 0;
-    cursor: pointer; transition: background 0.15s, color 0.15s, transform 0.15s;
-  }
-  /* Stronger than the outer card's own hover (box-shadow only, further
-     up) since this header — not the card as a whole — is the actual
-     click target (see homeWidgetGoTo()'s call sites, only ever on this
-     div). Text recolors to the app's standard link-hover blue (same
-     language as .home-row-text:hover, .job-comment-reply-btn, etc.
-     elsewhere) on top of a deeper tint and a small lift, so it reads as
-     a real button, not just a slightly-darker strip. Only the page-name
-     text picks up the color change — .home-widget-subtitle sets its own
-     explicit color, which wins over inheriting this one, so the "— My
-     Open Items" half stays visually secondary even while hovering. */
-  .home-widget-header:hover { background: rgba(0,0,0,0.05); transform: translateY(-1px); }
-  body.dark-mode .home-widget-header:hover { background: rgba(255,255,255,0.1); }
-  /* Job Chat's header isn't a link (see its own .no-nav rule further
-     down) — undoes all three of the above so it doesn't imply a click
-     that does nothing. */
-  .home-widget-header.no-nav:hover { background: none; color: var(--text); transform: none; }
-  /* The header's keyboard/screen-reader control: a real <button> holding
-     the icon + title + subtitle (the header div used to be role="button"
-     itself, with the Expand button nested inside it). Mouse clicks on the
-     rest of the header still navigate via its own listener. */
-  .home-widget-goto {
-    flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s-2);
-    background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer;
-  }
-  .home-widget-goto:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 4px; border-radius: 4px; }
-  /* Header text is now "<page it links to> — <what this widget itself
-     shows>" (Karl's own call — the page name up front makes it obvious
-     which tab homeWidgetGoTo() lands on, since these two rarely matched
-     word-for-word) rather than just the widget's own title alone. The
-     subtitle half is lighter/un-bolded to keep the page name the more
-     prominent of the two. Job Chat's header (.no-nav) skips this
-     entirely — it isn't tied to any single tab, so there's no page name
-     to lead with. */
-  .home-widget-subtitle { font-weight: 500; color: var(--text-light); }
-  .home-widget-subtitle::before { content: '\2014\00a0'; }
-  .home-widget-icon { width: 26px; height: 26px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-  .home-widget-icon.tint-green { background: #e6f4ea; }
-  .home-widget-icon.tint-red { background: #fdecea; }
-  .home-widget-icon.tint-amber { background: #fef3e2; }
-  .home-widget-icon.tint-indigo { background: #e8eaf6; }
-  body.dark-mode .home-widget-icon.tint-green { background: rgba(40,167,69,0.2); }
-  body.dark-mode .home-widget-icon.tint-red { background: rgba(220,53,69,0.2); }
-  body.dark-mode .home-widget-icon.tint-amber { background: rgba(240,173,78,0.2); }
-  body.dark-mode .home-widget-icon.tint-indigo { background: rgba(57,73,171,0.2); }
-  /* Fifth tint, for Job Chat below — reuses the same purple already
-     established elsewhere in this app for Custom Fields (#7e57c2), not a
-     new color introduced just for this widget. */
-  .home-widget-icon.tint-purple { background: #f1e9fb; }
-  body.dark-mode .home-widget-icon.tint-purple { background: rgba(126,87,194,0.22); }
-  /* Job Chat's own header isn't a homeWidgetGoTo() link (no single tab
-     "is" the comment feed) — undoes the base rule's pointer cursor (its
-     :hover undo lives up with the rest of the hover rules it's undoing,
-     see .home-widget-header.no-nav:hover) so it doesn't visually promise
-     a click that does nothing. */
-  .home-widget-header.no-nav { cursor: default; }
-  /* flex:1 (not the old fixed max-height:260px) so a widget's body fills
-     whatever height its card actually has — on desktop that's now a full
-     grid-row height (see .home-grid's own comment), which varies by
-     viewport, not a constant. Still scrolls internally past that. */
-  .home-widget-body { padding: var(--s-1-5) var(--s-3-5) var(--s-3); flex: 1; min-height: 0; overflow-y: auto; }
-  /* Sits as the first thing inside a widget's own body (see AlertBar in
-     home-widget-alert.tsx, built via buildHomeAlertProps() in home.ts) —
-     only for widgets where something GENUINE is already tracked as urgent
-     (Calendar's overdue count, Board's stalled-card count), never a "you
-     have open items" nag just because a widget has content, which is what
-     it always shows anyway. Dismissible per its own exact signature (see
-     dismissHomeWidgetAlert()/persistHomeWidgetAlertDismissal()) —
-     dismissing "3 overdue" only silences that exact set of jobs; if the
-     overdue set changes at all (even back to the same count later, from
-     different jobs), it reads as a new alert and shows again. */
-  .home-widget-alert {
-    display: flex; align-items: center; gap: var(--s-2); background: #fdecea; color: var(--danger-text);
-    font-size: var(--t-sm); font-weight: 600; padding: var(--s-1-75) var(--s-2) var(--s-1-75) var(--s-2-5); border-radius: 6px; margin-bottom: var(--s-2);
-  }
-  body.dark-mode .home-widget-alert { background: rgba(220,53,69,0.22); color: #ff8a80; }
-  /* Severity tiers (see AlertBar's own tier prop) — same
-     red/amber/blue split the first "Needs Attention" mockup used for
-     overdue/today/due-soon. Base rule above is the overdue tier's own
-     color (unmodified, unclassed) since it shipped first; these two are
-     later additions layered on top of it. */
-  .home-widget-alert.tier-today { background: #fef3e2; color: #a0620c; }
-  body.dark-mode .home-widget-alert.tier-today { background: rgba(240,173,78,0.2); color: var(--warning); }
-  .home-widget-alert.tier-soon { background: var(--primary-tint); color: var(--primary-light); }
-  body.dark-mode .home-widget-alert.tier-soon { background: rgba(255,255,255,0.1); color: var(--primary-ondark); }
-  .home-widget-alert-text { flex: 1; }
-  .home-widget-alert-dismiss {
-    background: none; border: none; color: inherit; font-size: var(--t-lg); line-height: 1; cursor: pointer;
-    padding: 0 var(--s-0-5); opacity: 0.55; flex-shrink: 0; font-family: inherit;
-  }
-  .home-widget-alert-dismiss:hover { opacity: 1; }
-  /* Same treatment as .my-checklist-empty — each widget's icon reused
-     here (larger, faded) instead of a bare line of gray text, so an
-     empty widget still looks finished rather than broken. Anchored near
-     the top (not vertically centered) because .home-widget-body is
-     flex:1 and fills its full grid-row height — an empty widget paired
-     with a tall populated sibling in the same row would otherwise center
-     this short content in a lot of dead space below it. */
-  .home-widget-empty {
-    display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
-    gap: var(--s-2-5); padding: var(--s-5) var(--s-4); font-size: var(--t-base); color: var(--text-light); text-align: center;
-  }
-  .home-widget-empty svg { opacity: 0.4; }
-  .home-widget-empty-caption { font-size: var(--t-xs); color: var(--text-light); max-width: 30ch; }
-  .home-row { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1-75) 0; border-bottom: 1px solid var(--border); font-size: var(--t-base); }
-  .home-row:last-child { border-bottom: none; }
-  .home-row .home-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-  .home-row .home-row-text:hover { color: var(--primary); text-decoration: underline; }
-  body.dark-mode .home-row .home-row-text:hover { color: var(--primary-ondark); }
+  /* The job's color dot in My Checklist's group headers (checklist-mylist.tsx). */
   .home-row-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-  .home-more-link { display: block; font-size: var(--t-sm); color: var(--primary-light); cursor: pointer; padding: var(--s-1-5) 0 0; }
-  body.dark-mode .home-more-link { color: var(--primary-ondark); }
-  .home-more-link:hover { text-decoration: underline; }
-  /* ===== OVERDUE & DUE SOON MINI CALENDAR ===== a small version of the
-     real Calendar month view — see renderHomeCalendarMiniMonth(). Each
-     day with something due gets a thin bar in that job's own color
-     (capped at 3, deduped per job) instead of a generic dot, same
-     "colored strip per event" idiom month-view calendars generally use;
-     a day with an actual overdue job also gets a thin red top edge, so
-     severity and job identity stay two separate signals rather than the
-     bar color having to carry both. */
-  .home-mini-cal-head { font-size: var(--t-sm); font-weight: 700; color: var(--text); margin-bottom: var(--s-1-5); }
-  .home-mini-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--s-0-5); }
-  .home-mini-cal-dow { text-align: center; font-size: var(--t-3xs); font-weight: 700; color: var(--text-light); text-transform: uppercase; padding-bottom: var(--s-1); }
-  .home-mini-cal-day {
-    min-height: 34px; display: flex; flex-direction: column; align-items: center;
-    padding-top: var(--s-0-75); border-radius: 6px; font-size: var(--t-xs); color: var(--text);
-    position: relative; cursor: pointer; gap: var(--s-0-5); transition: background 0.15s;
+  /* ===== JOB CHAT IN THE RAIL (src/views/job-chat.ts) =====
+     Its button sits under the Jobs button (☰); it widens the same left rail, with the chat in it
+     instead of the job list (Karl, 2026-12-14). A little wider than the job list, for the messages. */
+  .job-chat-pane { display: none; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+  .job-chat-head { padding: var(--s-3-5) var(--s-4) 0; min-width: 300px; box-sizing: border-box; }
+  .job-chat-head h2 { font-size: 19px; font-weight: 700; color: var(--text); margin: 0 0 var(--s-2-5); }
+  .job-chat-pane .job-chat-compose { margin-bottom: var(--s-2-5); }
+  .job-chat-pane .job-chat-compose select { flex: 1 1 100%; }
+  .job-chat-pane .job-chat-feed { flex: 1; min-height: 0; max-height: none; overflow-y: auto; padding: 0 var(--s-4) var(--s-4); min-width: 300px; box-sizing: border-box; }
+  @media (min-width: 481px) and (min-height: 481px) {
+    body.job-chat-open .job-chat-pane { display: flex; }
+    body.job-chat-open .manager-sidebar-header, body.job-chat-open .job-list-clip { display: none; }
+    body.job-rail-open.job-chat-open .manager-sidebar { width: 340px; min-width: 340px; }
   }
-  .home-mini-cal-day:hover { background: rgba(0,0,0,0.05); }
-  body.dark-mode .home-mini-cal-day:hover { background: rgba(255,255,255,0.06); }
-  .home-mini-cal-day.other-month { color: var(--text-faint); font-weight: 400; }
-  .home-mini-cal-day.today { background: rgba(0,0,0,0.08); }
-  .home-mini-cal-day.today .home-mini-cal-num { color: var(--primary-light); font-weight: 700; }
-  body.dark-mode .home-mini-cal-day.today .home-mini-cal-num { color: var(--primary-ondark); }
-  /* ::before, not box-shadow — an inset shadow at this cell size read as
-     a full outline once border-radius rounded its corners, not the
-     clean top-edge-only accent intended. */
-  .home-mini-cal-day.has-overdue::before {
-    content: ''; position: absolute; top: 0; left: 2px; right: 2px; height: 2px;
-    border-radius: 2px; background: var(--danger);
+  @media (max-width: 480px), (max-height: 480px) {
+    body[data-mobile-view="jobchat"] .job-chat-pane { display: flex; }
+    body[data-mobile-view="jobchat"] .manager-sidebar-header, body[data-mobile-view="jobchat"] .job-list-clip { display: none !important; }
+    .job-chat-head, .job-chat-pane .job-chat-feed { min-width: 0; }
+    .job-chat-head { padding: var(--s-3) var(--s-3) 0; }
+    .job-chat-pane .job-chat-feed { padding: 0 var(--s-3) var(--s-3); }
   }
-  .home-mini-cal-bars { display: flex; flex-direction: column; gap: 1.5px; width: 100%; padding: 0 var(--s-1); }
-  .home-mini-cal-bar { height: 3px; border-radius: 2px; width: 100%; }
-  /* Expanded Calendar (see renderHomeCalendarExpanded()) swaps entirely
-     to a real month grid with real job bars — the compact widget's due-
-     date-only mini month (above) has no bars to just "give more room to"
-     the way Job Chat/Board do, so #homeOverdueBody's whole content
-     changes shape instead. Reuses .calendar-grid/.cal-day/.cal-event-bar
-     etc. (the real Calendar tab's own global, unscoped classes) for
-     pixel-identical bar/cell styling — only .cal-weekday needed a local
-     copy (home-cal-weekday) since the real one is scoped to
-     #calendarWeekdays specifically. */
-  .home-widget.is-expanded #homeOverdueBody { display: flex; flex-direction: column; }
-  .home-cal-weekday-row { flex-shrink: 0; margin-bottom: var(--s-1-5); }
-  .home-cal-weekday { text-align: center; font-size: var(--t-xs); font-weight: 700; color: var(--text-light); text-transform: uppercase; padding: var(--s-1) 0; }
-  /* Real Calendar tab's .calendar-days sets grid-auto-rows:1fr on purpose
-     — its own row heights should stretch to fill the tab's fixed
-     viewport. Here that same property would stretch THIS grid's rows to
-     match the Home widget's own currently-animating expand height (see
-     .home-grid's transition), making each row's own height — and so
-     every bar's offsetTop-derived vertical position — drift throughout
-     that .45s instead of landing where it's set below. Rows here are
-     sized to their own per-week lane count already (see the inline
-     min-height on each .cal-day), so they don't need to stretch —
-     scoped to just this id, not a change to the real tab's own grid. */
-  #homeCalDaysGrid { grid-auto-rows: min-content; }
-  /* ===== WORKFLOW SUMMARY MINI-BOARD ===== a small version of the real
-     Board Workflow Strip — same bracket-over-columns idea, just with a
-     vertical bar standing in for each board instead of a full column of
-     cards, so the whole thing fits in a Home widget. See
-     renderHomeWorkflowMiniBoard(). Same measure-the-real-elements +
-     scroll-sync approach as .board-workflow-strip's own — see that
-     rule's comment — just measuring .wsm-bar-col elements instead of
-     .board-column ones. */
-  .wsm-bracket-band { position: relative; overflow: hidden; height: 30px; }
-  .wsm-bracket-track { position: absolute; left: 0; top: 0; height: 100%; will-change: transform; }
-  .wsm-seg { position: absolute; top: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: var(--s-0-75); padding-bottom: var(--s-0-5); }
-  .wsm-seg-label { font-size: var(--t-xs); font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; padding: 0 var(--s-0-5); }
-  .wsm-bracket-wrap { width: calc(100% - 10px); height: 8px; }
-  .wsm-bracket-wrap svg { display: block; }
-  .wsm-bars-wrap { display: flex; align-items: flex-start; gap: var(--s-2); overflow-x: auto; overflow-y: hidden; padding: var(--s-1-5) var(--s-0-5) 0; }
-  /* flex:1 0 46px — stretches to fill the widget's width when there's
-     room (few boards), same as real board columns filling their row,
-     but never shrinks below a legible 46px; more boards than fit at
-     that width overflow into .wsm-bars-wrap's own horizontal scroll
-     instead of continuing to shrink. */
-  .wsm-bar-col { display: flex; flex-direction: column; align-items: center; flex: 1 0 46px; cursor: pointer; }
-  .wsm-bar-count { font-size: var(--t-xs); font-weight: 700; color: var(--text); margin-bottom: var(--s-0-75); font-variant-numeric: tabular-nums; }
-  /* Hangs down from the label, like a board column hangs below its own
-     header — the whole row's bars share the same top edge (.wsm-bars-wrap's
-     align-items:flex-start) and grow downward by however many cards, rather
-     than growing up from a shared baseline like a typical bar chart. */
-  .wsm-bar { width: 100%; border-radius: 3px 3px 6px 6px; min-height: 4px; transition: height 0.2s; }
-  .wsm-bar-label { font-size: var(--t-3xs); color: var(--text-light); font-weight: 600; margin-bottom: var(--s-1); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-  .wsm-bar-col:hover .wsm-bar-label { color: var(--primary); }
-  body.dark-mode .wsm-bar-col:hover .wsm-bar-label { color: var(--primary-ondark); }
-  /* ===== EXPANDED BOARD (Home widget, in-place) ===== real kanban
-     columns built from buildCardEl() — the exact same card element the
-     real Board tab uses (click-to-edit, drag handle, checklist/due
-     badges all included for free) — just laid out narrower. Hidden
-     unless #homeStageBody carries .is-expanded-view (see
-     renderHomeDashboard()); the bar-chart summary above hides in the
-     same state instead of being replaced, so toggling back to compact
-     doesn't need to rebuild it. */
-  .home-board-expanded { display: none; }
-  #homeStageBody.is-expanded-view .wsm-bracket-band,
-  #homeStageBody.is-expanded-view .wsm-bars-wrap { display: none; }
-  #homeStageBody.is-expanded-view .home-board-expanded { display: flex; }
-  #homeStageBody.is-expanded-view { display: flex; flex-direction: column; }
-  /* align-items:flex-start, matching the real Board tab's own
-     .board-wrapper (not the flex default of stretch) — a column sizes to
-     its own card content, same as the real page, instead of every
-     column stretching to match the tallest one. Without this, a column
-     with just one card would still paint its colored background (see
-     .home-board-col below) down the full height of its tallest sibling,
-     one big empty-looking block past where its own cards actually end. */
-  .home-board-expanded { flex: 1; min-height: 0; gap: var(--s-2-5); overflow-x: auto; padding-top: var(--s-1); align-items: flex-start; }
-  /* max-height:100% mirrors the real .board-column's own cap — needed
-     now that flex-start (above) no longer stretches every column to the
-     row's height for free; a column with many cards still gets capped at
-     the available height and scrolls internally (.home-board-cards'
-     own overflow-y:auto) instead of pushing the row taller. */
-  .home-board-col { flex: 0 0 240px; max-height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--bg); border-radius: 8px; padding: var(--s-2); }
-  .home-board-col-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--t-sm); font-weight: 700; color: var(--text); margin-bottom: var(--s-1-5); flex-shrink: 0; }
-  .home-board-col-count { font-size: var(--t-xs); font-weight: 700; color: var(--text-light); background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1px var(--s-1-75); font-variant-numeric: tabular-nums; }
-  .home-board-cards { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-1-5); }
-  .home-board-col-empty { font-size: var(--t-xs); color: var(--text-light); text-align: center; padding: var(--s-2-5) 0; }
-  /* ===== TODAY'S SCHEDULE MINI-GANTT ===== a small version of the real
-     Gantt chart — a real (tiny) week strip (today ± a few days, see
-     HOME_MINI_GANTT_WINDOW_DAYS) with each active task's own bar
-     positioned/sized against those same days, not just an isolated 0-100%
-     fill of its own span. The bar itself is styled exactly like a real
-     .task-bar (softened fill in the task's color, solid border in the
-     job's color) with the job name riding inside it in a
-     .home-mini-gantt-pill — same visual language as the real
-     chart, just shrunk down, per Karl's own ask. See
-     renderHomeTodayScheduleWidget(). */
-  /* --home-gantt-days (default 7) is normally left at the stylesheet's
-     own default and only ever set as an inline style on #homeWidgetToday
-     when the widget is expanded in place (see toggleHomeWidgetExpand()) —
-     widens the strip to show more days around today instead of just
-     more task rows, since buildHomeUpcomingScheduleRows() (unlike the
-     compact widget's "must include today" filter) already returns every
-     task whose span touches the window, regardless of width. */
-  .home-mini-gantt { position: relative; }
-  .home-mini-gantt-days, .home-mini-gantt-row {
-    display: grid; grid-template-columns: 56px repeat(var(--home-gantt-days, 7), 1fr); gap: var(--s-0-5); align-items: center;
-  }
-  .home-mini-gantt-days { margin-bottom: var(--s-1-5); }
-  .home-mini-gantt-day { text-align: center; font-size: var(--t-3xs); color: var(--text-light); font-weight: 600; padding-bottom: var(--s-1); border-bottom: 2px solid transparent; }
-  .home-mini-gantt-day.today { color: var(--primary-light); border-bottom-color: var(--primary-light); }
-  body.dark-mode .home-mini-gantt-day.today { color: var(--primary-ondark); border-bottom-color: var(--primary-ondark); }
-  .home-mini-gantt-dow { display: block; text-transform: uppercase; letter-spacing: .04em; }
-  .home-mini-gantt-num { display: block; font-size: var(--t-sm); margin-top: 1px; color: var(--text); }
-  .home-mini-gantt-row { height: 36px; cursor: pointer; }
-  .home-mini-gantt-label {
-    font-size: var(--t-xs); font-weight: 600; color: var(--text);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: var(--s-1-5);
-  }
-  .home-mini-gantt-row:hover .home-mini-gantt-task-pill { filter: brightness(1.15); }
-  .home-mini-gantt-track {
-    grid-column: 2 / span var(--home-gantt-days, 7); position: relative; height: 24px; border-radius: 5px;
-    background: repeating-linear-gradient(90deg, transparent, transparent calc(100% / var(--home-gantt-days, 7) - 1px), var(--border) calc(100% / var(--home-gantt-days, 7) - 1px), var(--border) calc(100% / var(--home-gantt-days, 7)));
-  }
-  .home-mini-gantt-bar {
-    position: absolute; top: 1px; bottom: 1px; min-width: 6px; border-radius: 5px; box-sizing: border-box;
-    border: 2px solid; display: flex; align-items: center; padding: 0 var(--s-1); overflow: hidden;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.15);
-  }
-  /* De-chromed, same as the real Gantt's .task-bar-job-tag: no chip, just
-     the job name in a contrast-adjusted version of the job's own color
-     (set inline — see renderHomeTodayScheduleWidget()). */
-  .home-mini-gantt-pill {
-    font-size: var(--t-2xs); font-weight: 700; line-height: 1.5;
-    padding: 1px var(--s-0-5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    max-width: 100%; pointer-events: none;
-  }
-  /* The task name as a chip in its board column's color — same look as the
-     real Gantt's Task column pill (.task-row .task-row-pill). */
-  .home-mini-gantt-task-pill {
-    display: inline-block; max-width: 100%; box-sizing: border-box; vertical-align: middle;
-    font-size: var(--t-2xs); font-weight: 600; line-height: 1.5;
-    padding: 1px var(--s-2); border-radius: 10px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  /* Spans every row's own height (top/bottom auto-resolve against
-     .home-mini-gantt's own content height, which its other in-flow
-     children — the day strip and the rows — already establish) rather
-     than being drawn once per row, so it reads as one continuous line
-     down the widget the way the real Gantt's today line does. */
-  .home-mini-gantt-today-line {
-    position: absolute; top: 26px; bottom: 0; width: 1px;
-    background: var(--primary-light); opacity: 0.5; pointer-events: none;
-  }
-  body.dark-mode .home-mini-gantt-today-line { background: var(--primary-ondark); }
   /* Permission gating — see applyPermissionGating(). Elements tagged
      data-min-tier get this toggled on when the current account's tier is
      below what the element requires. */
@@ -3468,8 +3019,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
      case, just checked on whichever axis is currently the narrow one. */
   @media (max-width: 480px), (max-height: 480px) {
     .activity-sidebar, #activityToggleBtn { display: none; }
-    /* The job list is its own full-screen view here, so Jobs joins the notch. */
-    #tab-jobs { display: inline-flex; }
+    /* The job list and Job Chat are their own full-screen views here, so they join the notch. */
+    #tab-jobs, #tab-jobchat { display: inline-flex; }
     /* Mobile has its own separate "Jobs" view (the notch's Jobs tab)
        where the job list is always what's showing — the desktop
        open/closed toggle (see toggleJobRail()) doesn't apply here at
@@ -3489,7 +3040,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
        dead control that still visually invites a tap (the chevron even
        flips) and does nothing. Hidden rather than forced-inert, same
        treatment as the redundant view-switcher tabs above. */
-    #jobRailToggleBtn { display: none; }
+    #jobRailToggleBtn, #jobChatToggleBtn { display: none; }
     /* !important — body:not(.job-rail-open) .manager-sidebar (see above,
        and the ≤1100px breakpoint's own copy of it) outranks this plain
        rule on specificity alone, same reasoning as the other overrides
@@ -3881,7 +3432,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   /* See BoardCardProps.titleColorLight/Dark's own comment (board-card.tsx)
      — a job-colored label, same de-chromed treatment as the Gantt's own
      job-name text, instead of the flat var(--text) (which read as plain
-     white here). Applies to Home's board widgets too — buildCardEl() sets
+     white here). Applies to board.ts's older buildCardEl() too — it sets
      the same --bct-light/--bct-dark custom properties. */
   body.dark-mode .board-card-title {
     color: var(--bct-dark, var(--text));
@@ -4084,13 +3635,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   .job-group-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-light); }
   .job-group-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.04em; }
   .job-group-count { font-weight: 600; font-variant-numeric: tabular-nums; }
-  /* Home: no panel behind the widgets. Each widget is its own small window
-     into its page, so they sit straight on the chrome like the job rail,
-     with the same 18px corners as the other pages' panel. */
+  /* Home: no panel behind the path. Its steps sit straight on the chrome like the job rail. */
   .app-shell-main:has(#panel-home.active) { background: transparent; }
-  #panel-home .home-widget { border-radius: 18px; border-color: transparent; box-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 2px 8px rgba(0,0,0,0.05); }
-  #panel-home .home-widget:hover, #panel-home .home-widget.is-expanded { box-shadow: 0 2px 4px rgba(0,0,0,0.08), 0 8px 24px rgba(0,0,0,0.10); }
-  body.dark-mode #panel-home .home-widget { border-color: var(--border); }
 
   /* ===== PAGES COLUMN =====
      Gmail-style (Karl, 2026-09-29): a slim full-height column on the far
@@ -4106,7 +3652,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     }
     body.dark-mode::before { border-right-color: rgba(255,255,255,0.08); }
     /* The APS layer's final look (Karl, 2026-12-12, look A of https://claude.ai/artifact/5h6tDTnT3KCTTf1zxmzcVK):
-       the areas run across a header in the project's theme color (the Home banner's gradient, never a fixed red);
+       the areas run across a header in the project's theme color (the old Home banner's gradient, never a fixed red);
        under it, the side column is back to the September grey icon column (☰ on top, the open area's pages as
        icons, the name is the tooltip), and the page's name + Calendar/Reports controls sit in a row of their own. */
     .app-shell { margin-left: var(--pages-col); }
@@ -4154,10 +3700,12 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body .app-nav .app-nav-right .account-btn:focus-visible { outline-color: #fff; }
     body .app-nav .account-avatar { background: #fff; color: var(--primary); }
     body .app-nav .settings-btn .admin-badge { border-color: var(--primary-light); }
-    /* The side column (September's): ☰ on top, the open area's pages under it as icons. */
+    /* The side column (September's): ☰ and Job Chat on top, the open area's pages under them as icons. */
     .app-nav-menu { position: fixed; left: 14px; top: 70px; margin: 0; }
+    /* Job Chat, right under the Jobs button on every area and on Home (src/views/job-chat.ts); the pages below it. */
+    #jobChatToggleBtn { top: 116px; }
     .app-nav-island, body.dark-mode .app-nav-island {
-      position: fixed; left: 0; top: 124px; width: var(--pages-col); margin: 0; padding: 0;
+      position: fixed; left: 0; top: 170px; width: var(--pages-col); margin: 0; padding: 0;
       flex-direction: column; gap: 8px; overflow: visible;
       background: transparent; border-radius: 0; box-shadow: none;
     }
@@ -4198,7 +3746,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
 </style>
 <base target="_blank">
 </head>
-<body data-area="sched">
+<body data-area="home">
 <!-- First thing Tab reaches (A5, WCAG 2.4.1): jumps past the rail and job
      list straight to the current tab's content. -->
 <a class="skip-link" href="#panelsContainer">Skip to main content</a>
@@ -4467,11 +4015,13 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   <div class="app-nav-left">
     <!-- Gmail's ☰: shows or hides the job list (toggleJobRail()). -->
     <button type="button" class="app-nav-menu" id="jobRailToggleBtn" title="Show Jobs list" aria-label="Show Jobs list" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    <!-- Job Chat: opens in the same rail, in place of the job list (src/views/job-chat.ts). -->
+    <button type="button" class="app-nav-menu" id="jobChatToggleBtn" title="Job Chat" aria-label="Job Chat" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5.5 4h13A1.5 1.5 0 0120 5.5v9a1.5 1.5 0 01-1.5 1.5H10l-5 4v-4.2A1.5 1.5 0 014 14.5v-9A1.5 1.5 0 015.5 4z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg></button>
     <button type="button" class="app-nav-brand" id="brandHomeBtn" aria-label="TeamSync, go to Home" title="Go to Home"><span class="app-nav-logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13"><rect x="3" y="5" width="10" height="3.5" rx="1.5" fill="#fff"/><rect x="7" y="10.5" width="14" height="3.5" rx="1.5" fill="#fff" opacity=".8"/><rect x="3" y="16" width="8" height="3.5" rx="1.5" fill="#fff" opacity=".6"/></svg></span>TeamSync</button>
   </div>
   <!-- The APS layer (src/app/areas.ts): the areas across the header; the tabs after it are the pages of the area picked (the side column). -->
   <nav class="area-rail" id="areaRail" aria-label="Areas">
-    <button type="button" class="area-btn active" data-area="sched" id="area-sched" aria-current="true"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3" fill="#3949ab"/><rect x="3" y="5" width="18" height="5" rx="2.5" fill="#283593"/><rect x="7" y="13" width="4" height="4" rx="1" fill="#fff"/></svg><span>Scheduling</span></button>
+    <button type="button" class="area-btn" data-area="sched" id="area-sched"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3" fill="#3949ab"/><rect x="3" y="5" width="18" height="5" rx="2.5" fill="#283593"/><rect x="7" y="13" width="4" height="4" rx="1" fill="#fff"/></svg><span>Scheduling</span></button>
     <button type="button" class="area-btn" data-area="design" id="area-design" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19l-5 1z" fill="#8e6bd6"/><path d="M14 6l4 4" stroke="#fff" stroke-width="1.6"/></svg><span>Design</span></button>
     <button type="button" class="area-btn" data-area="cut" id="area-cut" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg><span>Cut</span></button>
     <button type="button" class="area-btn" data-area="panel" id="area-panel" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="#5c7fd6"/><path d="M8 5v14M13 5v14M18 5v14" stroke="#fff" stroke-width="1.6"/></svg><span>Panel</span></button>
@@ -4479,8 +4029,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <button type="button" class="area-btn" data-area="lumber" id="area-lumber" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#a1887f"/><rect x="3" y="10" width="18" height="4" rx="1" fill="#a1887f" opacity="0.85"/><rect x="3" y="5" width="18" height="4" rx="1" fill="#a1887f" opacity="0.7"/><circle cx="6" cy="7" r="1" fill="#fff"/><circle cx="6" cy="12" r="1" fill="#fff"/><circle cx="6" cy="17" r="1" fill="#fff"/></svg><span>Lumber</span></button>
   </nav>
   <nav class="app-nav-island" id="appNavNotch" aria-label="Views">
-    <button type="button" class="nav-tab" data-tab="jobs" data-area="sched" id="tab-jobs" title="Jobs" aria-label="Jobs"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 8V6a2 2 0 012-2h2a2 2 0 012 2v2" stroke="#3949ab" stroke-width="1.8" fill="none" stroke-linecap="round"/><rect x="3" y="8" width="18" height="11" rx="2" fill="#3949ab"/></svg><span class="nav-tab-label">Jobs</span></button>
-    <button type="button" class="nav-tab active" aria-current="page" data-tab="home" data-area="sched" id="tab-home" title="Home" aria-label="Home"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 01-1 1h-4v-5h-6v5H5a1 1 0 01-1-1z" fill="#5c6bc0"/></svg><span class="nav-tab-label">Home</span></button>
+    <button type="button" class="nav-tab" data-tab="jobs" id="tab-jobs" title="Jobs" aria-label="Jobs"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 8V6a2 2 0 012-2h2a2 2 0 012 2v2" stroke="#3949ab" stroke-width="1.8" fill="none" stroke-linecap="round"/><rect x="3" y="8" width="18" height="11" rx="2" fill="#3949ab"/></svg><span class="nav-tab-label">Jobs</span></button>
+    <button type="button" class="nav-tab" data-tab="jobchat" id="tab-jobchat" title="Job Chat" aria-label="Job Chat"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5.5 4h13A1.5 1.5 0 0120 5.5v9a1.5 1.5 0 01-1.5 1.5H10l-5 4v-4.2A1.5 1.5 0 014 14.5v-9A1.5 1.5 0 015.5 4z" fill="#7e57c2"/></svg><span class="nav-tab-label">Job Chat</span></button>
     <button type="button" class="nav-tab" data-tab="checklist" data-area="sched" id="tab-checklist" title="My Checklist" aria-label="My Checklist"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">My Checklist</span><span class="badge" id="myChecklistCount">0</span></button>
     <button type="button" class="nav-tab" data-tab="calendar" data-area="sched" id="tab-calendar" title="Calendar" aria-label="Calendar"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" fill="#fff" stroke="#e53935" stroke-width="1.5"/><rect x="3" y="5" width="18" height="4" rx="2" fill="#e53935"/><rect x="6" y="13" width="3" height="3" fill="#e53935"/><rect x="10.5" y="13" width="3" height="3" fill="#e53935"/><rect x="15" y="13" width="3" height="3" fill="#e53935"/></svg><span class="nav-tab-label">Calendar</span></button>
     <button type="button" class="nav-tab" data-tab="gantt" data-area="sched" id="tab-gantt" title="Gantt Chart" aria-label="Gantt Chart"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="10" height="3.5" rx="1" fill="#3949ab"/><rect x="3" y="10.2" width="16" height="3.5" rx="1" fill="#3949ab" opacity="0.75"/><rect x="3" y="16.5" width="7" height="3.5" rx="1" fill="#3949ab" opacity="0.5"/></svg><span class="nav-tab-label">Gantt Chart</span></button>
@@ -4553,6 +4103,18 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
          earlier in the rail, deliberately popping out past the rail's
          own narrow box) doesn't get clipped along with it. -->
     <div class="job-list-clip"><div class="job-list" id="jobList"></div></div>
+    <!-- Job Chat (src/views/job-chat.ts): shown in place of the job list while it is open. -->
+    <div class="job-chat-pane" id="jobChatPane">
+      <div class="job-chat-head">
+        <h2 id="jobChatTitle">Job Chat</h2>
+        <div class="job-chat-compose">
+          <select id="jobChatJobPicker" aria-label="Job to post to"></select>
+          <input type="text" id="jobChatInput" data-min-tier="commenter" aria-label="Message" placeholder="Message the team on this job&hellip;">
+          <button type="button" class="btn btn-primary" id="jobChatPostBtn" data-min-tier="commenter" disabled>Post</button>
+        </div>
+      </div>
+      <div class="job-comments-list job-chat-feed" id="jobChatList" tabindex="0" role="region" aria-label="Job chat messages"></div>
+    </div>
   </div>
   <div class="app-shell-main">
 
@@ -4560,62 +4122,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   <div class="panels-container" id="panelsContainer" role="main" tabindex="-1">
     <!-- HOME TAB -->
     <div class="tab-panel active" id="panel-home">
-      <div class="home-wrapper">
-        <div class="home-greeting-banner" id="homeGreeting"></div>
-        <!-- The shop areas' front door (src/app/home-areas.ts): one tile per area, each opens it. -->
-        <div class="home-areas" id="homeAreas" hidden></div>
-        <div class="home-grid">
-          <!-- Left group — Checklist over Board, its own 2-row nested
-               grid (see .home-grid-left's own CSS) so this side's row
-               split stays independent of the right group's. -->
-          <div class="home-grid-left">
-            <div class="home-widget" id="homeWidgetChecklist">
-              <div class="home-widget-header" data-goto="checklist"><button type="button" class="home-widget-goto" title="Go to My Checklist"><span class="home-widget-icon tint-green"><svg viewBox="0 0 24 24" width="15" height="15" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span> My Checklist <span class="home-widget-subtitle">Open Items</span></button><button class="home-widget-expand-btn" data-widget="checklist" title="Expand" aria-label="Expand My Checklist"><svg viewBox="0 0 24 24" width="13" height="13" xmlns="http://www.w3.org/2000/svg"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-              <div class="home-widget-body" id="homeChecklistBody" tabindex="0" role="region" aria-label="My open checklist items"></div>
-            </div>
-            <div class="home-widget" id="homeWidgetWorkflow">
-              <div class="home-widget-header" data-goto="board"><button type="button" class="home-widget-goto" title="Go to Board"><span class="home-widget-icon tint-amber"><svg viewBox="0 0 24 24" width="15" height="15" xmlns="http://www.w3.org/2000/svg"><path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V6z" fill="#f0ad4e"/></svg></span> Board <span class="home-widget-subtitle">Workflow Summary</span></button><button class="home-widget-expand-btn" data-widget="board" title="Expand" aria-label="Expand Board"><svg viewBox="0 0 24 24" width="13" height="13" xmlns="http://www.w3.org/2000/svg"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-              <div class="home-widget-body" id="homeStageBody">
-                <div id="homeStageAlert"></div>
-                <div class="wsm-bracket-band"><div class="wsm-bracket-track" id="wsmBracketTrack"></div></div>
-                <div class="wsm-bars-wrap" id="wsmBarsWrap"></div>
-                <div class="home-board-expanded" id="homeBoardExpanded"></div>
-              </div>
-            </div>
-          </div>
-          <!-- Middle column — sits vertically between the other two groups
-               at desktop width, per Karl's own placement call. Reordered
-               to last on the single-column mobile layout instead —
-               "last is fine" on mobile was a separate call from "center"
-               on desktop. -->
-          <div class="home-widget home-widget-center" id="homeWidgetJobChat">
-            <div class="home-widget-header no-nav" title="Comments across every job you can see">
-              <span class="home-widget-icon tint-purple"><svg viewBox="0 0 24 24" width="15" height="15" xmlns="http://www.w3.org/2000/svg"><path d="M4 4h16v12H8l-4 4V4z" fill="#7e57c2"/></svg></span><span class="home-widget-jobchat-label"> Job Chat</span>
-              <button class="home-widget-expand-btn" data-widget="jobchat" title="Expand" aria-label="Expand Job Chat"><svg viewBox="0 0 24 24" width="13" height="13" xmlns="http://www.w3.org/2000/svg"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-            </div>
-            <div class="home-widget-body">
-              <div class="job-chat-compose">
-                <select id="homeJobChatJobPicker" aria-label="Job to post to" onchange="updateHomeJobChatComposeState()"></select>
-                <input type="text" id="homeJobChatInput" data-min-tier="commenter" placeholder="Message the team on this job&hellip;" onkeydown="if(event.key==='Enter'){event.preventDefault();postHomeJobChatComment();}">
-                <button class="btn btn-primary" id="homeJobChatPostBtn" data-min-tier="commenter" disabled>Post</button>
-              </div>
-              <div class="job-comments-list job-chat-feed" id="homeJobChatList" tabindex="0" role="region" aria-label="Job chat messages"></div>
-            </div>
-          </div>
-          <!-- Right group — Calendar over Gantt, same independent-2-row
-               idea as .home-grid-left above. -->
-          <div class="home-grid-right">
-            <div class="home-widget" id="homeWidgetCalendar">
-              <div class="home-widget-header" data-goto="calendar"><button type="button" class="home-widget-goto" title="Go to Calendar"><span class="home-widget-icon tint-red"><svg viewBox="0 0 24 24" width="15" height="15" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="5" width="18" height="16" rx="2" fill="#fff" stroke="#e53935" stroke-width="1.5"/><rect x="3" y="5" width="18" height="4" rx="2" fill="#e53935"/><rect x="6" y="13" width="3" height="3" fill="#e53935"/><rect x="10.5" y="13" width="3" height="3" fill="#e53935"/><rect x="15" y="13" width="3" height="3" fill="#e53935"/></svg></span> Calendar <span class="home-widget-subtitle">Overdue &amp; Due Soon</span></button><button class="home-widget-expand-btn" data-widget="calendar" title="Expand" aria-label="Expand Calendar"><svg viewBox="0 0 24 24" width="13" height="13" xmlns="http://www.w3.org/2000/svg"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-              <div class="home-widget-body" id="homeOverdueBody"></div>
-            </div>
-            <div class="home-widget" id="homeWidgetToday">
-              <div class="home-widget-header" data-goto="gantt"><button type="button" class="home-widget-goto" title="Go to Gantt Chart"><span class="home-widget-icon tint-indigo"><svg viewBox="0 0 24 24" width="15" height="15" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="4" width="10" height="3.5" rx="1" fill="#3949ab"/><rect x="3" y="10.2" width="16" height="3.5" rx="1" fill="#3949ab" opacity="0.75"/><rect x="3" y="16.5" width="7" height="3.5" rx="1" fill="#3949ab" opacity="0.5"/></svg></span> Gantt Chart <span class="home-widget-subtitle">Today's Schedule</span></button><button class="home-widget-expand-btn" data-widget="gantt" title="Expand" aria-label="Expand Gantt Chart"><svg viewBox="0 0 24 24" width="13" height="13" xmlns="http://www.w3.org/2000/svg"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-              <div class="home-widget-body" id="homeTodayBody"></div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <!-- Home: the path of a job (src/app/home-path.ts). -->
+      <div class="aps-page" id="homePathBody"></div>
     </div>
     <!-- MY CHECKLIST TAB -->
     <div class="tab-panel" id="panel-checklist">
@@ -4917,7 +4425,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
 <div class="modal-overlay" id="themeModal">
   <div class="modal-box">
     <h4><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right: var(--s-0-75)" xmlns="http://www.w3.org/2000/svg"><path d="M12 3a9 9 0 100 18c1.5 0 2-1 2-2s-.5-1.5-.5-2.5c0-1 .8-1.5 2-1.5h2a4 4 0 004-4c0-4.4-4-8-9.5-8z" fill="#dcdfe6"/><circle cx="7.5" cy="10.5" r="1.7" fill="#e53935"/><circle cx="9.5" cy="7" r="1.7" fill="#f0ad4e"/><circle cx="14.5" cy="7" r="1.7" fill="#3949ab"/><circle cx="16.5" cy="11" r="1.7" fill="#28a745"/></svg> Theme Color</h4>
-    <p>Pick a preset or set your own accent color — applies to buttons, active tabs, badges, and the Home banner.</p>
+    <p>Pick a preset or set your own accent color — applies to buttons, active tabs, badges, and the header.</p>
     <div class="theme-presets" id="themePresets"></div>
     <div class="theme-custom-row">
       <div class="cf-field">
@@ -5684,7 +5192,7 @@ var BOARD_COLUMNS = [];
 var WORKFLOW_ITEMS = [];
 
 // A column counts as a "finished" trigger — cards sitting in it are done,
-// excluded from Home's overdue/due-soon/active-jobs widgets and the
+// excluded from Reports' overdue/due-soon/active-jobs counts and the
 // board's own per-card overdue badge — via col.isFinished. Undefined
 // (every column predating this setting, including on projects saved
 // before it existed) falls back to the original hardcoded pair so
@@ -5786,10 +5294,6 @@ var activeProjectId = null;
 // read of it after migrateFromLegacy() runs stays live rather than
 // snapshotting the pre-migration value the way a one-time window export
 // would have.
-
-// homeExpandedWidgetId stays here as a real `var` (src/views/board.ts's
-// own bundled code still reads it directly).
-var homeExpandedWidgetId = null;
 
 // ===== CALENDAR TAB =====
 // `var`, not `let` — src/views/calendar.ts's bundled navigation/dispatch

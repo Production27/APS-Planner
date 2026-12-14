@@ -45,7 +45,6 @@ declare global {
   // the handful of call sites that only read one field off it.
   var projects: Record<string, any>;
   var editingJobId: string | null;
-  var homeExpandedWidgetId: string | null;
   var draggedCardId: string | null;
   var draggedColId: string | null;
   var cachedUserRoster: { username: string; displayName: string; isLead: boolean }[] | null;

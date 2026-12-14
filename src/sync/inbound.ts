@@ -28,6 +28,7 @@ import { isPanelActive } from '../utils/ui';
 import { renderMyChecklist } from '../views/checklist';
 import { renderReportsIfActive } from '../views/reports';
 import { renderJobListWhenVisible } from '../views/job-list';
+import { renderJobChatIfShown } from '../views/job-chat';
 import { refreshNotifications } from '../app/notifications';
 
 // Ambient globals this file shares verbatim with other src/ files
@@ -701,7 +702,7 @@ function refreshActiveProjectFromShared(): void {
   // unconditional, matching isPanelActive()'s own doc comment on why: no
   // tab-switch hook exists to refresh them lazily the way the four panel
   // views have.
-  const renders: (() => void)[] = [renderJobListWhenVisible, updateJobCount, refreshArchivedJobsListIfOpen];
+  const renders: (() => void)[] = [renderJobListWhenVisible, updateJobCount, refreshArchivedJobsListIfOpen, renderJobChatIfShown];
   if (isPanelActive('gantt')) {
     if (isGanttReorderAnimating()) deferGanttRefreshUntilAnimationDone();
     else renders.push(renderGantt);

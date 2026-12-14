@@ -1,10 +1,11 @@
 // New-user tutorial: notification prompt -> 6-slide overview -> (only if
-// they finish, not skip) a spotlight coachmark tour pointing at Home's
-// own real buttons. Approved as a mockup first (Artifact) before this
+// they finish, not skip) a spotlight coachmark tour pointing at the real
+// buttons around the pages (it opens My Checklist, so Scheduling's page
+// icons are there to point at). Approved as a mockup first (Artifact) before this
 // was written — that's the source of truth for the intended look/feel;
 // this just wires it to real data and real DOM. Desktop-only throughout
-// (window.innerWidth check at each entry point) — same 900px breakpoint
-// the Home widget expand feature already uses, since the coachmark step
+// (window.innerWidth check at each entry point, a 900px breakpoint),
+// since the coachmark step
 // needs real on-screen buttons to point at and this app's mobile layout
 // is a different enough shape that "point at this exact spot" wouldn't
 // reliably land on anything.
@@ -16,7 +17,7 @@
 import { getStoredUsername } from '../auth/session';
 import { hasMinTier } from '../auth/permissions';
 import { safeJsonParse } from '../utils/id';
-import { switchTabMorphed } from '../views/home';
+import { switchTab } from '../views/home';
 
 const TUTORIAL_MAX_LOGINS = 3;
 
@@ -103,9 +104,9 @@ export function tutorialNotifNever(): void {
 }
 
 const TUTORIAL_SLIDES = [
-  { title: 'Welcome to TeamSync', desc: 'A job is a single project — a remodel, a new build, whatever you\'re tracking from bid to invoiced. Everything below — schedule, checklist, board, comments — is scoped to one. This quick tour covers the six main views, then points out the buttons on Home.',
+  { title: 'Welcome to TeamSync', desc: 'A job is a single project — a remodel, a new build, whatever you\'re tracking from bid to invoiced. Everything below — schedule, checklist, board, comments — is scoped to one. This quick tour covers the main pages, then points out the buttons around them.',
     icon: '<svg viewBox="0 0 24 24" width="42" height="42" xmlns="http://www.w3.org/2000/svg"><path d="M12 3L2 8l10 5 8-4.2V15h2V8L12 3z" fill="#fff"/><path d="M6 12.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-3.5l-6 3-6-3z" fill="#fff" opacity="0.7"/></svg>' },
-  { title: 'Home — your daily overview', desc: 'Home gathers what needs your attention today: open checklist items, overdue jobs, the board summary, and today\'s schedule, all in one glance.',
+  { title: 'Home — the path of a job', desc: 'Home shows each step a job goes through, from bid to billing, and the jobs sitting in each step right now. Click a step to open it, or a job to open its card.',
     icon: '<svg viewBox="0 0 24 24" width="42" height="42" xmlns="http://www.w3.org/2000/svg"><path d="M12 3l9 8h-3v9h-4v-6H10v6H6v-9H3l9-8z" fill="#fff"/></svg>' },
   { title: 'My Checklist — your open items', desc: 'Every task assigned to you, across every job you can see, in one running list. Check them off as you go — no need to hunt through each job.',
     icon: '<svg viewBox="0 0 24 24" width="42" height="42" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fff"/><path d="M7 12l3 3 7-7" stroke="#1a237e" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
@@ -190,7 +191,9 @@ export function tutorialSlideSkip(): void {
 }
 
 // Each step tries its selectors in order and uses the first one actually
-// on-screen (offsetParent !== null) — lets a permission-gated step (Add
+// on-screen (it has a box and isn't visibility:hidden; not offsetParent,
+// which is always null for the position:fixed buttons in the grey column,
+// so the Jobs and Job Chat steps were never found) — lets a permission-gated step (Add
 // Job is projectAdmin+ only) just get skipped for a lower-tier viewer
 // instead of pointing at a hidden button.
 const COACHMARK_STEPS = [
@@ -204,12 +207,11 @@ const COACHMARK_STEPS = [
   { find: ['#tab-calendar'], title: 'Calendar tab', desc: 'The full month view, with every job\'s scheduled bar.' },
   { find: ['#tab-gantt'], title: 'Gantt Chart tab', desc: 'The full project timeline — every job\'s phases on one schedule.' },
   { find: ['#tab-board'], title: 'Board tab', desc: 'The full Trello-style board, all boards and every card.' },
-  { find: ['#homeWidgetChecklist .home-widget-expand-btn'], title: 'Expand a widget', desc: 'Every Home widget has this — grow it in place to see more, without leaving Home. Try it on any of the five.' },
-  // requiresJobs: on a brand-new account with zero jobs yet, this widget
-  // has no job selected and nothing to demonstrate — the spotlight would
-  // land on an empty panel. Skipped (like any step whose target isn't
+  // requiresJobs: on a brand-new account with zero jobs yet, there is no
+  // job to message about — skipped (like any step whose target isn't
   // found — see findCoachmarkTarget()) until a real job exists.
-  { find: ['#homeWidgetJobChat'], title: 'Job Chat', desc: 'Message the team about any job without leaving Home.', requiresJobs: true },
+  { find: ['#jobChatToggleBtn'], title: 'Job Chat', desc: 'The speech bubble opens Job Chat along the left edge: message the team about any job without leaving the page you are on.', requiresJobs: true },
+  { find: ['#brandHomeBtn'], title: 'Home', desc: 'Click the TeamSync name to see the path of a job: every step from bid to billing, with the jobs in each one now.' },
 ];
 let coachmarkStep = -1;
 let coachmarkResizeHandler: (() => void) | null = null;
@@ -223,7 +225,7 @@ export function findCoachmarkTarget(step: { find: string[]; requiresJobs?: boole
   if (step.requiresJobs && (!window.jobs || window.jobs.length === 0)) return null;
   for (let i = 0; i < step.find.length; i++) {
     const el = document.querySelector(step.find[i]) as HTMLElement | null;
-    if (el && el.offsetParent !== null) return el;
+    if (el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden') return el;
   }
   return null;
 }
@@ -300,7 +302,7 @@ export function renderCoachmarkStep(): void {
 }
 export function openCoachmarkTour(): void {
   if (window.innerWidth <= 900) return;
-  switchTabMorphed('home');
+  switchTab('checklist');
   const firstIndex = findCoachmarkTarget(COACHMARK_STEPS[0]) ? 0 : findNextCoachmarkIndex(0, 1);
   if (firstIndex === -1) return;
   coachmarkStep = firstIndex;

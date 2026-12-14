@@ -81,7 +81,7 @@ function renderDateDisplayContent(display: HTMLElement, iso: string): void {
 // native boxes) — clicking it calls showPicker() on the hidden input, so
 // picking a date still goes through the browser's own calendar UI rather
 // than requiring anyone to type a date in by hand.
-function buildDateCell(className: string, initialIso: string): { wrap: HTMLElement; input: HTMLInputElement; display: HTMLElement } {
+function buildDateCell(className: string, initialIso: string, label: string): { wrap: HTMLElement; input: HTMLInputElement; display: HTMLElement } {
   const wrap = document.createElement('span');
   wrap.className = 'task-fixed-date-wrap';
 
@@ -94,6 +94,7 @@ function buildDateCell(className: string, initialIso: string): { wrap: HTMLEleme
   input.type = 'date';
   input.className = className;
   input.value = initialIso || '';
+  input.setAttribute('aria-label', label);   // the input itself is hidden behind the M/D display, so it names itself
 
   wrap.appendChild(display);
   wrap.appendChild(input);
@@ -140,7 +141,7 @@ export function renderFixedTaskGrid(taskList: Task[]): void {
     nameLabel.textContent = t.name || '';
     nameLabel.title = t.name || '';
 
-    const startCell = buildDateCell('task-fixed-start', t.start);
+    const startCell = buildDateCell('task-fixed-start', t.start, (t.name || 'Task') + ' start date');
     const startInput = startCell.input;
 
     const durationInput = document.createElement('input');
@@ -149,7 +150,7 @@ export function renderFixedTaskGrid(taskList: Task[]): void {
     durationInput.min = '1';
     durationInput.placeholder = 'Days';
 
-    const finishCell = buildDateCell('task-fixed-finish', t.finish);
+    const finishCell = buildDateCell('task-fixed-finish', t.finish, (t.name || 'Task') + ' finish date');
     const finishInput = finishCell.input;
 
     // Duration is never stored on the task itself — start/finish stay the

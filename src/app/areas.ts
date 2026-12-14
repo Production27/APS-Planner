@@ -7,7 +7,10 @@
 // The pages are the same .nav-tab buttons as before (#appNavNotch); each carries data-area, and
 // CSS shows only those of body[data-area]. An area's button shows only when one of its pages is
 // available (the Bunk Organizer and the Built page switch themselves on after sign-in).
-export const AREA_FIRST: Record<string, string> = { sched: 'home', design: 'dtoday', cut: 'ctoday', panel: 'ptoday', deliver: 'pdeliver', lumber: 'lyard' };
+// Home (the path of a job, src/app/home-path.ts) is not a page of any area (Karl, 2026-12-14: "get rid
+// of the home button in scheduling"): the TeamSync logo opens it, and while it shows no area is lit and
+// the grey column holds only the Jobs and Job Chat buttons. It is where a person lands by default.
+export const AREA_FIRST: Record<string, string> = { sched: 'checklist', design: 'dtoday', cut: 'ctoday', panel: 'ptoday', deliver: 'pdeliver', lumber: 'lyard' };
 const KEY = 'teamsync_area_v1';
 
 let go: (tab: string) => void = () => { /* set by initAreas */ };
@@ -20,6 +23,7 @@ function tabEl(tab: string): HTMLElement | null {
   return document.getElementById('tab-' + tab);
 }
 export function areaOfTab(tab: string): string {
+  if (tab === 'home') return 'home';
   const el = tabEl(tab);
   return (el && el.dataset.area) || 'sched';
 }
@@ -35,11 +39,11 @@ function markRail(area: string): void {
   });
 }
 
-// switchTab() calls this: the area follows whatever page is shown.
+// switchTab() calls this: the area follows whatever page is shown (Home: none).
 export function syncAreaToTab(tab: string): void {
   const area = areaOfTab(tab);
   document.body.dataset.area = area;
-  lastTab[area] = tab;
+  if (area !== 'home') lastTab[area] = tab;
   markRail(area);
   if (navigated) { try { localStorage.setItem(KEY, area); } catch (e) { /* not kept */ } }
 }
@@ -70,15 +74,11 @@ export function shownAreas(): string[] {
   return Array.from(document.querySelectorAll<HTMLElement>('#areaRail .area-btn')).filter((b) => !b.hidden).map((b) => b.dataset.area as string);
 }
 
-// Home's area tiles open an area the same way its header button does.
+// Home's steps open an area the same way its header button does (src/app/home-path.ts).
 export function pickArea(area: string): void {
   navigated = true;
   openArea(area);
 }
-
-// Home's area tiles follow the areas that show (set by src/app/home-areas.ts).
-let onAreasChanged: () => void = () => { /* none yet */ };
-export function watchAreas(fn: () => void): void { onAreasChanged = fn; }
 
 function openArea(area: string): void {
   const tabs = available(area);
@@ -88,7 +88,8 @@ function openArea(area: string): void {
 }
 
 // Called whenever a page switches itself on or off: shows the areas that have a page, and once,
-// brings a person back to the area they used last (Reid opens TeamSync on Panel).
+// brings a person back to the area they used last (Reid opens TeamSync on Panel). Scheduling and
+// Home are not brought back: TeamSync opens on Home for them, as it always has.
 export function refreshAreas(): void {
   let shown = 0;
   document.querySelectorAll<HTMLElement>('#areaRail .area-btn').forEach((b) => {
@@ -97,11 +98,10 @@ export function refreshAreas(): void {
     if (has) shown++;
   });
   document.body.classList.toggle('has-areas', shown > 1);
-  onAreasChanged();
   if (!ready || restored || navigated) return;
   let kept = '';
   try { kept = localStorage.getItem(KEY) || ''; } catch (e) { /* none */ }
-  if (!kept || kept === 'sched' || !AREA_FIRST[kept]) { restored = true; return; }
+  if (!kept || kept === 'sched' || !AREA_FIRST[kept]) { restored = true; return; }   // 'home' is not an area
   if (available(kept).length) { restored = true; openArea(kept); }
 }
 
@@ -114,6 +114,6 @@ export function initAreas(goTo: (tab: string) => void): void {
   document.querySelectorAll<HTMLElement>('#appNavNotch .nav-tab').forEach((b) => {
     b.addEventListener('click', () => { navigated = true; }, true);
   });
-  markRail(document.body.dataset.area || 'sched');
+  markRail(document.body.dataset.area || 'home');
   refreshAreas();
 }

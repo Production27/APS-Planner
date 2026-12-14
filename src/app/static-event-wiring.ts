@@ -34,7 +34,7 @@ import { openCalendarFeedModal, closeCalendarFeedModal, copyCalendarFeedUrl, res
 import { openConnectedAppsModal, closeConnectedAppsModal } from './connected-apps';
 import { toggleHelp } from '../views/help';
 import { initAreas, goTab } from './areas';
-import { initHomeAreas } from './home-areas';
+import { initJobChat } from '../views/job-chat';
 
 declare global {
   function toggleSettingsMenu(): void;
@@ -56,9 +56,6 @@ declare global {
   function switchTabMorphed(tab: string): void;
   function toggleJobRail(): void;
   function addNewJob(): void;
-  function homeWidgetGoTo(tab: string): void;
-  function toggleHomeWidgetExpand(widgetId: string, event: Event): void;
-  function postHomeJobChatComment(): void;
   function addMyChecklistItemFromBar(): void;
   function calendarExitDayView(): void;
   function calendarToday(): void;
@@ -132,8 +129,7 @@ export function initStaticEventListeners(): void {
   });
   // The APS layer: the areas column (src/app/areas.ts) opens a page the same way a tab does.
   initAreas((tab) => { if (phoneLayout.matches) setMobileView(tab); else switchTabMorphed(tab); });
-  // Home's area tiles (src/app/home-areas.ts) and the TeamSync name in the header, which goes to Home.
-  initHomeAreas();
+  // The TeamSync name in the header goes to Home (Home is not a page of any area).
   on('brandHomeBtn', () => goTab('home'));
   // On a phone the job list is the opening view, so Jobs starts active there.
   if (phoneLayout.matches && !document.body.dataset.mobileView) {
@@ -209,14 +205,8 @@ export function initStaticEventListeners(): void {
   on('settingsTabAdmin', () => showSettingsTab('admin'));
   on('jobRailToggleBtn', () => toggleJobRail());
   on('jobRailAddBtn', () => addNewJob());
-
-  document.querySelectorAll<HTMLElement>('.home-widget-header[data-goto]').forEach((el) => {
-    el.addEventListener('click', () => homeWidgetGoTo(el.dataset.goto as string));
-  });
-  document.querySelectorAll<HTMLElement>('.home-widget-expand-btn[data-widget]').forEach((el) => {
-    el.addEventListener('click', (event) => toggleHomeWidgetExpand(el.dataset.widget as string, event));
-  });
-  on('homeJobChatPostBtn', () => postHomeJobChatComment());
+  // Job Chat, under the Jobs button: opens in the same rail (src/views/job-chat.ts).
+  initJobChat();
 
   on('myChecklistAddBtn', () => addMyChecklistItemFromBar());
 
