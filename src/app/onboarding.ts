@@ -106,7 +106,7 @@ export function tutorialNotifNever(): void {
 const TUTORIAL_SLIDES = [
   { title: 'Welcome to TeamSync', desc: 'A job is a single project — a remodel, a new build, whatever you\'re tracking from bid to invoiced. Everything below — schedule, checklist, board, comments — is scoped to one. This quick tour covers the main pages, then points out the buttons around them.',
     icon: '<svg viewBox="0 0 24 24" width="42" height="42" xmlns="http://www.w3.org/2000/svg"><path d="M12 3L2 8l10 5 8-4.2V15h2V8L12 3z" fill="#fff"/><path d="M6 12.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-3.5l-6 3-6-3z" fill="#fff" opacity="0.7"/></svg>' },
-  { title: 'Home — the path of a job', desc: 'Home shows each step a job goes through, from bid to billing, and the jobs sitting in each step right now. Click a step to open it, or a job to open its card.',
+  { title: 'Home: how a job runs', desc: 'Home walks through each step a job goes through, from bid to billing. Pick a step to see who owns it, when it starts and is done, what happens in it, and buttons for the next thing to do. Where Claude does the work, "Tell Claude" gives you the exact words to paste.',
     icon: '<svg viewBox="0 0 24 24" width="42" height="42" xmlns="http://www.w3.org/2000/svg"><path d="M12 3l9 8h-3v9h-4v-6H10v6H6v-9H3l9-8z" fill="#fff"/></svg>' },
   { title: 'My Checklist — your open items', desc: 'Every task assigned to you, across every job you can see, in one running list. Check them off as you go — no need to hunt through each job.',
     icon: '<svg viewBox="0 0 24 24" width="42" height="42" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fff"/><path d="M7 12l3 3 7-7" stroke="#1a237e" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
@@ -211,7 +211,7 @@ const COACHMARK_STEPS = [
   // job to message about — skipped (like any step whose target isn't
   // found — see findCoachmarkTarget()) until a real job exists.
   { find: ['#jobChatToggleBtn'], title: 'Job Chat', desc: 'The speech bubble opens Job Chat along the left edge: message the team about any job without leaving the page you are on.', requiresJobs: true },
-  { find: ['#brandHomeBtn'], title: 'Home', desc: 'Click the TeamSync name to see the path of a job: every step from bid to billing, with the jobs in each one now.' },
+  { find: ['#brandHomeBtn'], title: 'Home', desc: 'Click the TeamSync name for Home: how a job runs, step by step from bid to billing, with what to do in each step.' },
 ];
 let coachmarkStep = -1;
 let coachmarkResizeHandler: (() => void) | null = null;

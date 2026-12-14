@@ -30,7 +30,7 @@ function when(stamp: string, today: string): string {
   return dayName(stamp.slice(0, 10), today) + ' ' + ((h % 12) || 12) + ':' + m + (h < 12 ? ' AM' : ' PM');
 }
 
-// One ask at a time; Home's Cut step (src/app/home-path.ts) shares it and its answer.
+// One ask at a time.
 let loading: Promise<void> | null = null;
 export function loadCut(): Promise<void> {
   if (!loading) {
@@ -43,11 +43,6 @@ export function loadCut(): Promise<void> {
   return loading;
 }
 const load = loadCut;
-
-// The saws' rows for the jobs in Cut, for Home's Cut step ([] before the numbers are in).
-export function cutNow(): Row[] {
-  return data ? data.now : [];
-}
 
 function sawBox(s: Saw, today: string): string {
   const f = s.files.filter((x) => x.last)[0];

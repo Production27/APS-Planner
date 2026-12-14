@@ -78,9 +78,10 @@ const SECTIONS: Section[] = [
     body: () => (
       <ul>
         <li>The <b>TeamSync</b> name at the top left always brings you back to Home.</li>
-        <li>Home shows the path of a job: each step from bid to billing, in order, with the jobs in that step now.</li>
-        <li>A bar shows how far a job is. A red <b>late</b> mark shows one that is behind.</li>
-        <li>Click a step to open its page. Click a job to open its card.</li>
+        <li>Home shows how a job runs: each step from bid to billing, in order, with who owns it. Click a step (or use the arrow keys) to see its guide.</li>
+        <li>A step's guide says when it starts and when it is done, and lists its checklist in order: what each item means and who does it.</li>
+        <li>Its buttons take you to the right page, like the Board column with that step's jobs.</li>
+        <li><b>Bid a new job</b> and <b>Mark a job sold</b> show what to tell Claude: fill in the blanks, press <b>Copy</b>, then open Claude on the office computer, paste it and press Enter. Design and Billing have a small <b>Tell Claude</b> box too.</li>
       </ul>
     ),
   },

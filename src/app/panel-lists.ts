@@ -57,7 +57,7 @@ export function truckHint(plans: TruckPlan[] | undefined, phaseName: string): st
 }
 
 // The deliveries by when: day passed with the Deliver checklist not done (last 30 days), this week
-// (to Sunday; on a Saturday or Sunday the coming week), next week. Home's Deliver step marks the passed ones late.
+// (to Sunday; on a Saturday or Sunday the coming week), next week.
 export function deliveries(): { passed: DRow[]; week: DRow[]; later: DRow[] } | null {
   const deliver = stage(/^deliver/);
   if (!deliver) return null;

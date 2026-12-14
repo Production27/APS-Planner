@@ -7,7 +7,7 @@
 // The pages are the same .nav-tab buttons as before (#appNavNotch); each carries data-area, and
 // CSS shows only those of body[data-area]. An area's button shows only when one of its pages is
 // available (the Bunk Organizer and the Built page switch themselves on after sign-in).
-// Home (the path of a job, src/app/home-path.ts) is not a page of any area (Karl, 2026-12-14: "get rid
+// Home (how a job runs, src/app/home-guide.ts) is not a page of any area (Karl, 2026-12-14: "get rid
 // of the home button in scheduling"): the TeamSync logo opens it, and while it shows no area is lit and
 // the grey column holds only the Jobs and Job Chat buttons. It is where a person lands by default.
 export const AREA_FIRST: Record<string, string> = { sched: 'checklist', design: 'dtoday', cut: 'ctoday', panel: 'ptoday', deliver: 'pdeliver', lumber: 'lyard' };
@@ -74,7 +74,7 @@ export function shownAreas(): string[] {
   return Array.from(document.querySelectorAll<HTMLElement>('#areaRail .area-btn')).filter((b) => !b.hidden).map((b) => b.dataset.area as string);
 }
 
-// Home's steps open an area the same way its header button does (src/app/home-path.ts).
+// Home's buttons open an area the same way its header button does (src/app/home-guide.ts).
 export function pickArea(area: string): void {
   navigated = true;
   openArea(area);

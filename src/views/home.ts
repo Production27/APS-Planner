@@ -1,7 +1,7 @@
 // The app shell's page switching (getActiveTab/switchTabMorphed/switchTab/
 // toggleJobRail/setMobileView): switchTab() is what every page button,
-// area button and the TeamSync logo ultimately call. Home itself (the
-// path of a job, Karl 2026-12-14) is drawn by src/app/home-path.ts; Job
+// area button and the TeamSync logo ultimately call. Home itself (how a
+// job runs at APS, Karl 2026-12-14) is drawn by src/app/home-guide.ts; Job
 // Chat, which used to be a Home widget, opens in the left rail
 // (src/views/job-chat.ts).
 //
@@ -22,7 +22,7 @@ import { showDesignToday } from '../app/design-today';
 import { showPanelDeliver } from '../app/panel-lists';
 import { showPanelToday } from '../app/panel-today';
 import { syncAreaToTab, pageName } from '../app/areas';
-import { drawHomePath, showHomePath } from '../app/home-path';
+import { drawHomeGuide, showHomeGuide } from '../app/home-guide';
 import { toIsoDate } from '../utils/date';
 import { renderGantt, setupScrollSync } from './gantt';
 import { renderCalendar, initCalendarDragHandlers } from './calendar';
@@ -86,7 +86,7 @@ function switchTab(tab: string): void {
   const panel = document.getElementById('panel-' + tab);
   if (!panel) { switchTab('home'); return; }   // a page that is no longer there
   panel.classList.add('active');
-  if (tab === 'home') { showHomePath(); }
+  if (tab === 'home') { showHomeGuide(); }
   else if (tab === 'gantt') { setTimeout(() => { renderGantt(); setupScrollSync(); }, 50); }
   else if (tab === 'board') { renderBoard(); }
   else if (tab === 'calendar') { renderCalendar(); setTimeout(initCalendarDragHandlers, 100); }
@@ -308,11 +308,11 @@ function buildHomeStageSummary(): HomeStageSummaryRow[] {
   });
 }
 
-// Home (Karl, 2026-12-14): the path of a job, drawn by src/app/home-path.ts.
+// Home (Karl, 2026-12-14): how a job runs at APS, drawn by src/app/home-guide.ts.
 // renderAll() and a few Board settings call this; it redraws whether or
 // not Home is shown, so Home is right the moment it is opened.
 function renderHomeDashboard(): void {
-  drawHomePath();
+  drawHomeGuide();
 }
 
 export {

@@ -24,7 +24,7 @@ function dayName(iso: string, today: string): string {
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
 }
 
-// One ask at a time; Home's Panel step (src/app/home-path.ts) shares it and its answer.
+// One ask at a time.
 let loading: Promise<void> | null = null;
 export function loadPanelToday(): Promise<void> {
   if (!loading) {
@@ -37,11 +37,6 @@ export function loadPanelToday(): Promise<void> {
   return loading;
 }
 const load = loadPanelToday;
-
-// The Built page's rows for the jobs in Panel, for Home's Panel step ([] before the numbers are in).
-export function panelNow(): Row[] {
-  return data ? data.now : [];
-}
 
 function drawToday(): void {
   const body = document.getElementById('ptodayBody');
