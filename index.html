@@ -1714,70 +1714,26 @@
   body.dark-mode .job-list-add-btn { border-color: #3a3f4d; background: rgba(255,255,255,0.03); color: var(--text-light); }
   body.dark-mode .job-list-add-btn:hover { border-color: var(--primary-light); background: rgba(255,255,255,0.07); color: var(--primary-ondark); }
   /* ===== BUILT TAB (src/app/built.ts): the shop taps a panel when it is built ===== */
-  #builtBody, .aps-page { height: 100%; overflow-y: auto; --built: #1e7d3c; --built-bg: #dcefe3; --built-ink: #17492e; --chip: #eef0f6; --meter: #5c7fd6; }
-  body.dark-mode #builtBody, body.dark-mode .aps-page { --built: #5fc48a; --built-bg: #1f4a34; --built-ink: #d9f5e4; --chip: #2b2f38; --meter: #7f9cf0; }
-  /* The APS areas' pages: Today (design-today.ts, cut-today.ts, panel-today.ts), Saws, Deliver */
-  .pt-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  #builtBody, .aps-page { height: 100%; overflow-y: auto; --built: #1e7d3c; --built-bg: #dcefe3; --built-ink: #17492e; --chip: #eef0f6; }
+  body.dark-mode #builtBody, body.dark-mode .aps-page { --built: #5fc48a; --built-bg: #1f4a34; --built-ink: #d9f5e4; --chip: #2b2f38; }
+  /* The APS areas' other pages: Saws (cut-today.ts), Built (built.ts), Lumber (below) */
   .pt-box { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
   .pt-cap { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-light); margin-bottom: 4px; }
-  .pt-big { font-size: 28px; font-weight: 700; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; }
-  .pt-big.good { color: var(--built); }
   .pt-sub, .pt-none { font-size: 13px; color: var(--text-light); margin: 2px 0 0; }
   .pt-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(50px, 1fr) 48px; gap: 12px; align-items: center; width: 100%; padding: 10px 0; border: 0; border-top: 1px solid var(--border); background: transparent; font: inherit; color: var(--text); text-align: left; }
   .pt-cap + .pt-row { border-top: 0; }
   .pt-name { min-width: 0; }
   .pt-name b { display: block; font-size: 15px; }
   .pt-name small { display: block; font-size: 12.5px; color: var(--text-light); }
-  .pt-meter { height: 7px; border-radius: 4px; background: var(--border); overflow: hidden; }
-  .pt-meter i { display: block; height: 100%; border-radius: 4px; background: var(--meter); }
-  .pt-pct { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .pt-side { font-size: 13px; color: var(--text-light); font-variant-numeric: tabular-nums; }
   .pt-scroll { overflow-x: auto; }
   .pt-table { width: 100%; border-collapse: collapse; font-size: 14px; color: var(--text); }
   .pt-table th { text-align: right; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-light); padding: 4px 10px; }
   .pt-table td { text-align: right; padding: 8px 10px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pt-table th:first-child, .pt-table td:first-child { text-align: left; padding-left: 0; }
   .pt-table .pt-jobs { text-align: left; white-space: normal; color: var(--text-light); }
-  .ct-last { font-size: 18px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
   .ct-table { margin-top: 4px; }
-  .dl-item { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 15px; color: var(--text); cursor: pointer; }
-  .dl-item input { width: 20px; height: 20px; flex-shrink: 0; margin: 0; accent-color: var(--built); cursor: pointer; }
-  .dl-item.done span { color: var(--text-light); text-decoration: line-through; }
   .built-wrap { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; display: flex; flex-direction: column; gap: 12px; }
   .ly-row { grid-template-columns: minmax(0, 1fr); }
-  /* The Today pages' rows (src/app/stage-today.ts): the job's name opens its card window; the
-     stage's checklist opens under the row. */
-  .st-row { border-top: 1px solid var(--border); padding-bottom: 8px; }
-  .pt-cap + .st-row { border-top: 0; }
-  .st-row > .pt-row { border-top: 0; padding-bottom: 4px; }
-  .st-name { display: block; width: 100%; min-height: 32px; margin: 0; padding: 4px 0; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 15px; font-weight: 700; color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-  .st-name:hover { text-decoration: underline; }
-  .st-name:focus-visible, .st-btn:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
-  .st-acts { display: flex; gap: 8px; flex-wrap: wrap; }
-  .st-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font: inherit; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; }
-  .st-btn:hover { background: var(--primary-tint); }
-  .st-chev { width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
-  .st-toggle[aria-expanded="true"] .st-chev { transform: rotate(45deg); }
-  .st-list { margin-top: 6px; }
-  /* The Panel area's Deliver (src/app/panel-lists.ts) */
-  .pt-name small.st-late { color: #a3480a; }
-  body.dark-mode .pt-name small.st-late { color: #f0a868; }
-  .pd-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
-  .pt-cap + .pd-row { border-top: 0; }
-  .pd-day { font-size: 13px; font-weight: 700; color: var(--text); }
-  .pd-ready { color: var(--built) !important; font-weight: 600; }
-  .pd-pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-  .pd-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font-size: 12.5px; font-weight: 600; color: var(--text); cursor: pointer; white-space: nowrap; }
-  .pd-pill input { width: 16px; height: 16px; margin: 0; accent-color: var(--built); cursor: pointer; }
-  .pd-pill.done { background: var(--built-bg); border-color: transparent; color: var(--built-ink); }
-  .pd-passed { background: #fff7ef; border-color: #f1c9a2; }
-  .pd-passed .pt-cap { color: #8a3d08; }
-  body.dark-mode .pd-passed { background: #3a2a1c; border-color: #6b4a2c; }
-  body.dark-mode .pd-passed .pt-cap { color: #f0a868; }
-  @media (max-width: 640px) {
-    .pd-row { grid-template-columns: 70px minmax(0, 1fr); }
-    .pd-row > .pd-pills, .pd-row > .pt-side { grid-column: 1 / -1; justify-content: flex-start; }
-  }
   .ly-head { font-size: 20px; font-weight: 700; margin: 2px 0 2px; }
   .built-msg { margin: 40px auto; max-width: 520px; padding: 0 16px; font-size: 15px; color: var(--text-light); text-align: center; }
   .built-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--danger-tint); color: var(--danger-text); font-size: 14px; }
@@ -2355,182 +2311,228 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   }
   .my-checklist-group-header:first-child { padding-top: var(--s-1); }
 
-  /* ===== HOME: HOW A JOB RUNS AT APS (src/app/home-guide.ts) =====
-     Karl, 2026-12-14 (the approved mockup): a track of the steps across the top, numbered, each an
-     icon in a round station on one line, with its name and owner; the picked step opens below as a
-     guide panel: what it is, buttons, owner / starts when / done when, and its checklist in order
-     with a few words and who does each item. "Tell Claude" walkthroughs open inside the panel.
-     Theme color only through --primary-light (and --primary-ondark in dark mode). The "who" chips
-     have their own quiet colors, below, with dark-mode values. */
+  /* ===== HOME: THE MAP OF HOW A JOB RUNS (src/app/home-guide.ts) =====
+     Karl, 2026-12-14: the steps in order on one track, each a round station with its number, icon,
+     name, owner and a quiet count; a station opens that step's home page (below). Flat: no card
+     around the track. Theme color only through --primary-light (--primary-ondark in dark mode). */
   #homeGuideBody {
     container: hg / inline-size; padding: var(--s-5) var(--s-6) var(--s-7);
-    --hg-claude: #6a3fb5; --hg-claude-bg: #efe8fa;
-    --hg-auto: #1a6b44; --hg-auto-bg: #e4f4ea;
-    --hg-karl: #8a5200; --hg-karl-bg: #fdf0d8;
-    --hg-accent: var(--primary-light);
+    --hg-accent: var(--primary-light); --hg-you: #8a5200;
     --hg-tint: color-mix(in srgb, var(--primary-light) 11%, var(--card));
-    --hg-wash: color-mix(in srgb, var(--primary-light) 5%, var(--card));
   }
   body.dark-mode #homeGuideBody {
-    --hg-claude: #c3a6f5; --hg-claude-bg: #2e2445;
-    --hg-auto: #6fd09a; --hg-auto-bg: #17352a;
-    --hg-karl: #f0b455; --hg-karl-bg: #3a2c12;
-    --hg-accent: var(--primary-ondark);
+    --hg-accent: var(--primary-ondark); --hg-you: #f0b455;
     --hg-tint: color-mix(in srgb, var(--primary-light) 26%, var(--card));
-    --hg-wash: color-mix(in srgb, var(--primary-light) 10%, var(--card));
   }
-  .hg { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; color: var(--text); }
-  .hg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .hg-lead { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 16px; flex-wrap: wrap; }
-  .hg-lead h2 { margin: 0; font-size: 22px; font-weight: 800; line-height: 1.2; }
-  .hg-lead span { font-size: 14px; color: var(--text-light); }
+  .hg { max-width: 1240px; min-height: 100%; margin: 0 auto; padding-bottom: 6vh; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 44px; color: var(--text); }
+  .hg-sr, .sh-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .hg-lead { text-align: center; }
+  .hg-lead h2 { margin: 0; font-size: 28px; font-weight: 800; line-height: 1.2; }
+  .hg-lead p { margin: 6px 0 0; font-size: 15px; color: var(--text-light); }
   .hg-quiet { margin: 0; font-size: 14px; color: var(--text-light); }
-
-  /* the track: round stations on one line */
-  .hg-track { display: grid; grid-template-columns: repeat(var(--n, 7), minmax(0, 1fr)); position: relative; }
+  .hg-track { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--n, 7), minmax(0, 1fr)); position: relative; }
   .hg-track::before {
-    content: ""; position: absolute; left: calc(50% / var(--n, 7)); right: calc(50% / var(--n, 7)); top: 32px;
+    content: ""; position: absolute; left: calc(50% / var(--n, 7)); right: calc(50% / var(--n, 7)); top: 50px;
     height: 4px; border-radius: 4px; background: var(--border);
   }
   body.dark-mode .hg-track::before { background: #3d3d3d; }
+  .hg-track > li { min-width: 0; display: flex; }
   .hg-stn {
-    position: relative; min-width: 0; margin: 0; padding: 6px 2px 10px; border: 0; border-radius: 12px; background: none;
-    font: inherit; color: var(--text); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px;
+    position: relative; width: 100%; min-width: 0; margin: 0; padding: 6px 4px 12px; border: 0; border-radius: 14px; background: none;
+    font: inherit; color: var(--text); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 10px;
   }
   .hg-stn:focus-visible { outline: 2px solid var(--hg-accent); outline-offset: 2px; }
   .hg-dot {
-    position: relative; z-index: 1; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;
-    background: var(--card); border: 3px solid var(--border); transition: transform .15s, border-color .15s;
+    position: relative; z-index: 1; flex: none; width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--card); border: 3px solid var(--border); transition: transform .15s, border-color .15s, background .15s;
   }
-  .hg-dot svg { width: 28px; height: 28px; display: block; }
+  .hg-dot svg { width: 40px; height: 40px; display: block; }
   .hg-plain-icon { color: var(--primary-light); }
   .hg-n {
-    position: absolute; top: -6px; left: -6px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
-    background: var(--text); color: var(--card); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums;
+    position: absolute; top: -4px; left: -4px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--text); color: var(--card); font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums;
   }
-  .hg-stn-name { max-width: 100%; font-size: 16px; font-weight: 800; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
-  .hg-stn-who { min-height: 16px; margin-top: -5px; font-size: 12.5px; color: var(--text-light); }
-  .hg-stn:hover:not([aria-selected="true"]) .hg-dot { border-color: var(--text-light); }
-  .hg-stn[aria-selected="true"] .hg-dot { border-color: var(--primary-light); background: var(--hg-tint); transform: scale(1.08); }
-  .hg-stn[aria-selected="true"] .hg-n { background: var(--primary-light); color: #fff; }
-  .hg-stn[aria-selected="true"] .hg-stn-name { color: var(--hg-accent); }
-  /* the picked station points down at its guide */
-  .hg-stn[aria-selected="true"]::after {
-    content: ""; position: absolute; bottom: -17px; left: 50%; margin-left: -10px; z-index: 2;
-    border: 10px solid transparent; border-bottom-color: var(--card);
+  .hg-stn:hover .hg-dot, .hg-stn:focus-visible .hg-dot { border-color: var(--hg-accent); background: var(--hg-tint); transform: translateY(-2px); }
+  .hg-stn:hover .hg-n { background: var(--primary-light); color: #fff; }
+  .hg-stn:hover .hg-stn-name { color: var(--hg-accent); }
+  .hg-stn-text { min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .hg-stn-name { max-width: 100%; font-size: 19px; font-weight: 800; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+  .hg-stn-who { min-height: 18px; font-size: 13.5px; color: var(--text-light); }
+  .hg-stn-counts { margin-top: 6px; display: flex; flex-direction: column; align-items: center; font-size: 13.5px; color: var(--text-light); font-variant-numeric: tabular-nums; }
+  .hg-stn-you { color: var(--hg-you); font-weight: 700; }
+  @media (prefers-reduced-motion: reduce) { .hg-dot { transition: none; } .hg-stn:hover .hg-dot { transform: none; } }
+  .hg-track.hg-many { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); row-gap: 18px; }
+  .hg-track.hg-many::before { display: none; }
+  /* Less room (the Jobs list open, a tablet): smaller stations */
+  @container hg (max-width: 980px) {
+    .hg-dot { width: 68px; height: 68px; }
+    .hg-dot svg { width: 32px; height: 32px; }
+    .hg-track::before { top: 40px; }
+    .hg-stn-name { font-size: 16px; }
   }
-  @media (prefers-reduced-motion: reduce) { .hg-dot { transition: none; } }
+  /* A phone: the steps run down the page, one row each, joined by a line */
+  @container hg (max-width: 700px) {
+    .hg { justify-content: flex-start; gap: 18px; padding-bottom: 0; }
+    .hg-lead { text-align: left; }
+    .hg-lead h2 { font-size: 22px; }
+    .hg-track, .hg-track.hg-many { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+    .hg-track::before, .hg-track.hg-many::before { display: block; left: 34px; right: auto; width: 3px; height: auto; top: 36px; bottom: 36px; }
+    .hg-stn { flex-direction: row; align-items: center; gap: 14px; padding: 8px 4px; text-align: left; }
+    .hg-dot { width: 58px; height: 58px; }
+    .hg-dot svg { width: 28px; height: 28px; }
+    .hg-n { width: 22px; height: 22px; font-size: 12px; top: -5px; left: -5px; }
+    .hg-stn-text { align-items: flex-start; }
+    .hg-stn-name { font-size: 17px; text-align: left; }
+    .hg-stn-who { min-height: 0; }
+    .hg-stn-counts { margin-top: 1px; flex-direction: row; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+  }
+  @media (max-width: 480px) { #homeGuideBody { padding: 16px 16px 28px; } }
 
-  /* the guide panel: what it is on the left, what happens on the right */
-  .hg-panel {
-    background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px;
-    display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 22px 30px;
-    box-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 2px 8px rgba(0,0,0,0.05);
+  /* ===== A STEP'S HOME PAGE (src/app/step-home.ts) =====
+     Karl, 2026-12-14, look A ("Plain list"): flat, lines and space, no boxes. The step's number large
+     beside its name and one line; each job a row split by a hairline: on the left how far it is (small
+     bars, one per checklist item), on the right the next move with its action right there. Theme color
+     only through --primary-light (--primary-ondark in dark mode); the "whose move" words have their own
+     quiet colors, with dark-mode values. */
+  #dtodayBody, #ctodayBody, #ptodayBody, #pdeliverBody, #stepBody { container: sh / inline-size; }
+  .aps-page { --sh-accent: var(--primary-light); --sh-you: #8a5200; --sh-claude: #6a3fb5; --sh-auto: #1a6b44; --sh-late: #a3480a; --sh-track: #dfe2ec; }
+  body.dark-mode .aps-page { --sh-accent: var(--primary-ondark); --sh-you: #f0b455; --sh-claude: #c3a6f5; --sh-auto: #6fd09a; --sh-late: #f0a868; --sh-track: #3a3f4d; }
+  .sh { max-width: 1120px; margin: 0 auto; padding: 26px 28px 40px; display: flex; flex-direction: column; gap: 24px; color: var(--text); }
+  .sh-head { display: flex; align-items: flex-start; gap: 18px; }
+  .sh-num { flex: none; font-size: 76px; font-weight: 800; line-height: .8; color: var(--sh-accent); font-variant-numeric: tabular-nums; }
+  .sh-head-text { flex: 1; min-width: 0; }
+  .sh-title { margin: 0; font-size: 30px; font-weight: 800; line-height: 1.05; overflow-wrap: anywhere; }
+  .sh-line { margin: 6px 0 0; font-size: 15px; color: var(--text-light); }
+  .sh-btn, .sh-copy {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; margin: 0; padding: 0 12px; box-sizing: border-box;
+    border: 1.5px solid var(--sh-accent); border-radius: 8px; background: none; color: var(--sh-accent);
+    font: inherit; font-size: 13.5px; font-weight: 700; white-space: nowrap; text-decoration: none; cursor: pointer;
   }
-  .hg-what { grid-column: 1; grid-row: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-  .hg-how { grid-column: 2; grid-row: 1; min-width: 0; }
-  .hg-walk { grid-column: 1 / -1; grid-row: 2; }
-  .hg-eyebrow, .hg-card-cap { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--hg-accent); }
-  .hg-title { margin: -10px 0 0; font-size: 30px; font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
-  .hg-line { margin: 0; font-size: 16px; max-width: 40ch; }
-  .hg-btns { display: flex; flex-wrap: wrap; gap: 8px; }
-  .hg-btn {
-    display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 0 16px; border-radius: 10px;
-    border: 1.5px solid var(--primary-light); background: var(--primary-light); color: #fff;
-    font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+  .sh-btn:hover, .sh-copy:hover { background: color-mix(in srgb, var(--sh-accent) 12%, transparent); }
+  .sh-copy { flex-shrink: 0; min-width: 84px; }
+  .sh-copy.sh-copied { border-color: var(--sh-auto); color: var(--sh-auto); }
+  .sh-head-btn { flex: none; margin-top: 4px; }
+  .sh-btn:focus-visible, .sh-copy:focus-visible, .sh-name:focus-visible, .sh-prog:focus-visible, .sh-how summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .sh-status { margin: -6px 0 0; display: flex; flex-wrap: wrap; gap: 4px 26px; font-size: 14px; color: var(--text-light); }
+  .sh-stat b { color: var(--text); }
+  .sh-cap { margin: 0 0 2px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-light); }
+  .sh-none { margin: 0; font-size: 15px; color: var(--text-light); }
+  .sh-quiet { margin: 0; font-size: 14px; color: var(--text-light); }
+  .sh-jobs { display: flex; flex-direction: column; }
+  .sh-job { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: 10px 28px; padding: 18px 0; border-top: 1px solid var(--border); }
+  .sh-left { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+  .sh-name {
+    display: block; max-width: 100%; min-height: 32px; margin: 0; padding: 2px 0; border: 0; border-radius: 6px; background: none;
+    font: inherit; font-size: 19px; font-weight: 800; line-height: 1.25; color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere;
   }
-  .hg-btn:hover { filter: brightness(1.08); }
-  .hg-btn-ghost { background: transparent; color: var(--hg-accent); border-color: var(--hg-accent); }
-  .hg-btn-ghost:hover { filter: none; background: var(--hg-tint); }
-  .hg-btn:focus-visible, .hg-copy:focus-visible, .hg-close:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-  .hg-facts { margin: 0; padding-top: 14px; border-top: 1px solid var(--border); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; font-size: 14px; }
-  .hg-facts > div { display: contents; }
-  .hg-facts dt { color: var(--text-light); font-weight: 600; }
-  .hg-facts dd { margin: 0; }
-  .hg-cap { margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-light); }
-  .hg-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-  .hg-list li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--border); }
-  .hg-list li:first-child { border-top: 0; padding-top: 0; }
-  .hg-i {
-    width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
-    background: var(--hg-tint); color: var(--hg-accent); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums;
+  .sh-name:hover { text-decoration: underline; }
+  .sh-name-plain { font-size: 15px; font-weight: 800; }
+  .sh-meta { margin: 0 0 8px; font-size: 13px; color: var(--text-light); }
+  .sh-late { color: var(--sh-late); font-weight: 700; }
+  .sh-prog {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 7px 8px; max-width: 100%; min-height: 36px; margin: 0; padding: 4px 0; border: 0; border-radius: 6px;
+    background: none; font: inherit; color: var(--text-light); text-align: left; cursor: pointer;
   }
-  .hg-item { min-width: 0; }
-  .hg-item b { display: block; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
-  .hg-item small { display: block; font-size: 13.5px; line-height: 1.4; color: var(--text-light); }
-  .hg-who { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; background: var(--chip); color: var(--text); }
-  .hg-who-claude { background: var(--hg-claude-bg); color: var(--hg-claude); }
-  .hg-who-auto { background: var(--hg-auto-bg); color: var(--hg-auto); }
-  .hg-who-karl { background: var(--hg-karl-bg); color: var(--hg-karl); }
-
-  /* "Tell Claude": the walkthrough inside the panel, and the small box under a checklist */
-  .hg-walk { border: 1.5px solid color-mix(in srgb, var(--primary-light) 45%, var(--border)); border-radius: 14px; padding: 16px; background: var(--hg-wash); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .hg-walk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
-  .hg-walk-head h4 { margin: 0; font-size: 16px; font-weight: 800; }
-  .hg-walk-head h4 span { font-weight: 500; color: var(--text-light); }
-  .hg-close, .hg-copy {
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; margin: 0; padding: 0 14px; border-radius: 8px;
-    font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+  .sh-bars { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; }
+  .sh-bars i { width: 20px; height: 7px; border-radius: 99px; background: var(--sh-track); }
+  .sh-bars i.d { background: var(--built); }
+  .sh-bars i.n { background: var(--sh-accent); }
+  .sh-on { font-size: 13.5px; color: var(--text-light); }
+  .sh-on b { color: var(--text); }
+  .sh-prog:hover .sh-on { text-decoration: underline; }
+  .sh-chev { width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
+  .sh-prog[aria-expanded="true"] .sh-chev { transform: rotate(45deg); }
+  .sh-next { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .sh-who { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-light); }
+  .sh-who-you { color: var(--sh-you); }
+  .sh-who-claude { color: var(--sh-claude); }
+  .sh-who-auto { color: var(--sh-auto); }
+  .sh-do { font-size: 17px; font-weight: 800; line-height: 1.3; }
+  .sh-hint, .sh-where { font-size: 13.5px; color: var(--text-light); }
+  p.sh-where { margin: 0; }
+  .sh-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .sh-tick { display: inline-flex; align-items: center; gap: 9px; min-height: 36px; font-size: 14.5px; font-weight: 600; cursor: pointer; }
+  .sh-tick input, .sh-item input { width: 20px; height: 20px; flex-shrink: 0; margin: 0; accent-color: var(--built); cursor: pointer; }
+  .sh-tick input:disabled, .sh-item input:disabled { cursor: default; }
+  .sh-say-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; }
+  .sh-say {
+    flex: 1; min-width: 0; margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+    font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere;
   }
-  .hg-close { border: 1px solid var(--border); background: var(--card); color: var(--text); }
-  .hg-close:hover { background: var(--primary-tint); }
-  .hg-walk-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; }
-  .hg-card { min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 8px; }
-  .hg-card p { margin: 0; font-size: 14px; }
-  .hg-mini { margin: 0; padding-left: 18px; font-size: 14px; display: flex; flex-direction: column; gap: 3px; }
-  .hg-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-  .hg-field { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-  .hg-field label { font-size: 13px; font-weight: 600; color: var(--text-light); }
-  .hg-field input, .hg-field select {
+  .sh-blank { color: var(--text-light); text-decoration: underline dotted; text-underline-offset: 3px; }
+  /* the whole checklist, under the row */
+  .sh-list { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); column-gap: 28px; }
+  .sh-list[hidden] { display: none; }
+  .sh-item { display: flex; align-items: center; gap: 10px; min-height: 40px; border-top: 1px solid var(--border); font-size: 14.5px; color: var(--text); cursor: pointer; }
+  .sh-item.done span { color: var(--text-light); text-decoration: line-through; }
+  /* Deliver's headings */
+  .sh-group { display: flex; flex-direction: column; }
+  .sh-group-warn > .sh-cap { color: var(--sh-late); }
+  /* what is coming from the step before */
+  .sh-coming { display: flex; flex-direction: column; }
+  .sh-coming-row { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) 80px; gap: 2px 28px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border); font-size: 14px; }
+  .sh-coming-row .sh-name { font-size: 15px; }
+  .sh-coming-sub { color: var(--text-light); }
+  .sh-coming-pct { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+  /* how the step works, folded */
+  .sh-how { border-top: 1px solid var(--border); padding-top: 12px; }
+  .sh-how summary { display: list-item; min-height: 32px; line-height: 32px; border-radius: 6px; font-size: 14.5px; font-weight: 700; color: var(--sh-accent); cursor: pointer; }
+  .sh-facts { margin: 12px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; font-size: 14px; }
+  .sh-facts > div { display: contents; }
+  .sh-facts dt { color: var(--text-light); font-weight: 600; }
+  .sh-facts dd { margin: 0; }
+  .sh-steps { list-style: none; max-width: 860px; margin: 14px 0 0; padding: 0; }
+  .sh-steps li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 2px 12px; align-items: start; padding: 9px 0; border-top: 1px solid var(--border); }
+  .sh-i { font-size: 15px; font-weight: 800; color: var(--sh-accent); font-variant-numeric: tabular-nums; }
+  .sh-item-text { min-width: 0; }
+  .sh-item-text b { display: block; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+  .sh-item-text small { display: block; font-size: 13.5px; line-height: 1.4; color: var(--text-light); }
+  .sh-chip { font-size: 12.5px; font-weight: 700; white-space: nowrap; color: var(--text); }
+  .sh-chip-claude { color: var(--sh-claude); }
+  .sh-chip-auto { color: var(--sh-auto); }
+  /* Bid a new job, Mark a job sold: what to tell Claude, under the head */
+  .sh-walk { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 14px 0 6px; border-top: 2px solid var(--sh-accent); }
+  .sh-walk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+  .sh-walk-head h3 { margin: 0; font-size: 17px; font-weight: 800; }
+  .sh-walk-head h3 span { font-weight: 500; color: var(--text-light); }
+  .sh-walk-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px 28px; }
+  .sh-walk-col { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .sh-walk-col h4 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--sh-accent); }
+  .sh-walk-col > p { margin: 0; font-size: 14px; }
+  .sh-mini { margin: 0; padding-left: 18px; font-size: 14px; display: flex; flex-direction: column; gap: 3px; }
+  .sh-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .sh-field { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .sh-field label { font-size: 13px; font-weight: 600; color: var(--text-light); }
+  .sh-field input, .sh-field select {
     width: 100%; min-height: 38px; box-sizing: border-box; padding: 6px 10px; border: 1.5px solid var(--border); border-radius: 8px;
     background: var(--bg); color: var(--text); font: inherit; font-size: 14px;
   }
-  .hg-field input::placeholder { color: var(--text-light); opacity: 1; }
-  .hg-field input:focus, .hg-field select:focus { outline: 2px solid var(--primary-light); outline-offset: 0; border-color: var(--primary-light); }
-  .hg-say-row { display: flex; align-items: flex-start; gap: 8px; }
-  .hg-say {
-    flex: 1; min-width: 0; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
-    font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13.5px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere;
+  .sh-field input::placeholder { color: var(--text-light); opacity: 1; }
+  .sh-field input:focus, .sh-field select:focus { outline: 2px solid var(--primary-light); outline-offset: 0; border-color: var(--primary-light); }
+  @media (prefers-reduced-motion: reduce) { .sh-chev { transition: none; } }
+  @container sh (max-width: 1000px) {
+    .sh-walk-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .sh-ready, .sh-tell { grid-column: 1 / -1; }
   }
-  .hg-blank { color: var(--text-light); text-decoration: underline dotted; text-underline-offset: 3px; }
-  .hg-copy { flex-shrink: 0; min-width: 92px; border: 1.5px solid var(--primary-light); background: var(--primary-light); color: #fff; }
-  .hg-copy:hover { filter: brightness(1.08); }
-  .hg-copy.hg-copied { background: var(--card); color: var(--hg-accent); border-color: var(--hg-accent); }
-  .hg-where { margin: 0; font-size: 13px; color: var(--text-light); }
-  .hg-ask { margin-top: 18px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--hg-wash); display: flex; flex-direction: column; gap: 8px; }
-  .hg-ask-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; }
-  .hg-ask-head .hg-cap { margin: 0; color: var(--hg-claude); }
-  .hg-ask-head .hg-field { flex-direction: row; align-items: center; gap: 8px; }
-  .hg-ask-head .hg-field select, .hg-ask-head .hg-field input { width: auto; min-width: 180px; max-width: 100%; }
-
-  /* Less room (the Jobs list or Job Chat open, a tablet): the walkthrough's cards two by two */
-  @container hg (max-width: 1060px) {
-    .hg-walk-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    .hg-ready, .hg-tell { grid-column: 1 / -1; }
+  /* Narrow (a phone): each job, then its next move, under it; nothing sideways; bigger tap targets */
+  @container sh (max-width: 700px) {
+    .sh { padding: 18px 16px 28px; gap: 20px; }
+    .sh-head { flex-wrap: wrap; gap: 12px 14px; }
+    .sh-num { font-size: 56px; }
+    .sh-title { font-size: 26px; }
+    .sh-head-btn { margin-top: 0; }
+    .sh-job { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 0; }
+    .sh-coming-row { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; }
+    .sh-coming-sub { grid-column: 1; grid-row: 2; }
+    .sh-coming-pct { grid-column: 2; grid-row: 1 / span 2; }
+    .sh-walk-grid { grid-template-columns: minmax(0, 1fr); }
+    .sh-say-row { flex-direction: column; align-items: stretch; }
+    .sh-btn, .sh-copy, .sh-tick, .sh-prog { min-height: 44px; }
+    .sh-name { min-height: 40px; }
+    .sh-item { min-height: 44px; }
+    .sh-steps li { grid-template-columns: 28px minmax(0, 1fr); }
+    .sh-steps .sh-chip { grid-column: 2; }
   }
-  /* Narrow: the guide in one column, its walkthrough right under its buttons */
-  @container hg (max-width: 820px) {
-    .hg-panel { grid-template-columns: minmax(0, 1fr); padding: 16px; }
-    .hg-what, .hg-how, .hg-walk { grid-column: auto; grid-row: auto; }
-    .hg-title { font-size: 26px; }
-  }
-  /* A phone: the stations wrap four across, with no line between them */
-  @container hg (max-width: 700px) {
-    .hg-track { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 14px; }
-    .hg-track::before, .hg-stn[aria-selected="true"]::after { display: none; }
-  }
-  .hg-track.hg-many { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); row-gap: 14px; }
-  .hg-track.hg-many::before, .hg-many .hg-stn[aria-selected="true"]::after { display: none; }
-  @container hg (max-width: 480px) {
-    #homeGuideBody .hg-walk-grid { grid-template-columns: minmax(0, 1fr); }
-    .hg-list li { grid-template-columns: 30px minmax(0, 1fr); }
-    .hg-list .hg-who { grid-column: 2; justify-self: start; }
-    .hg-dot { width: 48px; height: 48px; }
-    .hg-stn-name { font-size: 14px; }
-    .hg-say-row { flex-direction: column; align-items: stretch; }
-    .hg-facts { column-gap: 12px; }
-  }
-  @media (max-width: 480px) { #homeGuideBody { padding: 16px 16px 28px; } }
   /* Compose row — same container/input recipe as .my-checklist-add-bar
      (job-picker + text + button), including the var(--bg)-on-var(--card)
      field treatment — a plain <select>/<input> with no explicit
@@ -3203,7 +3205,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="csaws"] .manager-sidebar,
     body[data-mobile-view="dtoday"] .manager-sidebar,
     body[data-mobile-view="lyard"] .manager-sidebar,
-    body[data-mobile-view="pdeliver"] .manager-sidebar { display: none; }
+    body[data-mobile-view="pdeliver"] .manager-sidebar,
+    body[data-mobile-view="step"] .manager-sidebar { display: none; }
     body[data-mobile-view="home"] .app-shell-main,
     body[data-mobile-view="checklist"] .app-shell-main,
     body[data-mobile-view="board"] .app-shell-main,
@@ -3216,7 +3219,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="csaws"] .app-shell-main,
     body[data-mobile-view="dtoday"] .app-shell-main,
     body[data-mobile-view="lyard"] .app-shell-main,
-    body[data-mobile-view="pdeliver"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
+    body[data-mobile-view="pdeliver"] .app-shell-main,
+    body[data-mobile-view="step"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
     /* The work card's inset only while it's showing (it collapses to zero
        width on the Jobs view, where a margin would leave a sliver). */
     body .app-shell-main { margin: 0; }
@@ -3232,7 +3236,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="csaws"] .app-shell-main,
     body[data-mobile-view="dtoday"] .app-shell-main,
     body[data-mobile-view="lyard"] .app-shell-main,
-    body[data-mobile-view="pdeliver"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
+    body[data-mobile-view="pdeliver"] .app-shell-main,
+    body[data-mobile-view="step"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
     /* #formArea escapes that zero-width collapse via position:fixed —
        its width:min(888px,100%) then resolves against the viewport
        instead of its now-collapsed containing block, and fixed
@@ -4143,10 +4148,10 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <!-- Bunk Organizer (src/app/bunk-organizer.ts): the whole program, run on TeamSync's server. Hidden
          until the server says it is on and you may use it (editor or above). -->
     <!-- The Panel area (src/app/areas.ts, panel-today.ts, built.ts). Hidden until a job has panels. -->
-    <button type="button" class="nav-tab" data-tab="dtoday" data-area="design" id="tab-dtoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#8e6bd6"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
-    <button type="button" class="nav-tab" data-tab="ctoday" data-area="cut" id="tab-ctoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
+    <button type="button" class="nav-tab" data-tab="dtoday" data-area="design" id="tab-dtoday" title="Design" aria-label="Design" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#8e6bd6"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Design</span></button>
+    <button type="button" class="nav-tab" data-tab="ctoday" data-area="cut" id="tab-ctoday" title="Cut" aria-label="Cut" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Cut</span></button>
     <button type="button" class="nav-tab" data-tab="csaws" data-area="cut" id="tab-csaws" title="Saws" aria-label="Saws" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#8d6e63"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg><span class="nav-tab-label">Saws</span></button>
-    <button type="button" class="nav-tab" data-tab="ptoday" data-area="panel" id="tab-ptoday" title="Today" aria-label="Today" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#3949ab"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Today</span></button>
+    <button type="button" class="nav-tab" data-tab="ptoday" data-area="panel" id="tab-ptoday" title="Panel" aria-label="Panel" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#3949ab"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Panel</span></button>
     <button type="button" class="nav-tab" data-tab="built" data-area="panel" id="tab-built" title="Built" aria-label="Built" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="#1e7d3c"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Built</span></button>
     <button type="button" class="nav-tab" data-tab="bunks" data-area="panel" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="5" y="10" width="14" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="7" y="5" width="10" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Bunk Organizer</span></button>
     <button type="button" class="nav-tab" data-tab="pdeliver" data-area="deliver" id="tab-pdeliver" title="Deliver" aria-label="Deliver" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="2" y="6" width="12" height="10" rx="1.5" fill="#e08a2c"/><path d="M14 9h4l3 3v4h-7z" fill="#e08a2c" opacity="0.75"/><circle cx="6.5" cy="17.5" r="2" fill="#8d6e63"/><circle cx="17.5" cy="17.5" r="2" fill="#8d6e63"/></svg><span class="nav-tab-label">Deliver</span></button>
@@ -4226,8 +4231,12 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   <div class="panels-container" id="panelsContainer" role="main" tabindex="-1">
     <!-- HOME TAB -->
     <div class="tab-panel active" id="panel-home">
-      <!-- Home: how a job runs at APS (src/app/home-guide.ts). -->
+      <!-- Home: the map of how a job runs at APS (src/app/home-guide.ts). -->
       <div class="aps-page" id="homeGuideBody"></div>
+    </div>
+    <!-- A STEP'S HOME PAGE with no area of its own: Bid, Sold, Billing, or a column of a Board that is not APS's (src/app/step-home.ts); opened from Home's map. -->
+    <div class="tab-panel" id="panel-step">
+      <div class="aps-page" id="stepBody"></div>
     </div>
     <!-- MY CHECKLIST TAB -->
     <div class="tab-panel" id="panel-checklist">
@@ -4459,7 +4468,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <div class="tab-panel" id="panel-bunks">
       <div id="bunksBody"></div>
     </div>
-    <!-- DESIGN AND CUT AREAS: Today (design-today.ts, cut-today.ts; rows in stage-today.ts) and Saws -->
+    <!-- DESIGN AND CUT AREAS: each step's home page (design-today.ts, cut-today.ts; drawn by step-home.ts) and Saws -->
     <div class="tab-panel" id="panel-dtoday">
       <div id="dtodayBody" class="aps-page"></div>
     </div>
@@ -4490,7 +4499,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     <div class="tab-panel" id="panel-ptoday">
       <div id="ptodayBody" class="aps-page"></div>
     </div>
-    <!-- PANEL AREA: Today (panel-today.ts; rows in stage-today.ts) above, Deliver (panel-lists.ts) here -->
+    <!-- PANEL AREA: its home page (panel-today.ts) above; DELIVER AREA: its home page (panel-lists.ts) here; both drawn by step-home.ts -->
     <div class="tab-panel" id="panel-pdeliver">
       <div id="pdeliverBody" class="aps-page"></div>
     </div>

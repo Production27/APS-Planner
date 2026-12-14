@@ -1,15 +1,14 @@
-// The Deliver area's page (its own area since 2026-12-14; Karl picked it 2026-12-12 from
-// https://claude.ai/artifact/436v2D5LaqV1CSG9fEHzVB): the deliveries by day, this week and next,
-// with the Deliver checklist as tap buttons and how many trucks the Bunk Organizer planned
-// (POST /hub/built { action: "trucks" }); on top, the deliveries whose day has passed with that
-// checklist not done. A job's name opens its card window (src/app/stage-today.ts).
+// The Deliver area's page (its own area since 2026-12-14): Deliver's home page (step-home.ts, look A).
+// The deliveries by date, for every job with a Deliver task (not only the cards in the Deliver column):
+// on top the ones whose day has passed with the Deliver checklist not done, then this week, then next
+// week, each with its parts, how far its panels are and how many trucks the Bunk Organizer planned
+// (POST /hub/built { action: "trucks" }); its next move is the first open Deliver checklist item.
+// A job's name opens its card window (src/app/stage-today.ts).
 // Nothing new is stored: these are the Board's cards, their stage checklists and the schedule's
 // Panel and Deliver tasks, read from the open project.
 import type { ChecklistItem } from '../core/types';
-import { escapeHtml } from '../utils/html';
-import { hasMinTier } from '../auth/permissions';
-import { toggleMyChecklistItemDone } from '../views/checklist';
-import { stage, itemsOf, day10, todayIso, dayName, infoOf, tasksIn, countDone as countOf, registerPage, redrawIfShown, type Info } from './stage-today';
+import { stage, itemsOf, day10, todayIso, dayName, infoOf, tasksIn, countDone as countOf, redrawIfShown, type Info } from './stage-today';
+import { stepHomeHtml, wireStepPage, type JobRow, type Group } from './step-home';
 import { postUsersEndpoint } from './worker-client';
 
 const plusDays = (iso: string, n: number) => {
@@ -17,10 +16,6 @@ const plusDays = (iso: string, n: number) => {
   d.setDate(d.getDate() + n);
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 };
-
-function checkbox(cardId: string, item: ChecklistItem, can: boolean): string {
-  return '<input type="checkbox" data-card="' + escapeHtml(cardId) + '" data-item="' + escapeHtml(String(item.id)) + '"' + (item.done ? ' checked' : '') + (can ? '' : ' disabled') + '>';
-}
 
 export interface DRow { info: Info; items: ChecklistItem[]; panelItems: ChecklistItem[]; parts: { part: string; date: string }[]; date: string }
 
@@ -94,28 +89,23 @@ function drawDeliver(): void {
   const lists = deliveries();
   if (!deliver || !lists) { body.innerHTML = '<p class="built-msg">This project\'s Board has no Deliver stage.</p>'; return; }
   const { passed, week, later } = lists;
-  const can = hasMinTier('editor');
-  const row = (r: DRow, pills: boolean, kind: string) => {
+  // A delivery in look A: when, the parts and how far the panels are, the trucks planned; its next move
+  // is the first open item of the Deliver checklist.
+  const row = (r: DRow, kind: string): JobRow => {
     const pDone = countOf(r.panelItems);
     const ready = r.panelItems.length > 0 && pDone === r.panelItems.length;
-    const what = kind === 'passed' ? (countOf(r.items) ? countOf(r.items) + ' of ' + r.items.length + ' ticked on the Deliver checklist' : 'nothing ticked on the Deliver checklist')
-      : ready ? 'all panels built' : r.panelItems.length ? 'Panel checklist ' + pDone + ' of ' + r.panelItems.length : '';
-    const sub = [partsText(r.parts), what, kind === 'passed' ? '' : truckHint(trucks.get(r.info.job.id), r.info.phaseName)].filter(Boolean).join(' · ');
-    return '<div class="pd-row" data-card="' + escapeHtml(String(r.info.card.id)) + '"><div class="pd-day">' + escapeHtml(dayName(r.date)) + '</div>' +
-      '<div class="pt-name"><button type="button" class="st-name" data-open-card="' + escapeHtml(String(r.info.card.id)) + '" title="Open this job\'s card">' + escapeHtml(r.info.label) + '</button>' + (sub ? '<small' + (ready && kind !== 'passed' ? ' class="pd-ready"' : '') + '>' + escapeHtml(sub) + '</small>' : '') + '</div>' +
-      (pills ? '<div class="pd-pills">' + r.items.map((it) => '<label class="pd-pill' + (it.done ? ' done' : '') + '">' + checkbox(String(r.info.card.id), it, can) + '<span>' + escapeHtml(it.text) + '</span></label>').join('') + '</div>'
-        : '<div class="pt-side">' + countOf(r.items) + ' of ' + r.items.length + '</div>') +
-      '</div>';
+    const what = kind === 'passed' ? '' : ready ? 'all panels built' : r.panelItems.length ? 'Panel checklist ' + pDone + ' of ' + r.panelItems.length : '';
+    return {
+      info: r.info, items: r.items,
+      meta: [{ text: (kind === 'passed' ? 'was to deliver ' : 'delivers ') + dayName(r.date), late: kind === 'passed' }, { text: partsText(r.parts) }, { text: what },
+        { text: kind === 'passed' ? '' : truckHint(trucks.get(r.info.job.id), r.info.phaseName) }],
+    };
   };
-  body.innerHTML = '<div class="built-wrap">' +
-    (passed.length ? '<div class="pt-box pd-passed"><div class="pt-cap">Delivery day passed, not ticked yet</div>' + passed.map((r) => row(r, true, 'passed')).join('') + '</div>' : '') +
-    '<div class="pt-box"><div class="pt-cap">This week</div>' + (week.length ? week.map((r) => row(r, true, 'week')).join('') : '<p class="pt-none">No deliveries scheduled this week.</p>') + '</div>' +
-    '<div class="pt-box"><div class="pt-cap">Next week</div>' + (later.length ? later.map((r) => row(r, false, 'later')).join('') : '<p class="pt-none">No deliveries scheduled next week.</p>') + '</div>' +
-    '</div>';
-  body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((box) => box.addEventListener('change', () => {
-    toggleMyChecklistItemDone(activeProjectId as string, box.dataset.card as string, deliver.id, box.dataset.item as string);
-    drawDeliver();
-  }));
+  const groups: Group[] = [];
+  if (passed.length) groups.push({ title: 'Delivery day passed, not ticked yet', rows: passed.map((r) => row(r, 'passed')), none: '', warn: true });
+  groups.push({ title: 'This week', rows: week.map((r) => row(r, 'week')), none: 'No deliveries scheduled this week.' });
+  groups.push({ title: 'Next week', rows: later.map((r) => row(r, 'later')), none: 'No deliveries scheduled next week.' });
+  body.innerHTML = stepHomeHtml({ tab: 'pdeliver', col: deliver, groups });
   if (!trucksAsked) {
     trucksAsked = true;
     postUsersEndpoint('hub/built', { action: 'trucks' }).then((d) => {
@@ -128,6 +118,6 @@ function drawDeliver(): void {
 
 // switchTab('pdeliver') calls this each time the page is shown.
 export function showPanelDeliver(): void {
-  registerPage({ tab: 'pdeliver', body: 'pdeliverBody', draw: drawDeliver });
+  wireStepPage({ tab: 'pdeliver', body: 'pdeliverBody', draw: drawDeliver });
   drawDeliver();
 }

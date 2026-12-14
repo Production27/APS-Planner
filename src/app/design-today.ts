@@ -1,9 +1,9 @@
-// The Design area's page (the APS layer, src/app/areas.ts):
-//   Today  the jobs in the Design stage, each with what is next on its design checklist and when
-//          Cut starts, the checklist to tick right there, and under them the jobs still in Sold
-//          (what Design waits on). The rows and the checklist are src/app/stage-today.ts.
+// The Design area's first page (the APS layer, src/app/areas.ts): Design's home page (step-home.ts).
+// The jobs in the Design stage, soonest Cut first, each with when Cut starts and its next move; under
+// them the jobs still in Sold (what Design waits on).
 import type { BoardColumn } from '../core/types';
-import { stage, dayName, todayIso, itemsOf, countDone, cardsIn, tasksIn, firstStart, stageRowsHtml, comingRowsHtml, registerPage, type Info, type StageRow, type ComingRow } from './stage-today';
+import { stage, dayName, todayIso, itemsOf, countDone, cardsIn, tasksIn, firstStart, type Info } from './stage-today';
+import { stepHomeHtml, wireStepPage, type JobRow, type ComingRow } from './step-home';
 
 interface Row { info: Info; items: ReturnType<typeof itemsOf>; next: string; cut: string }
 
@@ -19,7 +19,6 @@ function rowsIn(col: BoardColumn | undefined, cutCol: BoardColumn | undefined): 
   return rows;
 }
 
-const cutText = (cut: string) => (cut ? (cut < todayIso() ? 'cut was to start ' : 'cut starts ') + dayName(cut) : '');
 const pctOf = (r: Row) => (r.items.length ? Math.round((countDone(r.items) / r.items.length) * 100) : 0);
 
 function drawToday(): void {
@@ -27,22 +26,21 @@ function drawToday(): void {
   if (!body) return;
   const design = stage(/^design/), cut = stage(/^cut/);
   if (!design) { body.innerHTML = '<p class="built-msg">This project\'s Board has no Design stage.</p>'; return; }
-  const now: StageRow[] = rowsIn(design, cut).map((r) => ({
-    info: r.info, items: r.items, pct: pctOf(r),
-    sub: [r.next ? 'next: ' + r.next : '', cutText(r.cut)].filter(Boolean).join(' · '),
+  const today = todayIso();
+  const rows: JobRow[] = rowsIn(design, cut).map((r) => {
+    const late = !!r.cut && r.cut < today && countDone(r.items) < r.items.length;
+    return { info: r.info, items: r.items, meta: [{ text: r.cut ? (r.cut < today ? 'cut was to start ' : 'cut starts ') + dayName(r.cut) : '', late }] };
+  });
+  const sold = stage(/^sold/);
+  const coming: ComingRow[] = rowsIn(sold, cut).map((r) => ({
+    info: r.info, name: r.info.label, pct: r.items.length ? pctOf(r) + '%' : '',
+    sub: [r.items.length ? countDone(r.items) + ' of ' + r.items.length + ' done' : '', r.cut ? 'cut starts ' + dayName(r.cut) : ''].filter(Boolean).join(' · '),
   }));
-  const next: ComingRow[] = rowsIn(stage(/^sold/), cut).map((r) => ({
-    info: r.info, name: r.info.label, pct: r.items.length ? pctOf(r) : null, side: '',
-    sub: [r.items.length ? countDone(r.items) + ' of ' + r.items.length + ' done' : '', r.next ? 'next: ' + r.next : '', cutText(r.cut)].filter(Boolean).join(' · '),
-  }));
-  body.innerHTML = '<div class="built-wrap">' +
-    '<div class="pt-box"><div class="pt-cap">In design now</div>' + (now.length ? stageRowsHtml('dtoday', design, 'Design', now) : '<p class="pt-none">No job is in the Design stage.</p>') + '</div>' +
-    (next.length ? '<div class="pt-box"><div class="pt-cap">Coming from Sold</div>' + comingRowsHtml(next) + '</div>' : '') +
-    '</div>';
+  body.innerHTML = stepHomeHtml({ tab: 'dtoday', col: design, rows, coming: sold ? { title: 'Coming from ' + sold.label, rows: coming } : undefined });
 }
 
 // switchTab('dtoday') calls this each time the page is shown.
 export function showDesignToday(): void {
-  registerPage({ tab: 'dtoday', body: 'dtodayBody', draw: drawToday });
+  wireStepPage({ tab: 'dtoday', body: 'dtodayBody', draw: drawToday });
   drawToday();
 }

@@ -23,6 +23,7 @@ import { showPanelDeliver } from '../app/panel-lists';
 import { showPanelToday } from '../app/panel-today';
 import { syncAreaToTab, pageName } from '../app/areas';
 import { drawHomeGuide, showHomeGuide } from '../app/home-guide';
+import { showStep, stepPageTitle } from '../app/step-home';
 import { toIsoDate } from '../utils/date';
 import { renderGantt, setupScrollSync } from './gantt';
 import { renderCalendar, initCalendarDragHandlers } from './calendar';
@@ -77,16 +78,19 @@ function switchTab(tab: string): void {
   const tabBtn = document.getElementById('tab-' + tab);
   if (tabBtn) { tabBtn.classList.add('active'); tabBtn.setAttribute('aria-current', 'page'); }
   // The page name in the top bar is the tab's own name (its tooltip), with its area in front for an
-  // APS area's page ("Cut · Today", src/app/areas.ts pageName()). Home has no page button of its own.
+  // APS area's page ("Cut · Saws", src/app/areas.ts pageName()). Home has no page button of its own;
+  // a step's page with no area (Bid, Sold, Billing, src/app/step-home.ts) shows the step's name.
   const pageTitle = document.getElementById('appNavPage');
   if (pageTitle) {
     if (tab === 'home') pageTitle.textContent = 'Home';
+    else if (tab === 'step') pageTitle.textContent = stepPageTitle();
     else if (tabBtn) pageTitle.textContent = pageName(tab, tabBtn.title);
   }
   const panel = document.getElementById('panel-' + tab);
   if (!panel) { switchTab('home'); return; }   // a page that is no longer there
   panel.classList.add('active');
   if (tab === 'home') { showHomeGuide(); }
+  else if (tab === 'step') { showStep(); }
   else if (tab === 'gantt') { setTimeout(() => { renderGantt(); setupScrollSync(); }, 50); }
   else if (tab === 'board') { renderBoard(); }
   else if (tab === 'calendar') { renderCalendar(); setTimeout(initCalendarDragHandlers, 100); }
@@ -308,7 +312,7 @@ function buildHomeStageSummary(): HomeStageSummaryRow[] {
   });
 }
 
-// Home (Karl, 2026-12-14): how a job runs at APS, drawn by src/app/home-guide.ts.
+// Home (Karl, 2026-12-14): the map of how a job runs at APS, drawn by src/app/home-guide.ts.
 // renderAll() and a few Board settings call this; it redraws whether or
 // not Home is shown, so Home is right the moment it is opened.
 function renderHomeDashboard(): void {

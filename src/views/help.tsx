@@ -78,10 +78,22 @@ const SECTIONS: Section[] = [
     body: () => (
       <ul>
         <li>The <b>TeamSync</b> name at the top left always brings you back to Home.</li>
-        <li>Home shows how a job runs: each step from bid to billing, in order, with who owns it. Click a step (or use the arrow keys) to see its guide.</li>
-        <li>A step's guide says when it starts and when it is done, and lists its checklist in order: what each item means and who does it.</li>
-        <li>Its buttons take you to the right page, like the Board column with that step's jobs.</li>
-        <li><b>Bid a new job</b> and <b>Mark a job sold</b> show what to tell Claude: fill in the blanks, press <b>Copy</b>, then open Claude on the office computer, paste it and press Enter. Design and Billing have a small <b>Tell Claude</b> box too.</li>
+        <li>Home is the map of how a job runs: each step from bid to billing, in order, with who owns it and how many jobs are in it. <b>Waiting on you</b> counts the jobs whose next move is yours.</li>
+        <li>Click a step to open its page.</li>
+      </ul>
+    ),
+  },
+  {
+    id: 'steps',
+    title: "A step's page",
+    body: () => (
+      <ul>
+        <li>Every step has its own page: Design, Cut, Panel and Deliver open from the buttons across the top; Bid, Sold and Billing from Home.</li>
+        <li>The big number is the step's place in the job. Under it, every job in the step: on the left how far it is (one small bar per checklist item, <b>5 of 8 done</b> and the item it is on now), on the right the next move.</li>
+        <li>The next move says whose it is. <b>Your move</b>: tick the box when it is done. <b>Claude's move</b>: press <b>Copy</b> and paste the words to Claude on the office computer. <b>Runs by itself</b>: nothing to do.</li>
+        <li>Click the bars to see the whole checklist and tick any item. Click a job's name to open its card.</li>
+        <li>On Bid, <b>Bid a new job</b>, and on Sold, <b>Mark a job sold</b>, show what to tell Claude: fill in the blanks, press <b>Copy</b>, then paste it.</li>
+        <li><b>How it works, start to finish</b> at the bottom lists the step's checklist with what each item means and who does it.</li>
       </ul>
     ),
   },
@@ -220,7 +232,7 @@ const SECTIONS: Section[] = [
 
 // The section that opens first for each page (tab ids from switchTab()).
 const SECTION_FOR_TAB: Record<string, string> = {
-  home: 'home', checklist: 'checklist', calendar: 'calendar', gantt: 'gantt', board: 'board', reports: 'reports', jobs: 'jobs', jobchat: 'chat',
+  home: 'home', step: 'steps', dtoday: 'steps', ctoday: 'steps', ptoday: 'steps', pdeliver: 'steps', checklist: 'checklist', calendar: 'calendar', gantt: 'gantt', board: 'board', reports: 'reports', jobs: 'jobs', jobchat: 'chat',
 };
 
 function HelpPanel({ openId, onClose, onTour }: { openId: string; onClose: () => void; onTour: () => void }) {

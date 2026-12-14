@@ -1,12 +1,10 @@
-// What the APS areas' Today pages share (Design, Cut and Panel, src/app/areas.ts; Karl approved
-// 2026-12-14): each lists the Board cards in its stage, one row per card with a short line, a meter
-// and that stage's checklist to tick right there, and under them what is coming from the stage
-// before. Tapping a job's name opens the same card window the Board opens (#cardModal).
+// What the steps' home pages share (src/app/step-home.ts draws them): the Board cards in a stage, their
+// stage checklist, their tasks in a stage, the server's rows matched to cards, and the pages' registry
+// (a job's name opens the same card window the Board opens, #cardModal; a redraw keeps what is open).
 // Nothing new is stored: these are the Board's cards and their stage checklists (the same items the
 // job window and My Checklist show), read from the open project.
 import type { BoardCard, BoardColumn, ChecklistItem, Job, Phase, Task } from '../core/types';
 import { findJob, getJobPhases } from '../core/models';
-import { escapeHtml } from '../utils/html';
 import { hasMinTier } from '../auth/permissions';
 import { toggleMyChecklistItemDone } from '../views/checklist';
 import { openEditCard } from '../views/board';
@@ -93,53 +91,14 @@ export function pctFor(info: Info, rows: ServerRow[], word: string): { pct: numb
   };
 }
 
-// ---- The rows ----
-
-export interface StageRow { info: Info; sub: string; late?: boolean; items: ChecklistItem[]; pct: number | null; built?: boolean }
-export interface ComingRow { info: Info | null; name: string; sub: string; pct: number | null; side: string }
-
-// The rows a person opened stay open while TeamSync is open (per page and card).
+// ---- The rows a person opened (the whole checklist under a job's row on a step's home page) ----
+// They stay open while TeamSync is open (per page and card).
 const opened = new Set<string>();
-
-function nameHtml(info: Info | null, name: string): string {
-  if (!info) return '<b>' + escapeHtml(name) + '</b>';
-  return '<button type="button" class="st-name" data-open-card="' + escapeHtml(String(info.card.id)) + '" title="Open this job\'s card">' + escapeHtml(name) + '</button>';
-}
-function meterHtml(pct: number | null): string {
-  if (pct === null) return '<div></div><div></div>';
-  return '<div class="pt-meter" aria-hidden="true"><i style="width:' + pct + '%"></i></div><div class="pt-pct">' + pct + '%</div>';
-}
-
-export function stageRowsHtml(tab: string, col: BoardColumn, word: string, rows: StageRow[]): string {
-  const can = hasMinTier('editor');
-  return rows.map((r) => {
-    const id = String(r.info.card.id);
-    const open = opened.has(tab + '|' + id);
-    const done = countDone(r.items);
-    const listId = tab + '-list-' + id.replace(/[^\w-]/g, '_');
-    return '<div class="st-row" data-card="' + escapeHtml(id) + '">' +
-      '<div class="pt-row"><div class="pt-name">' + nameHtml(r.info, r.info.label) +
-        (r.sub ? '<small' + (r.late ? ' class="st-late"' : '') + '>' + escapeHtml(r.sub) + '</small>' : '') + '</div>' + meterHtml(r.pct) + '</div>' +
-      ((r.items.length || r.built) ? '<div class="st-acts">' +
-        (r.items.length ? '<button type="button" class="st-btn st-toggle" data-toggle="' + escapeHtml(id) + '" aria-expanded="' + open + '" aria-controls="' + escapeHtml(listId) + '">' +
-          '<span class="st-chev" aria-hidden="true"></span>' + escapeHtml(word) + ' checklist ' + done + ' of ' + r.items.length + '</button>' : '') +
-        (r.built ? '<button type="button" class="st-btn" data-built="' + escapeHtml(String(r.info.job.id)) + '" title="Open this job on the Built page">Built</button>' : '') +
-      '</div>' : '') +
-      '<div class="st-list" id="' + escapeHtml(listId) + '"' + (open ? '' : ' hidden') + '>' + (open ? r.items.map((it) =>
-        '<label class="dl-item' + (it.done ? ' done' : '') + '"><input type="checkbox" data-col="' + escapeHtml(col.id) + '" data-card="' + escapeHtml(id) + '" data-item="' + escapeHtml(String(it.id)) + '"' +
-        (it.done ? ' checked' : '') + (can ? '' : ' disabled') + '><span>' + escapeHtml(it.text) + '</span></label>').join('') : '') + '</div>' +
-      '</div>';
-  }).join('');
-}
-
-export function comingRowsHtml(rows: ComingRow[]): string {
-  return rows.map((r) => '<div class="pt-row"><div class="pt-name">' + nameHtml(r.info, r.name) + (r.sub ? '<small>' + escapeHtml(r.sub) + '</small>' : '') + '</div>' +
-    (r.pct !== null ? meterHtml(r.pct) : '<div class="pt-side">' + escapeHtml(r.side) + '</div><div></div>') + '</div>').join('');
-}
+export const isOpened = (tab: string, cardId: string) => opened.has(tab + '|' + cardId);
 
 // ---- Opening a card, ticking, redrawing ----
 
-interface Page { tab: string; body: string; draw: () => void; onBuilt?: (jobId: string) => void }
+interface Page { tab: string; body: string; draw: () => void }
 const pages: Page[] = [];
 const shownPage = () => pages.find((p) => { const el = document.getElementById('panel-' + p.tab); return !!el && el.classList.contains('active'); });
 const isBusy = (p: Page) => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('#' + p.body));
@@ -171,8 +130,9 @@ function openCard(cardId: string): void {
 }
 const cssId = (s: string) => s.replace(/["\\]/g, '\\$&');
 
-// Each page calls this once: a page's job names open the card window; a row's checklist button opens
-// and closes it; its boxes tick the card's own stage checklist (editor and above).
+// Each page calls this once (through step-home.ts wireStepPage()): a page's job names open the card
+// window; a row's checklist bars open and close its whole checklist; its boxes tick the card's own stage
+// checklist (editor and above).
 export function registerPage(page: Page): void {
   if (pages.some((p) => p.tab === page.tab)) return;
   pages.push(page);
@@ -189,10 +149,7 @@ export function registerPage(page: Page): void {
       const key = page.tab + '|' + tog.dataset.toggle;
       if (opened.has(key)) opened.delete(key); else opened.add(key);
       redraw(page, '[data-toggle="' + cssId(tog.dataset.toggle as string) + '"]');
-      return;
     }
-    const built = t.closest('[data-built]') as HTMLElement | null;
-    if (built && page.onBuilt) page.onBuilt(built.dataset.built as string);
   });
   body.addEventListener('change', (e) => {
     const box = e.target as HTMLInputElement;
@@ -211,8 +168,8 @@ export function redrawIfShown(tab?: string): void {
 }
 
 // ---- Which pages show ----
-// Today in Design shows when the Board has a Design stage; Cut's and Panel's Today when it has that
-// stage or the shop pages are on (built.ts: a job has panels); Deliver when there is a Deliver stage.
+// Design's page shows when the Board has a Design stage; Cut's and Panel's when it has that stage or
+// the shop pages are on (built.ts: a job has panels); Deliver's when there is a Deliver stage.
 let shopOn = false;
 export const shopPagesOn = () => shopOn;
 export function setShopPages(on: boolean): void { shopOn = on; showTabs(); }

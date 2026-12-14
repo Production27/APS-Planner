@@ -24,9 +24,9 @@ const cut = { today: TODAY,
 const view = { job: { projectId: 'p1', jobId: 'j2', name: 'Sawatzke' }, canMark: true, today: TODAY, days: [], built: 0, total: 12,
   floors: [{ id: 'h|', label: 'All panels', hub: 'h', files: ['s.ehx'], groups: [{ name: 'Panels', kind: 'ext', panels: [{ id: '1E-1', f: 0, in: 144, k: 'ext', d: '' }] }], built: 0, total: 12 }] };
 
-async function setup(page, { built = true, bunks = false, width = 1366, height = 800, before, mock = {}, gate, user = 'testadmin' } = {}) {
+async function setup(page, { built = true, bunks = false, width = 1366, height = 800, before, mock = {}, gate, user = 'testadmin', role = 'admin' } = {}) {
   await page.setViewportSize({ width, height });
-  await seedSession(page, { role: 'admin', username: user });
+  await seedSession(page, { role, username: user });
   await mockRoomWebSocket(page);
   await page.addInitScript((u) => localStorage.setItem('gantt_tutorial_state_v1_' + u, JSON.stringify({ neverShow: true })), user);
   if (before) await page.addInitScript(before);
@@ -137,7 +137,11 @@ test('areas: Scheduling is TeamSync as it was; the areas run across the header, 
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/sched-calendar.png' }); }
 });
 
-test("areas: Panel Today lists the jobs in the Panel stage with their checklist; a job's name opens its card, Built opens the Built page; the feet per day are on the Built page", async ({ page }) => {
+// A step's home page (src/app/step-home.ts): its rows, by job name.
+const shRows = (page, tab) => page.locator('#' + tab + 'Body .sh-job');
+const shRow = (page, tab, name) => shRows(page, tab).filter({ has: page.locator('.sh-left > .sh-name', { hasText: new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') }) });
+
+test("areas: Panel's first page is Panel's home: the feet in one line, the jobs in Panel with their next move; a name opens its card; Mark panels built opens the Built page; the feet per day are on the Built page", async ({ page }) => {
   const asked = await setup(page, { mock: {
     jobs: [{ projectId: 'p1', jobId: 'job-1', name: 'Project Summary 1', rank: 0, built: 0, total: 50 }],
     today: Object.assign({}, today, {
@@ -154,56 +158,76 @@ test("areas: Panel Today lists the jobs in the Panel stage with their checklist;
   await page.locator('#area-panel').click();
   await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
   await expect(page.locator('#area-panel')).toHaveClass(/active/);
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Built']);   // (the Bunk Organizer joins them when it is switched on; Deliver is its own area)
-  await expect(page.locator('#appNavPage')).toHaveText('Panel · Today');
-  await expect(page.locator('.pt-big').first()).toHaveText('412 ft');
-  await expect(page.locator('.pt-big').nth(1)).toHaveText('1,151 ft');
-  // the job in Panel: its name, late (Panel was due yesterday), when it delivers, how far it is built
-  const row = page.locator('#ptodayBody .st-row');
+  // the page is named for its step: the tab, its tooltip and the name under the header
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Panel', 'Built']);   // (the Bunk Organizer joins them when it is switched on; Deliver is its own area)
+  await expect(page.locator('#tab-ptoday')).toHaveAttribute('title', 'Panel');
+  await expect(page.locator('#tab-ptoday')).toHaveAccessibleName('Panel');
+  await expect(page.locator('#appNavPage')).toHaveText('Panel');
+  // the head: the step's number (its place among the Board's steps), its name; no buttons
+  await expect(page.locator('#ptodayBody .sh-num')).toHaveText('3');   // Bid, Cut, Panel
+  await expect(page.locator('#ptodayBody .sh-title')).toContainText('Panel');
+  await expect(page.locator('#ptodayBody .sh-head .sh-btn')).toHaveCount(0);
+  // the feet, in one flat line
+  await expect(page.locator('#ptodayBody .sh-status .sh-stat')).toHaveText(['412 ft built today', '1,151 ft this week']);
+  // the job in Panel: late (Panel was due yesterday), when it delivers, how far it is built
+  const row = shRows(page, 'ptoday');
   await expect(row).toHaveCount(1);
-  await expect(row.locator('.st-name')).toHaveText(names[0].name);
-  await expect(row.locator('small')).toContainText('was due');
-  await expect(row.locator('small')).toContainText('delivers');
-  await expect(row.locator('small')).toHaveClass(/st-late/);
-  await expect(row.locator('.pt-pct')).toHaveText('41%');
+  await expect(row.locator('.sh-left > .sh-name')).toHaveText(names[0].name);
+  await expect(row.locator('.sh-meta')).toContainText('Was due');
+  await expect(row.locator('.sh-meta')).toContainText('delivers');
+  await expect(row.locator('.sh-meta')).toContainText('41% built');
+  await expect(row.locator('.sh-meta .sh-late')).toHaveCount(1);
+  await expect(row.locator('.sh-bars i')).toHaveCount(3);
+  await expect(row.locator('.sh-bars i.d')).toHaveCount(1);
+  await expect(row.locator('.sh-bars i.n')).toHaveCount(1);
+  await expect(row.locator('.sh-on')).toHaveText('1 of 3 done · now on Interior walls built');
+  // the next move: nobody is set for Panel here; build the interior walls; Mark panels built is right there
+  await expect(row.locator('.sh-who')).toHaveText('Next up');
+  await expect(row.locator('.sh-do')).toHaveText('Build the interior walls');
+  await expect(row.locator('.sh-hint')).toHaveText('Same. TeamSync adds up the feet per day.');
+  await expect(row.locator('.sh-next .sh-tick')).toHaveText('Interior walls built');
   // coming from Cut: the job matched to its card (its name opens it), one with no card is plain text
-  const coming = page.locator('#ptodayBody .pt-box', { hasText: 'Coming from Cut' });
-  await expect(coming.locator('.pt-row')).toHaveCount(2);
-  await expect(coming.locator('.pt-row').first().locator('.st-name')).toHaveText(names[1].name);
-  await expect(coming.locator('.pt-row').first()).toContainText('cut 31%');
-  await expect(coming.locator('.pt-row').nth(1).locator('.st-name')).toHaveCount(0);
-  await expect(coming.locator('.pt-row').nth(1)).toContainText('Highland');
+  const coming = page.locator('#ptodayBody .sh-coming');
+  await expect(coming.locator('.sh-cap')).toHaveText('Coming from Cut');
+  await expect(coming.locator('.sh-coming-row')).toHaveCount(2);
+  await expect(coming.locator('.sh-coming-row').first().locator('.sh-name')).toHaveText(names[1].name);
+  await expect(coming.locator('.sh-coming-row').first().locator('.sh-coming-pct')).toHaveText('31% cut');
+  await expect(coming.locator('.sh-coming-row').nth(1).locator('.sh-name')).toHaveCount(0);
+  await expect(coming.locator('.sh-coming-row').nth(1)).toContainText('Highland');
 
-  // the row starts closed; its button opens the Panel checklist to tick right there
-  const toggle = row.locator('.st-toggle');
-  await expect(toggle).toHaveText('Panel checklist 1 of 3');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(row.locator('.dl-item')).toHaveCount(0);
-  await toggle.click();
-  await expect(page.locator('#ptodayBody .st-toggle')).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#ptodayBody .st-row .dl-item')).toHaveCount(3);
-  await page.locator('#ptodayBody .dl-item', { hasText: 'Interior walls built' }).locator('input').check();
-  await expect(page.locator('#ptodayBody .st-toggle')).toHaveText('Panel checklist 2 of 3');
-  await expect(page.locator('#ptodayBody .dl-item.done')).toHaveCount(2);
+  // the tick in the next move is the card's own Panel checklist
+  await row.locator('.sh-next .sh-tick input').click();
+  await expect(shRows(page, 'ptoday').locator('.sh-on')).toHaveText('2 of 3 done · now on Bunks stacked and labeled');
   expect(await page.evaluate(() => boardCards.find((c) => c.jobId === 'job-1').checklists.panel.filter((i) => i.done).map((i) => i.id))).toEqual(['p1', 'p2']);
-  // the opened row stays open when the page is redrawn (here: someone else ticks an item)
+  await expect(shRows(page, 'ptoday').locator('.sh-do')).toHaveText('Stack and label the bunks');
+  await expect(shRows(page, 'ptoday').locator('.sh-next .sh-btn')).toHaveCount(0);   // Mark panels built goes with the walls only
+  // the bars open the whole checklist under the row; it stays open when the page is redrawn
+  const prog = shRows(page, 'ptoday').locator('.sh-prog');
+  await expect(prog).toHaveAttribute('aria-expanded', 'false');
+  await expect(shRows(page, 'ptoday').locator('.sh-item')).toHaveCount(0);
+  await prog.click();
+  await expect(shRows(page, 'ptoday').locator('.sh-prog')).toHaveAttribute('aria-expanded', 'true');
+  await expect(shRows(page, 'ptoday').locator('.sh-item')).toHaveCount(3);
+  await expect(shRows(page, 'ptoday').locator('.sh-item.done')).toHaveCount(2);
+  await shRows(page, 'ptoday').locator('.sh-item', { hasText: 'Interior walls built' }).locator('input').uncheck();
+  await expect(shRows(page, 'ptoday').locator('.sh-on')).toHaveText('1 of 3 done · now on Interior walls built');
   await page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); boardCards.find((c) => c.jobId === 'job-1').checklists.panel.find((i) => i.id === 'p3').done = true; renderAll(); });
-  await expect(page.locator('#ptodayBody .st-toggle')).toHaveText('Panel checklist 3 of 3');
-  await expect(page.locator('#ptodayBody .st-row .dl-item')).toHaveCount(3);
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-today.png' }); }
+  await expect(shRows(page, 'ptoday').locator('.sh-on')).toHaveText('2 of 3 done · now on Interior walls built');
+  await expect(shRows(page, 'ptoday').locator('.sh-item')).toHaveCount(3);
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-home-small.png' }); }
 
   // the job's name opens the card window, the same one the Board opens; the page follows what changed there
-  await page.locator('#ptodayBody .st-row .st-name').click();
+  await shRows(page, 'ptoday').locator('.sh-left > .sh-name').click();
   await expect(page.locator('#cardModal')).toHaveClass(/show/);
   await expect(page.locator('#c_title')).toHaveValue(names[0].name);
   await page.locator('#c_title').fill('Renamed In The Window');
   await page.locator('#cardCloseBtn').click();
   await expect(page.locator('#cardModal')).not.toHaveClass(/show/);
-  await expect(page.locator('#ptodayBody .st-row .st-name')).toHaveText('Renamed In The Window');
+  await expect(shRows(page, 'ptoday').locator('.sh-left > .sh-name')).toHaveText('Renamed In The Window');
   await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
 
-  // the small Built button opens the Built page on that job
-  await page.locator('#ptodayBody .st-row [data-built]').click();
+  // Mark panels built opens the Built page on that job
+  await shRows(page, 'ptoday').locator('.sh-next .sh-btn', { hasText: 'Mark panels built' }).click();
   await expect(page.locator('#panel-built')).toHaveClass(/active/);
   await expect(page.locator('#appNavPage')).toHaveText('Panel · Built');
   await expect(page.locator('#builtJob')).toHaveValue('p1|job-1');
@@ -214,7 +238,6 @@ test("areas: Panel Today lists the jobs in the Panel stage with their checklist;
   await expect(feet.locator('tr')).toHaveCount(3);
   await expect(feet.locator('tr').nth(1)).toContainText('Today');
   await expect(feet.locator('tr').nth(1)).toContainText('Howard Lake 300, Modern Roots 112');
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-built.png', fullPage: true }); }
 
   // back to Scheduling: its first page, My Checklist (Home is not one of its pages)
   await page.locator('#area-sched').click();
@@ -233,7 +256,7 @@ test('areas: the pages that were folded into Today are gone', async ({ page }) =
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
 });
 
-test("areas: Cut Today shows the saws, the jobs in the Cut stage with the saws' percent and the Cut checklist, what is next; Saws lists the files", async ({ page }) => {
+test("areas: Cut's first page is Cut's home: what each saw is on in one line, the jobs in Cut with the saws' percent and their next move, what is next; Saws lists the files", async ({ page }) => {
   await setup(page, { mock: { cut: Object.assign({}, cut, {
     now: [{ projectId: 'p1', jobId: 'job-1', name: 'Project Summary 1', unit: '', pct: 31, start: '2026-12-10', finish: '2026-12-15', panel: '2026-12-16' },
       { projectId: 'p1', jobId: 'job-2', name: 'Project Summary 2', unit: 'Ext', pct: 50, start: '2026-12-10', finish: '2026-12-15', panel: '' },
@@ -245,32 +268,29 @@ test("areas: Cut Today shows the saws, the jobs in the Cut stage with the saws' 
   ]);
   await page.locator('#area-cut').click();
   await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Saws']);
-  await expect(page.locator('#appNavPage')).toHaveText('Cut · Today');
-  await expect(page.locator('#ctodayBody .pt-top .pt-box')).toHaveCount(2);
-  await expect(page.locator('#ctodayBody .pt-top .pt-box').first()).toContainText('Highland');
-  await expect(page.locator('#ctodayBody .pt-top .pt-box').first()).toContainText('HL41Ext · 31% · last cut today 2:05 PM');
-  await expect(page.locator('#ctodayBody .pt-top .pt-box').nth(1)).toContainText('nothing cut lately');
-  await expect(page.locator('#ctodayBody')).toContainText('Cutting now');
-  // one saw row for the job: the meter; two (exterior and interior): each part's percent in the short line
-  const one = page.locator('#ctodayBody .st-row', { hasText: names[0].name });
-  await expect(one.locator('.pt-pct')).toHaveText('31%');
-  await expect(one.locator('small')).toContainText('panel starts');
-  const two = page.locator('#ctodayBody .st-row', { hasText: names[1].name });
-  await expect(two.locator('.pt-pct')).toHaveCount(0);
-  await expect(two.locator('small')).toContainText('Ext 50% cut, Int 10% cut');
-  await expect(one.locator('.st-toggle')).toHaveText('Cut checklist 0 of 2');
-  await one.locator('.st-toggle').click();
-  await page.locator('#ctodayBody .st-row', { hasText: names[0].name }).locator('.dl-item', { hasText: 'Saw files loaded' }).locator('input').check();
-  await expect(page.locator('#ctodayBody .st-row', { hasText: names[0].name }).locator('.st-toggle')).toHaveText('Cut checklist 1 of 2');
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Cut', 'Saws']);
+  await expect(page.locator('#appNavPage')).toHaveText('Cut');
+  await expect(page.locator('#ctodayBody .sh-num')).toHaveText('3');   // Bid, Design, Cut
+  // what each saw is on, one flat line
+  await expect(page.locator('#ctodayBody .sh-status .sh-stat')).toHaveText(['Saw 1: Highland, 31%, last cut today 2:05 PM', 'Saw 2: nothing cut lately']);
+  // one saw row for the job: its percent in the short line; two (exterior and interior): each part's percent
+  const one = shRow(page, 'ctoday', names[0].name);
+  await expect(one.locator('.sh-meta')).toHaveText(/^31% cut · due .* · panel starts /);
+  const two = shRow(page, 'ctoday', names[1].name);
+  await expect(two.locator('.sh-meta')).toContainText('Ext 50% cut, Int 10% cut');
+  await expect(one.locator('.sh-on')).toHaveText('0 of 2 done · now on Saw files loaded');
+  await expect(one.locator('.sh-do')).toHaveText('Saw files loaded');   // an item APS does not know: its own words
+  await expect(one.locator('.sh-hint')).toHaveCount(0);
+  await one.locator('.sh-next .sh-tick input').click();
+  await expect(shRow(page, 'ctoday', names[0].name).locator('.sh-on')).toHaveText('1 of 2 done · now on All pieces cut');
   // what is next: a job with no Board card is plain text
-  const coming = page.locator('#ctodayBody .pt-box', { hasText: 'Coming from Design' });
+  const coming = page.locator('#ctodayBody .sh-coming');
+  await expect(coming.locator('.sh-cap')).toHaveText('Coming from Design');
   await expect(coming).toContainText('Chad Hendrickson');
   await expect(coming).toContainText('cut starts Mon, 12/14');
-  await expect(coming.locator('.st-name')).toHaveCount(0);
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/cut-today.png' }); }
+  await expect(coming.locator('.sh-name')).toHaveCount(0);
   // the job's name opens its card window
-  await one.locator('.st-name').click();
+  await one.locator('.sh-left > .sh-name').click();
   await expect(page.locator('#cardModal')).toHaveClass(/show/);
   await expect(page.locator('#c_title')).toHaveValue(names[0].name);
   await page.locator('#cardCloseBtn').click();
@@ -279,21 +299,32 @@ test("areas: Cut Today shows the saws, the jobs in the Cut stage with the saws' 
   await page.locator('#tab-csaws').click();
   await expect(page.locator('#panel-csaws')).toHaveClass(/active/);
   await expect(page.locator('#appNavPage')).toHaveText('Cut · Saws');
+  await expect(page.locator('#tab-csaws')).toHaveAttribute('title', 'Saws');
   await expect(page.locator('#csawsBody .ct-table tr')).toHaveCount(3);
   await expect(page.locator('#csawsBody .ct-table tr').nth(1)).toContainText('620 of 2,000');
   await expect(page.locator('#csawsBody .ct-table tr').nth(2)).toContainText('no job matched');
   await expect(page.locator('#csawsBody')).toContainText('Nothing loaded in the last three weeks.');
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/cut-saws.png' }); }
 });
 
-test("areas: Cut Today still shows the jobs and their checklist when the saws' numbers do not load", async ({ page }) => {
+test("areas: Cut's home still shows the jobs and their next move when the saws' numbers do not load, and with no shop pages has no status line", async ({ page }) => {
   await setup(page, { mock: { cut: 'fail' } });
   const names = await stages(page, PANEL_STAGES, [{ job: 'job-1', column: 'cut', tasks: [['cut', 0, 1]] }]);
   await page.locator('#area-cut').click();
-  await expect(page.locator('#ctodayBody')).toContainText("The saws' numbers couldn't be loaded");
-  await expect(page.locator('#ctodayBody .st-row .st-name')).toHaveText(names[0].name);
-  await expect(page.locator('#ctodayBody .st-row .st-toggle')).toHaveText('Cut checklist 0 of 2');
-  await expect(page.locator('#ctodayBody .pt-top')).toHaveCount(0);
+  await expect(page.locator('#ctodayBody .sh-status')).toHaveText("The saws' numbers couldn't be loaded. Try again in a moment.");
+  await expect(shRows(page, 'ctoday').locator('.sh-left > .sh-name')).toHaveText(names[0].name);
+  await expect(shRows(page, 'ctoday').locator('.sh-on')).toHaveText('0 of 2 done · now on Saw files loaded');
+});
+
+test("areas: Cut's and Panel's homes without the shop pages: no status line, the jobs still there", async ({ page }) => {
+  await setup(page, { built: false });
+  await stages(page, PANEL_STAGES, [{ job: 'job-1', column: 'cut', tasks: [['cut', 0, 1]] }, { job: 'job-2', column: 'panel', tasks: [['panel', 0, 1]] }]);
+  await page.locator('#area-cut').click();
+  await expect(page.locator('#ctodayBody .sh-status')).toHaveCount(0);
+  await expect(shRows(page, 'ctoday')).toHaveCount(1);
+  await page.locator('#area-panel').click();
+  await expect(page.locator('#ptodayBody .sh-status')).toHaveCount(0);
+  await expect(shRows(page, 'ptoday')).toHaveCount(1);
+  await expect(shRows(page, 'ptoday').locator('.sh-next .sh-btn')).toHaveCount(0);   // no Built page here: no Mark panels built
 });
 
 test('areas: TeamSync opens on the area you used last', async ({ page }) => {
@@ -311,87 +342,21 @@ test('areas on a phone: a strip of areas above the pages, only when there is mor
   await stages(page, PANEL_STAGES, [{ job: 'job-1', column: 'panel', tasks: [['panel', 0, 1], ['deliver', 2, 2]] }]);
   await page.locator('#area-panel').click();
   await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'ptoday');
-  await expect(page.locator('.pt-big').first()).toBeVisible();
-  // the rows on a phone: the checklist opens under the row; names and buttons are easy to tap
-  await page.locator('#ptodayBody .st-toggle').click();
-  await expect(page.locator('#ptodayBody .st-row .dl-item')).toHaveCount(3);
-  for (const sel of ['#ptodayBody .st-name', '#ptodayBody .st-toggle']) expect((await page.locator(sel).first().boundingBox()).height).toBeGreaterThanOrEqual(32);
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(wide).toBeLessThanOrEqual(1);
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/phone-panel.png' }); }
+  await expect(page.locator('#ptodayBody .sh-status')).toBeVisible();
+  // the rows on a phone: the job, then its next move under it; the checklist opens under the row; easy to tap
+  const left = await page.locator('#ptodayBody .sh-left').boundingBox();
+  const next = await page.locator('#ptodayBody .sh-next').boundingBox();
+  expect(next.y).toBeGreaterThan(left.y + left.height - 1);
+  await page.locator('#ptodayBody .sh-prog').click();
+  await expect(page.locator('#ptodayBody .sh-item')).toHaveCount(3);
+  for (const sel of ['#ptodayBody .sh-left > .sh-name', '#ptodayBody .sh-prog', '#ptodayBody .sh-next .sh-tick', '#ptodayBody .sh-item']) expect((await page.locator(sel).first().boundingBox()).height).toBeGreaterThanOrEqual(40);
+  expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
 });
 
 test('areas on a phone: with only Scheduling there is no strip', async ({ page }) => {
   await setup(page, { built: false, width: 390, height: 780 });
   await expect(page.locator('#tab-jobs')).toBeVisible();
   await expect(page.locator('#areaRail')).toBeHidden();
-});
-
-test('areas: Design Today lists the jobs in the Design stage; a row opens its checklist to tick; a name opens the card', async ({ page }) => {
-  await setup(page, { built: false });
-  await expect(page.locator('#area-design')).toBeHidden();             // this project's Board has no Design stage
-  const names = await page.evaluate(() => {
-    BOARD_COLUMNS.push({ id: 'sold', label: 'Sold', defaultChecklist: [{ id: 's1', text: 'P.O. number assigned' }] },
-      { id: 'design', label: 'Design', defaultChecklist: [{ id: 'd1', text: 'Submittals in' }, { id: 'd2', text: 'Panel review' }, { id: 'd3', text: 'Elevation sheets' }, { id: 'd4', text: 'Karl released it to the shop' }] },
-      { id: 'cut', label: 'Cut' });
-    const out = [];
-    boardCards.slice(0, 3).forEach((card, i) => {
-      card.column = i === 2 ? 'sold' : 'design';
-      card.manualColumn = card.column; card.manualColumnUntil = Date.now() + 3600000;   // the stage is held, as after a drag on the Board
-      const job = jobs.find((j) => j.id === card.jobId);
-      out.push(job.name);
-      if (i === 0) {
-        card.checklists = { design: [{ id: 'd1', text: 'Submittals in', done: true }] };
-        const t = { id: 'cutx', name: 'Cut', columnId: 'cut', start: '2031-03-03', finish: '2031-03-04', order: 9 };
-        (job.phases && job.phases.length ? job.phases.find((p) => (p.id || null) === (card.phaseId || null)).tasks : job.tasks).push(t);
-      }
-    });
-    renderAll();
-    return out;
-  });
-  await expect(page.locator('#area-design')).toBeVisible();
-  await page.locator('#area-design').click();
-  await expect(page.locator('#panel-dtoday')).toHaveClass(/active/);
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today']);
-  await expect(page.locator('#appNavPage')).toHaveText('Design · Today');
-  // the job with a Cut date comes first: what is next, when Cut starts, 1 of 4 done
-  const rows = page.locator('#dtodayBody .st-row');
-  await expect(rows).toHaveCount(2);
-  const first = rows.first();
-  await expect(first.locator('.st-name')).toHaveText(names[0]);
-  await expect(first.locator('small')).toHaveText('next: Panel review · cut starts Mon, 3/3');
-  await expect(first.locator('.pt-pct')).toHaveText('25%');
-  await expect(first.locator('.st-toggle')).toHaveText('Design checklist 1 of 4');
-  await expect(page.locator('#dtodayBody')).toContainText('Coming from Sold');
-  await expect(page.locator('#dtodayBody')).toContainText('0 of 1 done · next: P.O. number assigned');
-  await expect(page.locator('#dtodayBody .dl-item')).toHaveCount(0);                  // rows start closed
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/design-today.png' }); }
-
-  // the row opens its design checklist right there; a tick is the card's own checklist
-  await first.locator('.st-toggle').click();
-  const open = page.locator('#dtodayBody .st-row').first();
-  await expect(open.locator('.dl-item')).toHaveCount(4);
-  await expect(open.locator('.dl-item.done')).toHaveCount(1);
-  await open.locator('.dl-item', { hasText: 'Panel review' }).locator('input').check();
-  await expect(page.locator('#dtodayBody .st-row').first().locator('.dl-item.done')).toHaveCount(2);
-  await expect(page.locator('#dtodayBody .st-row').first().locator('.st-toggle')).toHaveText('Design checklist 2 of 4');
-  await expect(page.locator('#dtodayBody .st-row').first().locator('.pt-pct')).toHaveText('50%');
-  expect(await page.evaluate(() => boardCards[0].checklists.design.filter((i) => i.done).map((i) => i.id))).toEqual(['d1', 'd2']);
-  await expect(page.locator('#dtodayBody .st-row').nth(1).locator('.dl-item')).toHaveCount(0);   // the other row stays closed
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/design-open.png' }); }
-
-  // a job's name opens its card window, from Today's rows and from Coming from Sold
-  await page.locator('#dtodayBody .st-row').first().locator('.st-name').click();
-  await expect(page.locator('#cardModal')).toHaveClass(/show/);
-  await expect(page.locator('#c_title')).toHaveValue(names[0]);
-  await page.keyboard.press('Escape');
-  await expect(page.locator('#cardModal')).not.toHaveClass(/show/);
-  await page.locator('#dtodayBody .pt-box', { hasText: 'Coming from Sold' }).locator('.st-name').click();
-  await expect(page.locator('#cardModal')).toHaveClass(/show/);
-  await expect(page.locator('#c_title')).toHaveValue(names[2]);
-  await page.locator('#cardCloseBtn').click();
-  // the row opened earlier is still open
-  await expect(page.locator('#dtodayBody .st-row').first().locator('.dl-item')).toHaveCount(4);
 });
 
 test('areas: Lumber is a placeholder page until Dwight\'s program is ready', async ({ page }) => {
@@ -403,7 +368,6 @@ test('areas: Lumber is a placeholder page until Dwight\'s program is ready', asy
   await expect(page.locator('#appNavPage')).toHaveText('Lumber');   // the page's name is the area's: once
   await expect(page.locator('#lyardBody')).toContainText('Dwight');
   await expect(page.locator('#lyardBody .ly-row')).toHaveCount(4);
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/lumber.png' }); }
 });
 
 test('areas: no Lumber area without the APS pages', async ({ page }) => {
@@ -411,7 +375,7 @@ test('areas: no Lumber area without the APS pages', async ({ page }) => {
   await expect(page.locator('#area-lumber')).toBeHidden();
 });
 
-test('areas: Panel Today ticks the Panel checklist without the shop pages; Deliver (its own area) lists the deliveries by week with the Deliver checklist', async ({ page }) => {
+test("areas: Deliver's home lists the deliveries by date (day passed, this week, next week) for every job with a Deliver task, each with its next move", async ({ page }) => {
   await setup(page, { built: false });
   const names = await page.evaluate(() => {
     const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -427,7 +391,7 @@ test('areas: Panel Today ticks the Panel checklist without the shop pages; Deliv
       { id: 'deliver', label: 'Deliver', defaultChecklist: [{ id: 'v1', text: 'Trucks planned' }, { id: 'v2', text: 'Delivery ticket made' }, { id: 'v3', text: 'Delivered' }] });
     const out = [];
     const plan = [
-      { column: 'panel', tasks: [['panel', add(today, -3), add(today, -1)], ['deliver', thisWeek, thisWeek]], checklists: { panel: [{ id: 'p1', text: 'Exterior walls built', done: true }] } },
+      { column: 'panel', tasks: [['panel', add(today, -3), add(today, -1)], ['deliver', thisWeek, thisWeek]], checklists: { panel: [{ id: 'p1', text: 'Exterior walls built', done: true }, { id: 'p2', text: 'Interior walls built', done: true }] } },
       { column: 'cut', tasks: [['panel', nextWeek, nextWeek], ['deliver', add(nextWeek, 1), add(nextWeek, 1)]] },
       { column: 'deliver', tasks: [['deliver', add(today, -3), add(today, -3)]] },
     ];
@@ -443,32 +407,6 @@ test('areas: Panel Today ticks the Panel checklist without the shop pages; Deliv
     renderAll();
     return out;
   });
-  await expect(page.locator('#area-panel')).toBeVisible();
-  await page.locator('#area-panel').click();
-  await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(1);
-  await expect(page.locator('#tab-ptoday')).toBeVisible();
-  await expect(page.locator('#tab-pdeliver')).toBeHidden();   // Deliver is its own area now
-  // with no Built page here, Panel opens on Today, with no feet boxes
-  await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
-  await expect(page.locator('#appNavPage')).toHaveText('Panel · Today');
-  await expect(page.locator('#ptodayBody .pt-top')).toHaveCount(0);
-  // the job in Panel: late (Panel was due yesterday), no Built button
-  const job = page.locator('#ptodayBody .st-row');
-  await expect(job).toHaveCount(1);
-  await expect(job.locator('.st-name')).toHaveText(names[0]);
-  await expect(job.locator('.st-toggle')).toHaveText('Panel checklist 1 of 3');
-  await expect(job.locator('small')).toHaveClass(/st-late/);
-  await expect(job.locator('small')).toContainText('was due');
-  await expect(job.locator('[data-built]')).toHaveCount(0);
-  // coming from Cut: the cards in Cut
-  await expect(page.locator('#ptodayBody')).toContainText('Coming from Cut');
-  await expect(page.locator('#ptodayBody .pt-box', { hasText: 'Coming from Cut' }).locator('.st-name')).toHaveText(names[1]);
-  await job.locator('.st-toggle').click();
-  await page.locator('#ptodayBody .st-row .dl-item', { hasText: 'Interior walls built' }).locator('input').check();
-  await expect(page.locator('#ptodayBody .st-row .st-toggle')).toHaveText('Panel checklist 2 of 3');
-  expect(await page.evaluate(() => boardCards[0].checklists.panel.filter((i) => i.done).map((i) => i.id))).toEqual(['p1', 'p2']);
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-today-board-only.png' }); }
-
   // the trucks the Bunk Organizer planned for the job delivering this week
   const jid = await page.evaluate(() => boardCards[0].jobId);
   await page.route('**/hub/built', (route) => {
@@ -481,34 +419,44 @@ test('areas: Panel Today ticks the Panel checklist without the shop pages; Deliv
   await expect(page.locator('#area-deliver')).toHaveClass(/active/);
   await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Deliver']);
   await expect(page.locator('#appNavPage')).toHaveText('Deliver');
-  // a delivery whose day passed with nothing ticked
-  await expect(page.locator('#pdeliverBody .pd-passed')).toContainText(names[2]);
-  await expect(page.locator('#pdeliverBody .pd-passed')).toContainText('nothing ticked on the Deliver checklist');
-  // this week: the job in Panel, with how far its Panel checklist is and the Deliver checklist as buttons
-  const week = page.locator('#pdeliverBody .pt-box', { hasText: 'This week' });
-  await expect(week.locator('.pd-row')).toHaveCount(1);
-  await expect(week.locator('.pd-row')).toContainText(names[0]);
-  await expect(week.locator('.pd-row')).toContainText('Panel checklist 2 of 3');
-  await expect(week.locator('.pd-row')).toContainText('4 trucks planned in Bunk Organizer');
-  await expect(week.locator('.pd-pill')).toHaveText(['Trucks planned', 'Delivery ticket made', 'Delivered']);
-  await week.locator('.pd-pill', { hasText: 'Trucks planned' }).click();
-  await expect(page.locator('#pdeliverBody .pt-box', { hasText: 'This week' }).locator('.pd-pill.done')).toHaveText(['Trucks planned']);
+  await expect(page.locator('#pdeliverBody .sh-num')).toHaveText('4');   // Bid, Cut, Panel, Deliver
+  // flat headings, in date order
+  const groups = page.locator('#pdeliverBody .sh-group');
+  await expect(groups.locator(':scope > .sh-cap')).toHaveText(['Delivery day passed, not ticked yet', 'This week', 'Next week']);
+  // a delivery whose day passed with nothing ticked: late
+  await expect(groups.nth(0)).toHaveClass(/sh-group-warn/);
+  await expect(groups.nth(0).locator('.sh-left > .sh-name')).toHaveText(names[2]);
+  await expect(groups.nth(0).locator('.sh-meta .sh-late')).toContainText('Was to deliver');
+  await expect(groups.nth(0).locator('.sh-on')).toHaveText('0 of 3 done · now on Trucks planned');
+  // this week: the job in Panel (not in the Deliver column), its panels, the trucks planned, its next move
+  const week = groups.nth(1);
+  await expect(week.locator('.sh-job')).toHaveCount(1);
+  await expect(week.locator('.sh-left > .sh-name')).toHaveText(names[0]);
+  await expect(week.locator('.sh-meta')).toContainText('Panel checklist 2 of 3');
+  await expect(week.locator('.sh-meta')).toContainText('4 trucks planned in Bunk Organizer');
+  await expect(week.locator('.sh-bars i')).toHaveCount(3);
+  await expect(week.locator('.sh-do')).toHaveText('Plan the trucks');
+  await expect(week.locator('.sh-next .sh-btn')).toHaveCount(0);   // no Bunk Organizer here
+  await week.locator('.sh-next .sh-tick input').click();
+  await expect(page.locator('#pdeliverBody .sh-group').nth(1).locator('.sh-on')).toHaveText('1 of 3 done · now on Delivery ticket made');
   expect(await page.evaluate(() => boardCards[0].checklists.deliver.filter((i) => i.done).map((i) => i.id))).toEqual(['v1']);
-  // next week: the job coming from Cut, just its count
-  const next = page.locator('#pdeliverBody .pt-box', { hasText: 'Next week' });
-  await expect(next.locator('.pd-row')).toContainText(names[1]);
-  await expect(next.locator('.pd-row .pt-side')).toHaveText('0 of 3');
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-deliver.png' }); }
+  // next week: the job coming from Cut
+  await expect(groups.nth(2).locator('.sh-left > .sh-name')).toHaveText(names[1]);
+  await expect(groups.nth(2).locator('.sh-meta')).toContainText('Delivers');
   // a job's name opens its card window here too
-  await week.locator('.pd-row .st-name').click();
+  await week.locator('.sh-left > .sh-name').click();
   await expect(page.locator('#cardModal')).toHaveClass(/show/);
   await expect(page.locator('#c_title')).toHaveValue(names[0]);
   await page.locator('#cardCloseBtn').click();
   await expect(page.locator('#panel-pdeliver')).toHaveClass(/active/);
+  // nothing this week or next: one plain line under the heading
+  await page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); jobs.forEach((j) => { j.tasks = (j.tasks || []).filter((t) => t.columnId !== 'deliver'); }); renderAll(); });
+  await expect(page.locator('#pdeliverBody .sh-group > .sh-cap')).toHaveText(['This week', 'Next week']);
+  await expect(page.locator('#pdeliverBody .sh-group .sh-none')).toHaveText(['No deliveries scheduled this week.', 'No deliveries scheduled next week.']);
 });
 
-// ---- Home: how a job runs at APS; Home is not a page of Scheduling; Job Chat under the Jobs button;
-// the TeamSync name goes Home; Deliver is its own area; the same words ----
+// ---- Home: the map of how a job runs at APS; each step's home page; Home is not a page of Scheduling;
+// Job Chat under the Jobs button; the TeamSync name goes Home; Deliver is its own area; the same words ----
 
 // Design, Cut, Panel and Deliver stages with a job in each (Deliver: one this week, one whose day passed unticked).
 const ALL_STAGES = [{ id: 'design', label: 'Design' }].concat(PANEL_STAGES);
@@ -520,9 +468,9 @@ const ALL_PLAN = [
 ];
 const noSideScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-// A realistic APS Board: the seven steps with their real standard checklists and owners, plus two other
-// columns, and the starter jobs renamed and spread over them. plan rows: [name, column, tasks [[stage,
-// start, finish]] (days from today), checklists].
+// A realistic APS Board: the seven steps with their real standard checklists and owners, plus a column
+// that is not a step, and the starter jobs renamed and spread over them at different checklist points.
+// plan rows: [name, column, tasks [[stage, start, finish]] (days from today), checklists, job folder link].
 const list = (prefix, texts) => texts.map((text, i) => ({ id: prefix + (i + 1), text }));
 const BID_LIST = ['Plans in the Bidding folder', 'Takeoff (wall feet)', 'Material takeoff', 'Hours and price', 'Proposal made', 'Karl approved the price', 'Proposal sent to the customer'];
 const SOLD_LIST = ['P.O. number assigned', 'Job folder named with the P.O.', 'Bid hours in TeamSync', 'DWG of the plans', 'Documents folder made', 'Submittals list made'];
@@ -536,29 +484,35 @@ const APS_COLUMNS = [
   { id: 'deliver', label: 'Deliver', checklistAssigneeOverride: 'dwight', defaultChecklist: list('v', ['Trucks planned', 'Delivery ticket made', 'Delivered']) },
   { id: 'billing', label: 'Billing', checklistAssigneeOverride: 'karl', defaultChecklist: list('i', ['Real hours checked against the bid', 'Invoice sent']) },
   { id: 'loose', label: 'Loose Lumber' },
-  { id: 'incentive', label: 'Incentive' },
 ];
-const done = (ids) => ids.map((id) => ({ id, text: id, done: true }));
+// stored items carry their text, as the Board writes them
+const TEXT_OF = {};
+[['b', BID_LIST], ['s', SOLD_LIST], ['d', DESIGN_LIST], ['c', ['EHX', 'Lumber on hand', 'Cut done']], ['p', ['Exterior walls built', 'Interior walls built', 'Bunks stacked and labeled']], ['v', ['Trucks planned', 'Delivery ticket made', 'Delivered']], ['i', ['Real hours checked against the bid', 'Invoice sent']]]
+  .forEach(([prefix, texts]) => texts.forEach((t, i) => { TEXT_OF[prefix + (i + 1)] = t; }));
+const done = (ids) => ids.map((id) => ({ id, text: TEXT_OF[id] || id, done: true }));
+const FOLDER = 'https://drive.google.com/drive/folders/abc123';
 const APS_PLAN = [
-  ['Trailside Resort', 'bid', [['bid', -3, 4]]],
-  ['Kuepers 2a', 'bid', [['bid', 1, 6]]],
-  ['River Links', 'sold', [['cut', 9, 11]]],
-  ['Modern Roots', 'design', [['cut', 8, 10]], { design: done(['d1', 'd2']) }],
-  ['Chad Hendrickson', 'design', [['cut', 3, 5]], { design: done(['d1', 'd2', 'd3']) }],
-  ['Highland', 'cut', [['cut', -2, 3]]],
-  ['Sawatzke', 'cut', [['cut', -4, -1]]],
-  ['Howard Lake', 'panel', [['panel', -2, 2], ['deliver', 5, 5]]],
-  ['Dance Unit', 'deliver', [['deliver', 2, 2]]],
+  ['Trailside Resort', 'bid', [['bid', -3, 4]], { bid: done(['b1', 'b2', 'b3', 'b4', 'b5']) }, FOLDER],
+  ['Kuepers 2a', 'bid', [['bid', 1, 6]], { bid: done(['b1']) }],
+  ['River Links', 'sold', [['cut', 9, 11]], { sold: done(['s1', 's2', 's3']) }],
+  ['Modern Roots', 'design', [['cut', 8, 10]], { design: done(['d1', 'd2']) }, FOLDER],
+  ['Chad Hendrickson', 'design', [['cut', 3, 5]], { design: done(['d1', 'd2', 'd3', 'd4', 'd5']) }],
+  ['Highland', 'cut', [['cut', -2, 3], ['panel', 4, 6]], { cut: done(['c1']) }],
+  ['Sawatzke', 'cut', [['cut', -4, -1]], { cut: done(['c1', 'c2']) }],
+  ['Howard Lake', 'panel', [['panel', -2, 2], ['deliver', 5, 5]], { panel: done(['p1']) }],
+  ['Dance Unit', 'deliver', [['deliver', 2, 2]], { deliver: done(['v1']) }],
   ['Jim Weber', 'deliver', [['deliver', -5, -5]]],
-  ['Kids Haven', 'billing'], ['Bald Eagle', 'billing'], ['Primrose', 'billing'], ['Weber Garage', 'billing'], ['Ostrom', 'billing'], ['Lakeview', 'billing'],
-  ['Loose Lumber A', 'loose'], ['Loose Lumber B', 'loose'],
-  ['Incentive 1', 'incentive'], ['Incentive 2', 'incentive'],
+  ['Kids Haven', 'billing', [], { billing: done(['i1']) }], ['Bald Eagle', 'billing'], ['Primrose', 'billing'], ['Weber Garage', 'billing'], ['Ostrom', 'billing'], ['Lakeview', 'billing'],
+  ['Loose Lumber A', 'loose'], ['Loose Lumber B', 'loose'], ['Loose Lumber C', 'loose'],
+  ['Highland 3', 'design', [['cut', -1, 2]], { design: done(['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7']) }],
 ];
 const ROSTER = [{ username: 'karl', displayName: 'Karl Hedrickson', isLead: true }, { username: 'dwight', displayName: 'Dwight Larson', isLead: true }, { username: 'reid', displayName: 'Reid Olson', isLead: true }];
 // The saws' and the Built page's numbers for those jobs (job-6 Highland, job-7 Sawatzke, job-8 Howard Lake).
 const APS_MOCK = {
-  cut: { today: TODAY, saws: [], next: [], now: [{ projectId: 'p1', jobId: 'job-6', name: 'Highland', unit: '', pct: 31, start: '', finish: '', panel: '' }, { projectId: 'p1', jobId: 'job-7', name: 'Sawatzke', unit: '', pct: 60, start: '', finish: '', panel: '' }] },
+  cut: { today: TODAY, next: [], now: [{ projectId: 'p1', jobId: 'job-6', name: 'Highland', unit: '', pct: 31, start: '', finish: '', panel: '' }, { projectId: 'p1', jobId: 'job-7', name: 'Sawatzke', unit: '', pct: 60, start: '', finish: '', panel: '' }],
+    saws: [{ saw: 'Saw 1', files: [{ file: 'HL41Ext', job: 'Highland', cut: 620, of: 2000, pct: 31, last: TODAY + 'T14:05' }] }, { saw: 'Saw 2', files: [{ file: 'SAW1', job: 'Sawatzke', cut: 300, of: 500, pct: 60, last: TODAY + 'T13:40' }] }] },
   today: Object.assign({}, today, { now: [{ projectId: 'p1', jobId: 'job-8', name: 'Howard Lake', unit: '', pct: 41, start: '', finish: '', deliver: '', cut: 100 }], next: [] }),
+  jobs: [{ projectId: 'p1', jobId: 'job-8', name: 'Howard Lake', rank: 0, built: 41, total: 100 }],
 };
 
 async function apsBoard(page, { columns = APS_COLUMNS, plan = APS_PLAN } = {}) {
@@ -569,12 +523,13 @@ async function apsBoard(page, { columns = APS_COLUMNS, plan = APS_PLAN } = {}) {
     BOARD_COLUMNS.splice(0, BOARD_COLUMNS.length, ...cols);
     const live = jobs.filter((j) => !j.archived);
     const out = {};
-    rows.forEach(([name, column, tasks, checklists], i) => {
+    rows.forEach(([name, column, tasks, checklists, folder], i) => {
       const job = live[i];
       job.name = name;
       const card = boardCards.find((c) => c.jobId === job.id);
       card.title = name; card.column = column; card.manualColumn = column; card.manualColumnUntil = Date.now() + 3600000;
       card.checklists = checklists || {};
+      if (folder) card.customFields = Object.assign({}, card.customFields, { jobFolder: folder });
       (tasks || []).forEach(([col, a, b], k) => job.tasks.push({ id: 'ht' + i + k, name: col, columnId: col, start: add(a), finish: add(b), order: 20 + k }));
       out[name] = String(card.id);
     });
@@ -585,15 +540,19 @@ async function apsBoard(page, { columns = APS_COLUMNS, plan = APS_PLAN } = {}) {
 }
 const stations = (page) => page.locator('#homeGuideBody .hg-stn');
 const station = (page, name) => stations(page).filter({ has: page.locator('.hg-stn-name', { hasText: new RegExp('^' + name + '$') }) });
-const panel = (page) => page.locator('#homeGuideBody .hg-panel');
-const buttons = (page) => panel(page).locator('.hg-btns .hg-btn');
-const items = (page) => panel(page).locator('.hg-list li');
-const facts = (page) => panel(page).locator('.hg-facts > div');
-const say = (page, id) => page.locator('#hg-say-' + id);
 const redraw = (page) => page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); renderAll(); });
-const scanHome = async (page) => {
+const scan = async (page, sel) => {
   const AxeBuilder = require('@axe-core/playwright').default;
-  return (await new AxeBuilder({ page }).include('#homeGuideBody').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.target.join(' ')).join(', '));
+  return (await new AxeBuilder({ page }).include(sel).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.target.join(' ')).join(', '));
+};
+const bothThemes = async (page, sel, shot) => {
+  expect(await scan(page, sel)).toEqual([]);
+  if (SHOTS && shot) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/' + shot + '.png' }); }
+  await page.evaluate(() => toggleDarkMode());
+  await page.waitForTimeout(300);
+  expect(await scan(page, sel)).toEqual([]);
+  if (SHOTS && shot) await page.screenshot({ path: SHOTS + '/' + shot + '-dark.png' });
+  await page.evaluate(() => toggleDarkMode());
 };
 // Copy goes through navigator.clipboard.writeText; this keeps what it was given (or refuses, to try the fallback).
 const catchClipboard = (page, refuse = false) => page.evaluate((no) => {
@@ -601,461 +560,500 @@ const catchClipboard = (page, refuse = false) => page.evaluate((no) => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { window.__copied.push(t); return no ? Promise.reject(new Error('no')) : Promise.resolve(); } } });
 }, refuse);
 const copied = (page) => page.evaluate(() => window.__copied);
-const box = (loc) => loc.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width) }; });
+const box = (loc) => loc.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; });
 
-test('home: how a job runs at APS: the steps in Board order on one track, numbered, with their owners; the picked step\'s guide; no jobs listed', async ({ page }) => {
-  await setup(page, { mock: APS_MOCK });
+test('home: the map of how a job runs at APS: the steps in Board order on one track, numbered, with owners and counts; no guide panel', async ({ page }) => {
+  await setup(page, { mock: APS_MOCK, user: 'karl' });
   await apsBoard(page);
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
   await expect(page.locator('#appNavPage')).toHaveText('Home');
   await expect(page.locator('#homeGuideBody .hg-lead h2')).toHaveText('How a job runs at APS');
-  await expect(page.locator('#homeGuideBody .hg-lead span')).toHaveText('Seven steps, bid to billing. Pick one.');
-  // the seven steps in Board order (Loose Lumber and Incentive are not steps), numbered, icon, owner
-  await expect(page.locator('#homeGuideBody [role="tablist"]')).toHaveAttribute('aria-label', 'Steps of a job');
+  await expect(page.locator('#homeGuideBody .hg-lead p')).toHaveText('Seven steps, bid to billing. Click a step to open its page.');
+  // the seven steps in Board order (Loose Lumber is not a step), numbered, icon, owner
   await expect(stations(page).locator('.hg-stn-name')).toHaveText(['Bid', 'Sold', 'Design', 'Cut', 'Panel', 'Deliver', 'Billing']);
   await expect(stations(page).locator('.hg-n')).toHaveText(['1', '2', '3', '4', '5', '6', '7']);
   await expect(stations(page).locator('.hg-dot svg')).toHaveCount(7);
   await expect(stations(page).locator('.hg-stn-who')).toHaveText([', Karl', ', Karl', ', Karl', ', Dwight', ', Reid', ', Dwight', ', Karl']);
-  // nobody signed in owns a step here: the first step is picked
-  await expect(station(page, 'Bid')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#homeGuideBody [aria-selected="true"]')).toHaveCount(1);
-  await expect(panel(page)).toHaveAttribute('role', 'tabpanel');
-  await expect(panel(page)).toHaveAttribute('aria-labelledby', await station(page, 'Bid').getAttribute('id'));
-  // the guide: step, name, one line, buttons, the three facts
-  await expect(panel(page).locator('.hg-eyebrow')).toHaveText('Step 1 of 7');
-  await expect(panel(page).locator('.hg-title')).toHaveText('Bid');
-  await expect(panel(page).locator('.hg-line')).toHaveText('Price the job and send the customer a proposal.');
-  await expect(buttons(page)).toHaveText(['Bid a new job', 'Jobs in Bid (2)']);
-  await expect(buttons(page).first()).not.toHaveClass(/hg-btn-ghost/);
-  await expect(buttons(page).nth(1)).toHaveClass(/hg-btn-ghost/);
-  await expect(facts(page).locator('dt')).toHaveText(['Owner', 'Starts when', 'Done when']);
-  await expect(facts(page).locator('dd')).toHaveText(['Karl', 'Plans come in from a customer', 'The customer says yes, then it moves to Sold']);
-  // what happens, in order: the Bid column's own checklist, with guidance and who does it
-  await expect(panel(page).locator('.hg-cap').first()).toHaveText('What happens, in order');
-  await expect(items(page).locator('b')).toHaveText(BID_LIST);
-  await expect(items(page).first().locator('small')).toHaveText('A job folder is made and the plan set goes in it.');
-  await expect(items(page).nth(5).locator('small')).toHaveText('You look it over and say yes or change it.');
-  await expect(items(page).locator('.hg-who')).toHaveText(['Claude', 'Claude', 'Claude', 'Claude', 'Claude', 'Karl', 'Karl']);
-  await expect(items(page).first().locator('.hg-who')).toHaveClass(/hg-who-claude/);
-  // no jobs on Home: no names, no chips; the only trace is the count on a button
+  // one quiet count under each; and for Karl, the jobs whose next move is his
+  await expect(stations(page).locator('.hg-stn-count')).toHaveText(['2 jobs', '1 job', '3 jobs', '2 jobs', '1 job', '2 jobs', '6 jobs']);
+  await expect(station(page, 'Bid').locator('.hg-stn-you')).toHaveText('1 waiting on you');       // Trailside: the price to look over
+  await expect(station(page, 'Design').locator('.hg-stn-you')).toHaveText('2 waiting on you');    // Highland 3 to release, Modern Roots to frame
+  await expect(station(page, 'Billing').locator('.hg-stn-you')).toHaveText('1 waiting on you');   // Kids Haven to invoice
+  for (const name of ['Sold', 'Cut', 'Panel', 'Deliver']) await expect(station(page, name).locator('.hg-stn-you')).toHaveCount(0);
+  await expect(station(page, 'Design')).toHaveAccessibleName(/^Design\s*,\s*Karl\s*,\s*3 jobs\s*2 waiting on you$/);
+  // the guide panel is gone: no jobs, no checklists, no Claude words on Home
+  await expect(page.locator('#homeGuideBody .hg-panel, #homeGuideBody .hg-list, #homeGuideBody [data-copy]')).toHaveCount(0);
   for (const name of ['Trailside Resort', 'Howard Lake', 'Kids Haven']) await expect(page.locator('#homeGuideBody')).not.toContainText(name);
-  await expect(page.locator('#homeGuideBody [data-open-card]')).toHaveCount(0);   // no job cards to open from Home
-  // 1366: the track in one row, the guide in two columns, no sideways scroll
+  // 1366: the track in one row with room, no sideways scroll; flat (no card around it)
   const boxes = await stations(page).evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), r: Math.round(r.right) }; }));
   expect(new Set(boxes.map((b) => b.y)).size).toBe(1);
   for (let i = 1; i < boxes.length; i++) expect(boxes[i].x).toBeGreaterThanOrEqual(boxes[i - 1].r);
   expect(boxes[6].r).toBeLessThanOrEqual(1366);
-  const what = await box(panel(page).locator('.hg-what'));
-  const how = await box(panel(page).locator('.hg-how'));
-  expect(how.x).toBeGreaterThan(what.r);
-  expect(Math.abs(how.y - what.y)).toBeLessThan(4);
+  expect((await box(page.locator('#homeGuideBody .hg-dot').first())).w).toBeGreaterThanOrEqual(80);
+  expect(await page.locator('#homeGuideBody .hg-track').evaluate((e) => getComputedStyle(e).borderTopWidth + getComputedStyle(e).boxShadow)).toBe('0pxnone');
+  const lead = await box(page.locator('#homeGuideBody .hg-lead'));
+  expect(lead.y).toBeGreaterThan(160);   // the track sits in the middle of the page, not jammed at the top
   expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
-  // readable in both themes (axe, the same rules as tests/a11y.spec.js)
-  expect(await scanHome(page)).toEqual([]);
-  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/home-bid.png' }); }
-  await page.evaluate(() => toggleDarkMode());
-  await page.waitForTimeout(300);
-  expect(await scanHome(page)).toEqual([]);
-  if (SHOTS) await page.screenshot({ path: SHOTS + '/home-bid-dark.png' });
-  await page.evaluate(() => toggleDarkMode());
+  await bothThemes(page, '#homeGuideBody', 'home');
 });
 
-test('home: a step is picked by a click or the arrow keys (a tablist); each step\'s facts and checklist', async ({ page }) => {
-  await setup(page, { mock: APS_MOCK });
-  await apsBoard(page);
-  await station(page, 'Design').click();
-  await expect(station(page, 'Design')).toHaveAttribute('aria-selected', 'true');
-  await expect(station(page, 'Bid')).toHaveAttribute('aria-selected', 'false');
-  await expect(station(page, 'Design')).toHaveAttribute('tabindex', '0');
-  await expect(station(page, 'Bid')).toHaveAttribute('tabindex', '-1');
-  await expect(panel(page)).toHaveAttribute('aria-labelledby', 'hg-tab-2');
-  await expect(panel(page).locator('.hg-eyebrow')).toHaveText('Step 3 of 7');
-  await expect(panel(page).locator('.hg-title')).toHaveText('Design');
-  await expect(panel(page).locator('.hg-line')).toHaveText('Draw the walls, check them, and release them to the shop.');
-  await expect(facts(page).locator('dd')).toHaveText(['Karl', 'Submittals are in', 'You release it to the shop, then it moves to Cut']);
-  await expect(items(page).locator('b')).toHaveText(DESIGN_LIST);
-  await expect(items(page).locator('.hg-who')).toHaveText(['Claude', 'Runs by itself', 'Karl', 'Claude', 'Runs by itself', 'Claude', 'Claude', 'Karl']);
-  await expect(items(page).nth(1).locator('.hg-who')).toHaveClass(/hg-who-auto/);
-  await expect(items(page).nth(7).locator('small')).toHaveText('Nothing is cut until you say so.');
-  if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: SHOTS + '/home-design.png' }); }
-  // the arrow keys move along the track, and the focus with it
-  await expect(station(page, 'Design')).toBeFocused();
-  await page.keyboard.press('ArrowRight');
-  await expect(station(page, 'Cut')).toHaveAttribute('aria-selected', 'true');
-  await expect(station(page, 'Cut')).toBeFocused();
-  await expect(panel(page).locator('.hg-title')).toHaveText('Cut');
-  await expect(facts(page).locator('dd')).toHaveText(['Dwight', 'Design is released', 'All pieces are cut, then it moves to Panel']);
-  await expect(items(page).locator('b')).toHaveText(['EHX', 'Lumber on hand', 'Cut done']);
-  await expect(items(page).locator('.hg-who')).toHaveText(['Dwight', 'Dwight', 'Dwight']);
-  await expect(items(page).first().locator('small')).toHaveText('The saw files are loaded.');
-  await page.keyboard.press('ArrowLeft');
-  await page.keyboard.press('ArrowLeft');
-  await expect(station(page, 'Sold')).toHaveAttribute('aria-selected', 'true');
-  await expect(station(page, 'Sold')).toBeFocused();
-  await expect(items(page).locator('b')).toHaveText(SOLD_LIST);
-  await expect(items(page).locator('.hg-who')).toHaveText(SOLD_LIST.map(() => 'Claude'));
-  await expect(facts(page).locator('dd').nth(2)).toHaveText('Submittals are in, then it moves to Design');
-  await page.keyboard.press('End');
-  await expect(station(page, 'Billing')).toHaveAttribute('aria-selected', 'true');
-  await expect(panel(page).locator('.hg-line')).toHaveText('Check the hours against the bid and send the invoice.');
-  await expect(facts(page).locator('dd').nth(2)).toHaveText('The invoice is sent');   // the last step moves nowhere
-  await expect(items(page).locator('.hg-who')).toHaveText(['Claude', 'Karl']);
-  await expect(items(page).nth(1).locator('small')).toHaveText('Bludorn Builders jobs skip this.');
-  await page.keyboard.press('ArrowRight');   // round to the first
-  await expect(station(page, 'Bid')).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('Home');
-  await expect(station(page, 'Bid')).toBeFocused();
-  // Panel and Deliver
-  await station(page, 'Panel').click();
-  await expect(items(page).locator('.hg-who')).toHaveText(['Reid', 'Reid', 'Reid']);
-  await expect(items(page).first().locator('small')).toHaveText('Tap each panel on the Built page as it is done.');
-  await expect(buttons(page)).toHaveText(['Mark panels built', 'Open Panel']);
-  if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: SHOTS + '/home-panel.png' }); }
-  await station(page, 'Deliver').click();
-  await expect(facts(page).locator('dd')).toHaveText(['Dwight', 'Bunks are ready', 'The last truck is delivered, then it moves to Billing']);
-  await expect(items(page).locator('small')).toHaveText(['Which bunks ride on which truck.', 'One per truck.', 'Tick it the day it lands.']);
-  // the step picked stays picked while TeamSync is open
-  await page.locator('#area-sched').click();
-  await page.locator('#brandHomeBtn').click();
-  await expect(station(page, 'Deliver')).toHaveAttribute('aria-selected', 'true');
-});
-
-for (const [user, want] of [['reid', 'Panel'], ['dwight', 'Cut']]) {
-  test('home: opens on the first step ' + user + ' owns', async ({ page }) => {
-    await setup(page, { mock: APS_MOCK, user });
-    await apsBoard(page);
-    await expect(station(page, want)).toHaveAttribute('aria-selected', 'true');
-    await expect(panel(page).locator('.hg-title')).toHaveText(want);
-  });
-}
-
-test('home: the checklist is the Board column\'s own: an edit shows; an item APS does not know shows plainly with the column\'s assignee', async ({ page }) => {
-  await setup(page, { mock: APS_MOCK });
-  await apsBoard(page);
-  // a new item on Cut's checklist, and Bid's "Panel review"-style item renamed: no guidance, never "Claude"
-  await page.evaluate(() => {
-    const col = (id) => BOARD_COLUMNS.find((c) => c.id === id);
-    col('cut').defaultChecklist.push({ id: 'c9', text: 'Sweep the saw room' });
-    col('bid').defaultChecklist.splice(1, 0, { id: 'b9', text: 'Call the customer' });
-    col('design').defaultChecklist.find((d) => d.id === 'd4').text = 'Panel review by hand';
-    col('panel').checklistAssignOnly = ['p1', 'p3'];
-  });
-  await redraw(page);
-  await expect(items(page).locator('b')).toHaveText([BID_LIST[0], 'Call the customer'].concat(BID_LIST.slice(1)));
-  const call = items(page).nth(1);
-  await expect(call.locator('small')).toHaveCount(0);
-  await expect(call.locator('.hg-who')).toHaveText('Karl');
-  await expect(call.locator('.hg-who')).not.toHaveClass(/hg-who-claude|hg-who-auto|hg-who-karl/);
-  await station(page, 'Cut').click();
-  await expect(items(page)).toHaveCount(4);
-  await expect(items(page).nth(3).locator('b')).toHaveText('Sweep the saw room');
-  await expect(items(page).nth(3).locator('small')).toHaveCount(0);
-  await expect(items(page).nth(3).locator('.hg-who')).toHaveText('Dwight');
-  await station(page, 'Design').click();
-  await expect(items(page).nth(3).locator('b')).toHaveText('Panel review by hand');
-  await expect(items(page).nth(3).locator('small')).toHaveCount(0);
-  await expect(items(page).nth(3).locator('.hg-who')).toHaveText('Karl');
-  // case and spaces do not matter for the known items
-  await page.evaluate(() => { BOARD_COLUMNS.find((c) => c.id === 'design').defaultChecklist.find((d) => d.id === 'd6').text = '  ELEVATION sheets '; });
-  await redraw(page);
-  await expect(items(page).nth(5).locator('.hg-who')).toHaveText('Claude');
-  // Panel sends its checklist to Reid for two items only: the other shows nobody
-  await station(page, 'Panel').click();
-  await expect(items(page).nth(0).locator('.hg-who')).toHaveText('Reid');
-  await expect(items(page).nth(1).locator('.hg-who')).toHaveCount(0);
-  await expect(items(page).nth(2).locator('.hg-who')).toHaveText('Reid');
-  // a step with nobody set: no owner on the track or in the facts; its known people still show
-  await page.evaluate(() => { BOARD_COLUMNS.find((c) => c.id === 'billing').checklistAssigneeOverride = ''; });
-  await station(page, 'Billing').click();
-  await expect(station(page, 'Billing').locator('.hg-stn-who')).toHaveText('');
-  await expect(facts(page).locator('dt')).toHaveText(['Starts when', 'Done when']);
-  await expect(items(page).locator('.hg-who')).toHaveText(['Claude', 'Karl']);
-  // a step with no checklist says how to set one
-  await page.evaluate(() => { BOARD_COLUMNS.find((c) => c.id === 'billing').defaultChecklist = []; });
-  await redraw(page);
-  await expect(items(page)).toHaveCount(0);
-  await expect(panel(page).locator('.hg-how')).toContainText('No checklist for this step yet.');
-});
-
-test('home: each button opens its page; the counts are the visible Board cards; a button whose page is not here does not show', async ({ page }) => {
+test('home: a station opens its step\'s home page: the area\'s first page for Design, Cut, Panel and Deliver, the step page for Bid, Sold and Billing', async ({ page }) => {
   await setup(page, { mock: APS_MOCK, bunks: true });
   await apsBoard(page);
-  const go = async (step, label, panelId, area) => {
+  for (const [name, panel, area] of [['Design', 'dtoday', 'design'], ['Cut', 'ctoday', 'cut'], ['Panel', 'ptoday', 'panel'], ['Deliver', 'pdeliver', 'deliver']]) {
     await page.locator('#brandHomeBtn').click();
-    await station(page, step).click();
-    await buttons(page).filter({ hasText: label }).click();
-    await expect(page.locator('#panel-' + panelId)).toHaveClass(/active/);
-    if (area) await expect(page.locator('#area-' + area)).toHaveClass(/active/);
-  };
-  // (an area opens on the page used last there, so each "Open" comes before another page of its area)
-  await go('Panel', 'Open Panel', 'ptoday', 'panel');
-  await go('Panel', 'Mark panels built', 'built', 'panel');
-  await go('Design', 'Open Design', 'dtoday', 'design');
-  await go('Design', 'Bunk Organizer', 'bunks', 'panel');
-  await go('Cut', 'Open Cut', 'ctoday', 'cut');
-  await go('Cut', 'See the saws', 'csaws', 'cut');
-  await go('Deliver', "This week's deliveries", 'pdeliver', 'deliver');
-  await go('Deliver', 'Plan trucks', 'bunks', 'panel');
-  // the Board, at that step's column
-  await go('Billing', 'Jobs to invoice (6)', 'board', 'sched');
-  await expect(page.locator('.board-column[data-column="billing"]')).toBeInViewport();
-  await go('Sold', 'Jobs in Sold (1)', 'board', 'sched');
-  await go('Bid', 'Jobs in Bid (2)', 'board', 'sched');
-  // the counts follow the Board: a job moved, a job archived
+    await station(page, name).click();
+    await expect(page.locator('#panel-' + panel)).toHaveClass(/active/);
+    await expect(page.locator('#area-' + area)).toHaveClass(/active/);
+    await expect(page.locator('#appNavPage')).toHaveText(name);
+  }
+  for (const [name, n] of [['Bid', '1'], ['Sold', '2'], ['Billing', '7']]) {
+    await page.locator('#brandHomeBtn').click();
+    await station(page, name).click();
+    await expect(page.locator('#panel-step')).toHaveClass(/active/);
+    await expect(page.locator('#appNavPage')).toHaveText(name);
+    await expect(page.locator('#stepBody .sh-num')).toHaveText(n);
+    // no area lit; the grey column holds only Jobs and Job Chat
+    await expect(page.locator('#areaRail .area-btn.active')).toHaveCount(0);
+    await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(0);
+    await expect(page.locator('#jobRailToggleBtn')).toBeVisible();
+    await expect(page.locator('#jobChatToggleBtn')).toBeVisible();
+  }
+  // the logo goes Home from a step page; an area button opens its area as always
   await page.locator('#brandHomeBtn').click();
-  await page.evaluate(() => { const c = boardCards.find((x) => x.title === 'Kuepers 2a'); c.column = 'sold'; c.manualColumn = 'sold'; });
-  await redraw(page);
-  await expect(buttons(page)).toHaveText(['Bid a new job', 'Jobs in Bid (1)']);
-  await page.evaluate(() => { jobs.find((j) => j.name === 'Trailside Resort').archived = true; });
-  await redraw(page);
-  await expect(buttons(page)).toHaveText(['Bid a new job', 'Jobs in Bid (0)']);
+  await expect(page.locator('#panel-home')).toHaveClass(/active/);
   await station(page, 'Sold').click();
-  await expect(buttons(page)).toHaveText(['Mark a job sold', 'Jobs in Sold (2)']);
+  await page.locator('#area-cut').click();
+  await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
+  // a step page is not brought back at sign-in: TeamSync opens on Home
+  await page.locator('#brandHomeBtn').click();
+  await station(page, 'Bid').click();
+  expect(await page.evaluate(() => localStorage.getItem('teamsync_area_v1'))).toBe('home');
 });
 
-test('home: without the Bunk Organizer or the shop pages, their buttons do not show', async ({ page }) => {
-  await setup(page, { built: false });
+test("home: for Dwight, the steps waiting on him; Reid's and Dwight's moves read as theirs on the step pages", async ({ page }) => {
+  await setup(page, { mock: APS_MOCK, user: 'dwight' });
   await apsBoard(page);
-  await expect(page.locator('#tab-bunks')).toBeHidden();
-  await station(page, 'Design').click();
-  await expect(buttons(page)).toHaveText(['Open Design']);
+  await expect(station(page, 'Cut').locator('.hg-stn-you')).toHaveText('2 waiting on you');
+  await expect(station(page, 'Deliver').locator('.hg-stn-you')).toHaveText('2 waiting on you');
+  await expect(station(page, 'Design').locator('.hg-stn-you')).toHaveCount(0);
   await station(page, 'Cut').click();
-  await expect(buttons(page)).toHaveText(['Open Cut']);
+  await expect(shRow(page, 'ctoday', 'Highland').locator('.sh-who')).toHaveText('Your move');
+  await expect(shRow(page, 'ctoday', 'Highland').locator('.sh-who')).toHaveClass(/sh-who-you/);
+  await expect(shRow(page, 'ctoday', 'Highland').locator('.sh-do')).toHaveText('Check the lumber is on hand');
+  await page.locator('#brandHomeBtn').click();
   await station(page, 'Panel').click();
-  await expect(buttons(page)).toHaveText(['Open Panel']);
-  await expect(buttons(page).first()).not.toHaveClass(/hg-btn-ghost/);   // the first shown is the main one
-  await station(page, 'Deliver').click();
-  await expect(buttons(page)).toHaveText(["This week's deliveries"]);
+  await expect(shRow(page, 'ptoday', 'Howard Lake').locator('.sh-who')).toHaveText("Reid's move");
+  await page.locator('#brandHomeBtn').click();
+  await station(page, 'Design').click();
+  await expect(shRow(page, 'dtoday', 'Highland 3').locator('.sh-who')).toHaveText("Karl's move");
+  await expect(shRow(page, 'dtoday', 'Highland 3').locator('.sh-who')).not.toHaveClass(/sh-who-you/);
 });
 
-test('home: "Bid a new job" explains what to tell Claude: the fields build the words, blanks show, Copy puts the exact words on the clipboard', async ({ page }) => {
-  await setup(page, { mock: APS_MOCK });
+test("step home: Design in look A: the number, name and line; each job's bars, how far it is and the next move with its action", async ({ page }) => {
+  await setup(page, { mock: APS_MOCK, user: 'karl' });
   await apsBoard(page);
   await catchClipboard(page);
-  const open = buttons(page).filter({ hasText: 'Bid a new job' });
+  await station(page, 'Design').click();
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Design']);
+  await expect(page.locator('#tab-dtoday')).toHaveAttribute('title', 'Design');
+  // the head: a big number, the name, one line; no buttons for Design
+  const head = page.locator('#dtodayBody .sh-head');
+  await expect(head.locator('.sh-num')).toHaveText('3');
+  await expect(head.locator('.sh-title')).toHaveText('Step 3, Design');
+  await expect(head.locator('.sh-line')).toHaveText('Draw the walls, check them, and release them to the shop.');
+  await expect(head.locator('.sh-btn')).toHaveCount(0);
+  // the jobs in Design, soonest Cut first; one is late
+  await expect(shRows(page, 'dtoday').locator('.sh-left > .sh-name')).toHaveText(['Highland 3', 'Chad Hendrickson', 'Modern Roots']);
+  const hl = shRow(page, 'dtoday', 'Highland 3');
+  await expect(hl.locator('.sh-meta .sh-late')).toHaveText(/^Cut was to start /);
+  await expect(hl.locator('.sh-bars i')).toHaveCount(8);
+  await expect(hl.locator('.sh-bars i.d')).toHaveCount(7);
+  await expect(hl.locator('.sh-bars i').nth(7)).toHaveClass('n');
+  await expect(hl.locator('.sh-on')).toHaveText('7 of 8 done · now on Karl released it to the shop');
+  // Karl's item, Karl signed in: his move, the tick right there
+  await expect(hl.locator('.sh-who')).toHaveText('Your move');
+  await expect(hl.locator('.sh-do')).toHaveText('Release it to the shop');
+  await expect(hl.locator('.sh-hint')).toHaveText('Nothing is cut until you say so.');
+  await expect(hl.locator('.sh-next .sh-tick')).toHaveText('Karl released it to the shop');
+  await expect(hl.locator('.sh-next .sh-btn')).toHaveCount(0);   // no job folder on this one
+  // Claude's item: the exact words, Copy, where to paste them
+  const chad = shRow(page, 'dtoday', 'Chad Hendrickson');
+  await expect(chad.locator('.sh-on')).toHaveText('5 of 8 done · now on Elevation sheets');
+  await expect(chad.locator('.sh-who')).toHaveText("Claude's move");
+  await expect(chad.locator('.sh-do')).toHaveText('Ask Claude for the elevation sheets');
+  await expect(chad.locator('.sh-say')).toHaveText('Make the elevation sheets for Chad Hendrickson.');
+  await expect(chad.locator('.sh-where')).toHaveText('Paste it to Claude on the office computer.');
+  await expect(chad.locator('.sh-next input')).toHaveCount(0);
+  await chad.locator('.sh-copy').click();
+  expect(await copied(page)).toEqual(['Make the elevation sheets for Chad Hendrickson.']);
+  await expect(chad.locator('.sh-copy')).toHaveText('Copied');
+  // Karl's design item with a job folder: Open the job folder
+  const mr = shRow(page, 'dtoday', 'Modern Roots');
+  await expect(mr.locator('.sh-do')).toHaveText('Frame the walls in Vertex');
+  await expect(mr.locator('.sh-hint')).toHaveText('The import and the header list are in the job folder.');
+  await expect(mr.locator('.sh-next a.sh-btn')).toHaveText('Open the job folder');
+  await expect(mr.locator('.sh-next a.sh-btn')).toHaveAttribute('href', FOLDER);
+  await expect(mr.locator('.sh-next a.sh-btn')).toHaveAttribute('target', '_blank');
+  // coming from Sold
+  const coming = page.locator('#dtodayBody .sh-coming');
+  await expect(coming.locator('.sh-cap')).toHaveText('Coming from Sold');
+  await expect(coming.locator('.sh-coming-row .sh-name')).toHaveText('River Links');
+  await expect(coming.locator('.sh-coming-sub')).toHaveText(/^3 of 6 done · cut starts /);
+  await expect(coming.locator('.sh-coming-pct')).toHaveText('50%');
+  // folded at the bottom: how Design works, start to finish
+  const how = page.locator('#dtodayBody .sh-how');
+  await expect(how.locator('summary')).toHaveText('How Design works, start to finish');
+  await expect(how).not.toHaveAttribute('open', '');
+  await expect(page.locator('#dtodayBody .hg-ask, #dtodayBody [data-field]')).toHaveCount(0);   // no "Tell Claude" box: each job's next move says it
+  await bothThemes(page, '#dtodayBody', 'design');
+  // the tick in the next move ticks that item: the job is all done, and when Cut starts shows
+  await hl.locator('.sh-next .sh-tick input').click();
+  expect(await page.evaluate(() => boardCards.find((c) => c.title === 'Highland 3').checklists.design.filter((i) => i.done).length)).toBe(8);
+  const hlDone = shRow(page, 'dtoday', 'Highland 3');
+  await expect(hlDone.locator('.sh-do')).toHaveText('All done');
+  await expect(hlDone.locator('.sh-hint')).toHaveText(/^Cut starts /);
+  await expect(hlDone.locator('.sh-who, .sh-next input')).toHaveCount(0);
+  await expect(hlDone.locator('.sh-on')).toHaveText('8 of 8 done');
+});
+
+test('step home: the whole checklist opens under a row to tick any item; it stays open on a redraw; the name opens the card window and the page follows', async ({ page }) => {
+  await setup(page, { mock: APS_MOCK, user: 'karl' });
+  const ids = await apsBoard(page);
+  await station(page, 'Design').click();
+  const mr = () => shRow(page, 'dtoday', 'Modern Roots');
+  await expect(mr().locator('.sh-prog')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#dtodayBody .sh-item')).toHaveCount(0);   // rows start closed
+  await mr().locator('.sh-prog').click();
+  await expect(mr().locator('.sh-prog')).toHaveAttribute('aria-expanded', 'true');
+  await expect(mr().locator('.sh-item')).toHaveCount(8);
+  await expect(mr().locator('.sh-item.done')).toHaveCount(2);
+  await expect(mr().locator('.sh-item span')).toHaveText(DESIGN_LIST);
+  // tick any item: here the fourth, ahead of the current one
+  await mr().locator('.sh-item', { hasText: 'Panel review' }).locator('input').check();
+  await expect(mr().locator('.sh-on')).toHaveText('3 of 8 done · now on Vertex design (import)');
+  await expect(mr().locator('.sh-bars i.d')).toHaveCount(3);
+  expect(await page.evaluate((id) => boardCards.find((c) => String(c.id) === id).checklists.design.filter((i) => i.done).map((i) => i.id).sort(), ids['Modern Roots'])).toEqual(['d1', 'd2', 'd4']);
+  await expect(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-item')).toHaveCount(0);   // the other rows stay closed
+  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/design-checklist-open.png' }); }
+  // a redraw (a new snapshot) keeps it open
+  await redraw(page);
+  await expect(mr().locator('.sh-item')).toHaveCount(8);
+  // the name opens the card window; a rename there shows when it closes, the row still open
+  await mr().locator('.sh-left > .sh-name').click();
+  await expect(page.locator('#cardModal')).toHaveClass(/show/);
+  await expect(page.locator('#c_title')).toHaveValue('Modern Roots');
+  await page.locator('#c_title').fill('Modern Roots Lofts');
+  await page.locator('#cardCloseBtn').click();
+  await expect(page.locator('#cardModal')).not.toHaveClass(/show/);
+  await expect(shRow(page, 'dtoday', 'Modern Roots Lofts').locator('.sh-item')).toHaveCount(8);
+  // coming from Sold: its name opens its card too
+  await page.locator('#dtodayBody .sh-coming .sh-name').click();
+  await expect(page.locator('#c_title')).toHaveValue('River Links');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#cardModal')).not.toHaveClass(/show/);
+  // the bars close it again
+  await shRow(page, 'dtoday', 'Modern Roots Lofts').locator('.sh-prog').click();
+  await expect(page.locator('#dtodayBody .sh-item')).toHaveCount(0);
+});
+
+test('step home: the next move for every kind: someone else\'s, runs by itself, an item not in the table, Claude\'s other words; a viewer cannot tick', async ({ page }) => {
+  await setup(page, { mock: APS_MOCK, bunks: true });   // signed in as testadmin, who owns no step
+  await apsBoard(page);
+  await catchClipboard(page);
+  // Karl's items read as his for anyone else; no tick of their own is hidden from an editor
+  await station(page, 'Design').click();
+  const hl = shRow(page, 'dtoday', 'Highland 3');
+  await expect(hl.locator('.sh-who')).toHaveText("Karl's move");
+  await expect(hl.locator('.sh-next .sh-tick input')).toBeEnabled();
+  // runs by itself: one line, no action
+  await page.evaluate(() => { boardCards.find((c) => c.title === 'Modern Roots').checklists = { design: [{ id: 'd1', text: 'Submittals in', done: true }] }; });
+  await redraw(page);
+  const mr = shRow(page, 'dtoday', 'Modern Roots');
+  await expect(mr.locator('.sh-who')).toHaveText('Runs by itself');
+  await expect(mr.locator('.sh-who')).toHaveClass(/sh-who-auto/);
+  await expect(mr.locator('.sh-do')).toHaveText('Headers get sized');
+  await expect(mr.locator('.sh-where')).toHaveText('This one runs by itself. Nothing to do here.');
+  await expect(mr.locator('.sh-next input, .sh-next .sh-btn, .sh-next .sh-copy')).toHaveCount(0);
+  // Claude's item "Bunks and trucks planned": the general words, and the Bunk Organizer is right there
+  await page.evaluate(() => { boardCards.find((c) => c.title === 'Chad Hendrickson').checklists = { design: ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'].map((id) => ({ id, text: id, done: true })) }; });
+  await redraw(page);
+  const chad = shRow(page, 'dtoday', 'Chad Hendrickson');
+  await expect(chad.locator('.sh-do')).toHaveText('Ask Claude to plan the bunks and trucks');
+  await expect(chad.locator('.sh-say')).toHaveText("What's next on Chad Hendrickson?");
+  await chad.locator('.sh-next .sh-btn', { hasText: 'Bunk Organizer' }).click();
+  await expect(page.locator('#panel-bunks')).toHaveClass(/active/);
+  // Panel review: its own words
+  await page.locator('#area-design').click();
+  await page.evaluate(() => { boardCards.find((c) => c.title === 'Chad Hendrickson').checklists = { design: ['d1', 'd2', 'd3'].map((id) => ({ id, text: id, done: true })) }; });
+  await redraw(page);
+  await expect(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-say')).toHaveText('Review the panels for Chad Hendrickson.');
+  // someone else's: Dwight's on Cut; an item not in the table shows its own words and no hint
+  await page.evaluate(() => { BOARD_COLUMNS.find((c) => c.id === 'cut').defaultChecklist.unshift({ id: 'c0', text: 'Sweep the saw room' }); });
+  await page.locator('#area-cut').click();
+  const saw = shRow(page, 'ctoday', 'Highland');
+  await expect(saw.locator('.sh-who')).toHaveText("Dwight's move");
+  await expect(saw.locator('.sh-on')).toHaveText('1 of 4 done · now on Sweep the saw room');
+  await expect(saw.locator('.sh-do')).toHaveText('Sweep the saw room');
+  await expect(saw.locator('.sh-hint')).toHaveCount(0);
+  await expect(saw.locator('.sh-next .sh-tick')).toHaveText('Sweep the saw room');
+  // Cut shows what each saw is on, and the saws' percent on each job
+  await expect(page.locator('#ctodayBody .sh-status .sh-stat')).toHaveText(['Saw 1: Highland, 31%, last cut today 2:05 PM', 'Saw 2: Sawatzke, 60%, last cut today 1:40 PM']);
+  await expect(saw.locator('.sh-meta')).toContainText('31% cut');
+  await expect(shRow(page, 'ctoday', 'Sawatzke').locator('.sh-meta .sh-late')).toHaveText(/^was due /);
+  // Panel: the feet in one line; Mark panels built beside Reid's walls item, opening the Built page on that job
+  await page.locator('#brandHomeBtn').click();
+  await station(page, 'Panel').click();
+  await expect(page.locator('#ptodayBody .sh-status')).toHaveText('412 ft built today1,151 ft this week');
+  const hw = shRow(page, 'ptoday', 'Howard Lake');
+  await expect(hw.locator('.sh-meta')).toContainText('41% built');
+  await expect(hw.locator('.sh-do')).toHaveText('Build the interior walls');
+  await hw.locator('.sh-next .sh-btn', { hasText: 'Mark panels built' }).click();
+  await expect(page.locator('#panel-built')).toHaveClass(/active/);
+  await expect(page.locator('#builtJob')).toHaveValue('p1|job-8');
+  // Deliver: Trucks planned has the Bunk Organizer beside its tick
+  await page.locator('#area-deliver').click();
+  const jw = shRow(page, 'pdeliver', 'Jim Weber');
+  await expect(jw.locator('.sh-do')).toHaveText('Plan the trucks');
+  await expect(jw.locator('.sh-next .sh-btn')).toHaveText('Bunk Organizer');
+});
+
+test('step home: a viewer sees the next move but its boxes are off', async ({ page }) => {
+  await setup(page, { mock: APS_MOCK, role: 'viewer' });
+  await apsBoard(page);
+  await page.evaluate(() => { const c = boardCards.find((x) => x.title === 'Highland 3'); c.customFields = Object.assign({}, c.customFields, { members: ['testadmin'] }); });   // a viewer sees the jobs they are on
+  await redraw(page);
+  await station(page, 'Design').click();
+  await expect(shRow(page, 'dtoday', 'Highland 3').locator('.sh-next .sh-tick input')).toBeDisabled();
+  await shRow(page, 'dtoday', 'Highland 3').locator('.sh-prog').click();
+  await expect(shRow(page, 'dtoday', 'Highland 3').locator('.sh-item input').first()).toBeDisabled();
+});
+
+test("step page: Bid has no area, Bid a new job opens what to tell Claude: the fields build the words, Copy puts the exact words on the clipboard; each job's next move", async ({ page }) => {
+  await setup(page, { mock: APS_MOCK, user: 'karl' });
+  await apsBoard(page);
+  await catchClipboard(page);
+  await station(page, 'Bid').click();
+  await expect(page.locator('#panel-step')).toHaveClass(/active/);
+  await expect(page.locator('#appNavPage')).toHaveText('Bid');
+  const head = page.locator('#stepBody .sh-head');
+  await expect(head.locator('.sh-num')).toHaveText('1');
+  await expect(head.locator('.sh-line')).toHaveText('Price the job and send the customer a proposal.');
+  await expect(head.locator('.sh-btn')).toHaveText(['Bid a new job']);   // the only button in the head
+  // the jobs: Trailside waits on Karl's look at the price, with its job folder right there; Kuepers on Claude
+  const ts = shRow(page, 'step', 'Trailside Resort');
+  await expect(ts.locator('.sh-on')).toHaveText('5 of 7 done · now on Karl approved the price');
+  await expect(ts.locator('.sh-who')).toHaveText('Your move');
+  await expect(ts.locator('.sh-do')).toHaveText('Look over the price');
+  await expect(ts.locator('.sh-next a.sh-btn')).toHaveText('Open the job folder');
+  await expect(ts.locator('.sh-next .sh-tick')).toHaveText('Karl approved the price');
+  const kp = shRow(page, 'step', 'Kuepers 2a');
+  await expect(kp.locator('.sh-who')).toHaveText("Claude's move");
+  await expect(kp.locator('.sh-do')).toHaveText('Ask Claude for the takeoff');
+  await expect(kp.locator('.sh-say')).toHaveText("What's next on Kuepers 2a?");
+  await expect(page.locator('#stepBody .sh-coming')).toHaveCount(0);   // the first step: nothing comes before it
+  await expect(page.locator('#stepBody .sh-how summary')).toHaveText('How Bid works, start to finish');
+  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/bid.png' }); }
+  // Bid a new job: the walkthrough opens under the head
+  const open = head.locator('.sh-btn');
   await expect(open).toHaveAttribute('aria-expanded', 'false');
   await open.click();
-  const walk = page.locator('#hg-walk');
+  const walk = page.locator('#sh-walk');
   await expect(walk).toBeVisible();
-  await expect(buttons(page).filter({ hasText: 'Bid a new job' })).toHaveAttribute('aria-expanded', 'true');
-  await expect(walk.locator('h4')).toHaveText('Bid a new job · what to tell Claude');
-  await expect(walk.locator('.hg-card-cap')).toHaveText(['1 · Have ready', '2 · Tell Claude', '3 · What Claude does next', '4 · Your part']);
-  await expect(walk.locator('.hg-ready p')).toHaveText('The plan set (PDF) saved on the office computer, the job name and the customer.');
-  await expect(walk.locator('input[type="file"]')).toHaveCount(0);   // nothing is dropped in or made here
-  await expect(page.locator('#hg-f-bid-job')).toBeFocused();
-  await expect(walk.locator('.hg-field label')).toHaveText(['Job name', 'Customer', 'Where the plans are']);
-  await expect(page.locator('#hg-f-bid-where')).toHaveAttribute('placeholder', 'my Downloads folder');
-  // empty fields leave blanks
-  await expect(say(page, 'bid')).toHaveText('New bid: [job name] for [customer]. The plans are in [where the plans are]. Bid this job and set it up.');
-  await expect(say(page, 'bid').locator('.hg-blank')).toHaveCount(3);
-  await page.locator('#hg-f-bid-job').fill('Lakeview Lofts');
-  await page.locator('#hg-f-bid-cust').fill('Bluestem Homes');
-  await expect(say(page, 'bid')).toHaveText('New bid: Lakeview Lofts for Bluestem Homes. The plans are in [where the plans are]. Bid this job and set it up.');
-  await expect(say(page, 'bid').locator('.hg-blank')).toHaveCount(1);
-  await page.locator('#hg-f-bid-where').fill('my Downloads folder');
+  await expect(head.locator('.sh-btn')).toHaveAttribute('aria-expanded', 'true');
+  expect((await box(walk)).y).toBeGreaterThan((await box(head)).b - 1);
+  expect((await box(walk)).b).toBeLessThan((await box(page.locator('#stepBody .sh-jobs'))).y + 1);
+  await expect(walk.locator('h3')).toHaveText('Bid a new job · what to tell Claude');
+  await expect(walk.locator('h4')).toHaveText(['1 · Have ready', '2 · Tell Claude', '3 · What Claude does next', '4 · Your part']);
+  await expect(walk.locator('.sh-ready p')).toHaveText('The plan set (PDF) saved on the office computer, the job name and the customer.');
+  await expect(page.locator('#sh-f-bid-job')).toBeFocused();
+  await expect(walk.locator('.sh-field label')).toHaveText(['Job name', 'Customer', 'Where the plans are']);
+  await expect(page.locator('#sh-f-bid-where')).toHaveAttribute('placeholder', 'my Downloads folder');
+  const say = page.locator('#sh-say-bid');
+  await expect(say).toHaveText('New bid: [job name] for [customer]. The plans are in [where the plans are]. Bid this job and set it up.');
+  await expect(say.locator('.sh-blank')).toHaveCount(3);
+  await page.locator('#sh-f-bid-job').fill('Lakeview Lofts');
+  await page.locator('#sh-f-bid-cust').fill('Bluestem Homes');
+  await page.locator('#sh-f-bid-where').fill('my Downloads folder.');
   const words = 'New bid: Lakeview Lofts for Bluestem Homes. The plans are in my Downloads folder. Bid this job and set it up.';
-  await expect(say(page, 'bid')).toHaveText(words);
-  await expect(page.locator('#hg-f-bid-where')).toBeFocused();   // typing redraws nothing else
-  // what Claude does, and what is yours: from the Bid checklist
-  await expect(walk.locator('.hg-card').nth(2).locator('li')).toHaveText(BID_LIST.slice(0, 5));
-  await expect(walk.locator('.hg-card').nth(3).locator('li')).toHaveText(['Karl approved the price', 'Proposal sent to the customer']);
-  await expect(walk.locator('.hg-where')).toHaveText('Open Claude on the office computer, paste it, and press Enter.');
-  // Copy: the exact words on the clipboard; the button says so for a moment
-  const copy = walk.locator('[data-copy="bid"]');
-  await copy.click();
+  await expect(say).toHaveText(words);
+  await expect(page.locator('#sh-f-bid-where')).toBeFocused();   // typing redraws nothing else
+  await expect(walk.locator('.sh-walk-col').nth(2).locator('li')).toHaveText(BID_LIST.slice(0, 5));
+  await expect(walk.locator('.sh-walk-col').nth(3).locator('li')).toHaveText(['Karl approved the price', 'Proposal sent to the customer']);
+  await expect(walk.locator('p.sh-where')).toHaveText('Open Claude on the office computer, paste it, and press Enter.');
+  await walk.locator('.sh-copy').click();
   expect(await copied(page)).toEqual([words]);
-  await expect(copy).toHaveText('Copied');
-  await expect(copy).toHaveText('Copy', { timeout: 4000 });
-  expect(await scanHome(page)).toEqual([]);
-  if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: SHOTS + '/home-bid-walk.png' }); }
-  await page.evaluate(() => toggleDarkMode());
-  await page.waitForTimeout(300);
-  expect(await scanHome(page)).toEqual([]);
-  if (SHOTS) await page.screenshot({ path: SHOTS + '/home-bid-walk-dark.png' });
-  await page.evaluate(() => toggleDarkMode());
+  await expect(walk.locator('.sh-copy')).toHaveText('Copied');
+  await expect(walk.locator('.sh-copy')).toHaveText('Copy', { timeout: 4000 });
+  await bothThemes(page, '#stepBody', 'bid-walk');
+  // a redraw (a new snapshot) keeps the walkthrough open and what was typed
+  await redraw(page);
+  await expect(page.locator('#sh-walk')).toBeVisible();
+  await expect(page.locator('#sh-f-bid-cust')).toHaveValue('Bluestem Homes');
+  await expect(page.locator('#sh-say-bid')).toHaveText(words);
   // a refused clipboard: the words are selected, to copy by hand
   await catchClipboard(page, true);
-  await walk.locator('[data-copy="bid"]').click();
-  await expect(walk.locator('[data-copy="bid"]')).toHaveText('Press Ctrl+C');
+  await page.locator('#sh-walk .sh-copy').click();
+  await expect(page.locator('#sh-walk .sh-copy')).toHaveText('Press Ctrl+C');
   expect(await page.evaluate(() => String(window.getSelection()))).toBe(words);
-  // Close (and the button again) closes it; the focus goes back to the button
-  await walk.locator('.hg-close').click();
-  await expect(page.locator('#hg-walk')).toHaveCount(0);
-  await expect(buttons(page).filter({ hasText: 'Bid a new job' })).toBeFocused();
-  await expect(buttons(page).filter({ hasText: 'Bid a new job' })).toHaveAttribute('aria-expanded', 'false');
-  await buttons(page).filter({ hasText: 'Bid a new job' }).click();
-  await expect(page.locator('#hg-f-bid-job')).toHaveValue('Lakeview Lofts');   // what was typed is still there
-  await buttons(page).filter({ hasText: 'Bid a new job' }).click();
-  await expect(page.locator('#hg-walk')).toHaveCount(0);
+  // Close closes it; the focus goes back to the button; opened again, what was typed is still there
+  await page.locator('#sh-walk .sh-btn', { hasText: 'Close' }).click();
+  await expect(page.locator('#sh-walk')).toHaveCount(0);
+  await expect(head.locator('.sh-btn')).toBeFocused();
+  await expect(head.locator('.sh-btn')).toHaveAttribute('aria-expanded', 'false');
+  await head.locator('.sh-btn').click();
+  await expect(page.locator('#sh-f-bid-job')).toHaveValue('Lakeview Lofts');
+  // the tick for Karl's item ticks it
+  await shRow(page, 'step', 'Trailside Resort').locator('.sh-next .sh-tick input').click();
+  await expect(shRow(page, 'step', 'Trailside Resort').locator('.sh-do')).toHaveText('Send the proposal to the customer');
+  expect(await page.evaluate(() => boardCards.find((c) => c.title === 'Trailside Resort').checklists.bid.filter((i) => i.done).length)).toBe(6);
 });
 
-test('home: "Mark a job sold" picks the job from the ones in Bid and builds the words', async ({ page }) => {
-  await setup(page, { mock: APS_MOCK });
+test('step page: Sold has Mark a job sold (the job picked from Bid), coming from Bid; Billing has its jobs and the hours words; another step closes the walkthrough', async ({ page }) => {
+  await setup(page, { mock: APS_MOCK, user: 'karl' });
   await apsBoard(page);
   await catchClipboard(page);
   await station(page, 'Sold').click();
-  await buttons(page).filter({ hasText: 'Mark a job sold' }).click();
-  const walk = page.locator('#hg-walk');
-  await expect(walk.locator('h4')).toHaveText('Mark a job sold · what to tell Claude');
-  await expect(walk.locator('.hg-ready p')).toHaveText('Which job the customer said yes to.');
-  const pick = page.locator('#hg-f-sold-job');
+  await expect(page.locator('#appNavPage')).toHaveText('Sold');
+  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/sold.png' }); }
+  await page.locator('#stepBody .sh-head .sh-btn', { hasText: 'Mark a job sold' }).click();
+  const walk = page.locator('#sh-walk');
+  await expect(walk.locator('h3')).toHaveText('Mark a job sold · what to tell Claude');
+  const pick = page.locator('#sh-f-sold-job');
   await expect(pick).toBeFocused();
   await expect(pick.locator('option')).toHaveText(['Pick a job', 'Kuepers 2a', 'Trailside Resort']);
-  await expect(say(page, 'sold')).toHaveText('[job] sold. Assign a P.O. and set up the job.');
+  await expect(page.locator('#sh-say-sold')).toHaveText('[job] sold. Assign a P.O. and set up the job.');
   await pick.selectOption('Trailside Resort');
-  await expect(say(page, 'sold')).toHaveText('Trailside Resort sold. Assign a P.O. and set up the job.');
-  await expect(walk.locator('.hg-card').nth(2).locator('li')).toHaveText(SOLD_LIST);
-  await expect(walk.locator('.hg-card').nth(3)).toContainText('Nothing on this list.');
-  await walk.locator('[data-copy="sold"]').click();
+  await expect(page.locator('#sh-say-sold')).toHaveText('Trailside Resort sold. Assign a P.O. and set up the job.');
+  await walk.locator('.sh-copy').click();
   expect(await copied(page)).toEqual(['Trailside Resort sold. Assign a P.O. and set up the job.']);
-  expect(await scanHome(page)).toEqual([]);
-  if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: SHOTS + '/home-sold-walk.png' }); }
-  // with no jobs in Bid, the job is typed
-  await page.evaluate(() => boardCards.filter((c) => c.column === 'bid').forEach((c) => { c.column = 'sold'; c.manualColumn = 'sold'; }));
-  await redraw(page);
-  await expect(page.locator('#hg-f-sold-job')).toHaveAttribute('type', 'text');
-  await expect(page.locator('#hg-f-sold-job')).toHaveValue('Trailside Resort');   // what was picked stays, now as text
-  await expect(say(page, 'sold')).toHaveText('Trailside Resort sold. Assign a P.O. and set up the job.');
-  await page.locator('#hg-f-sold-job').fill('');
-  await expect(say(page, 'sold')).toHaveText('[job] sold. Assign a P.O. and set up the job.');
-  await page.locator('#hg-f-sold-job').fill('River Links');
-  await expect(say(page, 'sold')).toHaveText('River Links sold. Assign a P.O. and set up the job.');
-});
-
-test('home: Design and Billing have a small "Tell Claude" box for their Claude items; Bid, Sold, Cut, Panel and Deliver do not', async ({ page }) => {
-  await setup(page, { mock: APS_MOCK });
-  await apsBoard(page);
-  await catchClipboard(page);
-  const ask = page.locator('#homeGuideBody .hg-ask');
-  for (const name of ['Bid', 'Sold', 'Cut', 'Panel', 'Deliver']) {
-    await station(page, name).click();
-    await expect(ask).toHaveCount(0);
-  }
-  await station(page, 'Design').click();
-  await expect(ask).toHaveCount(1);
-  await expect(ask.locator('h4')).toHaveText('Tell Claude');
-  await expect(ask.locator('#hg-f-design-job option')).toHaveText(['Pick a job', 'Chad Hendrickson', 'Modern Roots']);
-  await expect(ask.locator('.hg-say')).toHaveText(["What's next on [job]?", 'Review the panels for [job].', 'Make the elevation sheets for [job].']);
-  await ask.locator('#hg-f-design-job').selectOption('Modern Roots');
-  await expect(ask.locator('.hg-say')).toHaveText(["What's next on Modern Roots?", 'Review the panels for Modern Roots.', 'Make the elevation sheets for Modern Roots.']);
-  await ask.locator('[data-copy="design-review"]').click();
-  expect(await copied(page)).toEqual(['Review the panels for Modern Roots.']);
-  await expect(ask.locator('.hg-where')).toHaveText('Open Claude on the office computer, paste it, and press Enter.');
-  expect(await scanHome(page)).toEqual([]);
-  if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: SHOTS + '/home-design-ask.png' }); }
+  await expect(walk.locator('.sh-walk-col').nth(3)).toContainText('Nothing on this list.');
+  // River Links in Sold: Claude's move; coming from Bid
+  await expect(shRow(page, 'step', 'River Links').locator('.sh-on')).toHaveText('3 of 6 done · now on DWG of the plans');
+  await expect(shRow(page, 'step', 'River Links').locator('.sh-say')).toHaveText("What's next on River Links?");
+  await expect(page.locator('#stepBody .sh-coming .sh-cap')).toHaveText('Coming from Bid');
+  await expect(page.locator('#stepBody .sh-coming .sh-name')).toHaveText(['Trailside Resort', 'Kuepers 2a']);
+  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/sold-walk.png' }); }
+  // Billing: no head button; the hours words; Kids Haven waits on Karl's invoice
+  await page.locator('#brandHomeBtn').click();
   await station(page, 'Billing').click();
-  await expect(ask.locator('.hg-say')).toHaveText(['Check the real hours against the bid for [job].']);
-  await expect(ask.locator('#hg-f-bill-job option')).toHaveCount(7);
-  await ask.locator('#hg-f-bill-job').selectOption('Primrose');
-  await ask.locator('[data-copy="bill-hours"]').click();
+  await expect(page.locator('#sh-walk')).toHaveCount(0);
+  await expect(page.locator('#stepBody .sh-head .sh-btn')).toHaveCount(0);
+  await expect(page.locator('#stepBody .sh-num')).toHaveText('7');
+  await expect(shRows(page, 'step')).toHaveCount(6);
+  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/billing.png' }); }
+  await expect(shRow(page, 'step', 'Primrose').locator('.sh-say')).toHaveText('Check the real hours against the bid for Primrose.');
+  await shRow(page, 'step', 'Primrose').locator('.sh-copy').click();
   expect((await copied(page)).slice(-1)).toEqual(['Check the real hours against the bid for Primrose.']);
-  await expect(buttons(page)).toHaveText(['Jobs to invoice (6)']);
-  if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: SHOTS + '/home-billing.png' }); }
-});
-
-test('home: a redraw keeps the step picked, the walkthrough open and what was typed', async ({ page }) => {
-  await setup(page, { mock: APS_MOCK });
-  await apsBoard(page);
-  await station(page, 'Sold').click();
-  await buttons(page).filter({ hasText: 'Mark a job sold' }).click();
-  await page.locator('#hg-f-sold-job').selectOption('Kuepers 2a');
-  await station(page, 'Bid').click();
-  await buttons(page).filter({ hasText: 'Bid a new job' }).click();
-  await page.locator('#hg-f-bid-job').fill('Lakeview Lofts');
-  await page.locator('#hg-f-bid-cust').fill('Bluestem');
-  // a new snapshot: a job moved to Sold, a checklist edited
-  await page.evaluate(() => { const c = boardCards.find((x) => x.title === 'Trailside Resort'); c.column = 'sold'; c.manualColumn = 'sold'; BOARD_COLUMNS.find((x) => x.id === 'bid').defaultChecklist.push({ id: 'b10', text: 'Site visit' }); });
+  await expect(shRow(page, 'step', 'Kids Haven').locator('.sh-do')).toHaveText('Send the invoice');
+  await expect(shRow(page, 'step', 'Kids Haven').locator('.sh-hint')).toHaveText('Bludorn Builders jobs skip this.');
+  await expect(page.locator('#stepBody .hg-ask, #stepBody [data-field]')).toHaveCount(0);   // no "Tell Claude" box
+  await expect(page.locator('#stepBody .sh-coming .sh-cap')).toHaveText('Coming from Deliver');
+  // the fold: how Billing works; it stays open on a redraw
+  await page.locator('#stepBody .sh-how summary').click();
+  await expect(page.locator('#stepBody .sh-how .sh-facts dd')).toHaveText(['Karl', 'The job is delivered', 'The invoice is sent']);
+  await expect(page.locator('#stepBody .sh-how .sh-steps b')).toHaveText(['Real hours checked against the bid', 'Invoice sent']);
+  await expect(page.locator('#stepBody .sh-how .sh-chip')).toHaveText(['Claude', 'Karl']);
   await redraw(page);
-  await expect(station(page, 'Bid')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#hg-walk')).toBeVisible();
-  await expect(page.locator('#hg-f-bid-job')).toHaveValue('Lakeview Lofts');
-  await expect(page.locator('#hg-f-bid-cust')).toHaveValue('Bluestem');
-  await expect(say(page, 'bid')).toHaveText('New bid: Lakeview Lofts for Bluestem. The plans are in [where the plans are]. Bid this job and set it up.');
-  await expect(buttons(page)).toHaveText(['Bid a new job', 'Jobs in Bid (1)']);
-  await expect(items(page).last().locator('b')).toHaveText('Site visit');
-  await expect(page.locator('#hg-walk .hg-card').nth(3).locator('li')).toHaveText(['Karl approved the price', 'Proposal sent to the customer', 'Site visit']);
-  // another step closes the walkthrough; the Sold job picked is kept
+  await expect(page.locator('#stepBody .sh-how')).toHaveAttribute('open', '');
+  // the Sold walkthrough is closed after going to another step; the job picked is kept
+  await page.locator('#brandHomeBtn').click();
   await station(page, 'Sold').click();
-  await expect(page.locator('#hg-walk')).toHaveCount(0);
-  await buttons(page).filter({ hasText: 'Mark a job sold' }).click();
-  await expect(page.locator('#hg-f-sold-job')).toHaveValue('Kuepers 2a');   // still in Bid: still picked
-  await expect(page.locator('#hg-f-sold-job option')).toHaveText(['Pick a job', 'Kuepers 2a']);
-});
-
-test('home: on a Board that is not APS\'s: "How a job runs", every column a step with a plain icon, its checklist and assignee, one button, no "Tell Claude"', async ({ page }) => {
-  await setup(page, { built: false });
-  await expect(page.locator('#panel-home')).toHaveClass(/active/);
-  await expect(page.locator('#homeGuideBody .hg-lead h2')).toHaveText('How a job runs');
-  await expect(page.locator('#homeGuideBody .hg-lead span')).toHaveText('Five steps, bid to invoiced. Pick one.');
-  await expect(stations(page).locator('.hg-stn-name')).toHaveText(['Bid', 'Scheduled', 'Active', 'Complete', 'Invoiced']);
-  await expect(stations(page).locator('.hg-n')).toHaveText(['1', '2', '3', '4', '5']);
-  await expect(stations(page).locator('.hg-plain-icon')).toHaveCount(5);
-  await expect(panel(page).locator('.hg-line')).toHaveCount(0);
-  await expect(facts(page).locator('dt')).toHaveText(['Next on the Board']);
-  await expect(facts(page).locator('dd')).toHaveText(['Scheduled']);
-  const n = await page.evaluate(() => boardCards.filter((c) => { const f = findJob(c.jobId); return c.column === BOARD_COLUMNS[0].id && f && !f.job.archived && isJobVisibleToMe(f.job); }).length);
-  await expect(buttons(page)).toHaveText(['Jobs in Bid (' + n + ')']);
-  await expect(page.locator('#homeGuideBody .hg-ask, #homeGuideBody .hg-walk')).toHaveCount(0);
-  await expect(page.locator('#homeGuideBody')).not.toContainText('Claude');
-  expect(await scanHome(page)).toEqual([]);
-  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/home-default-board.png' }); }
-  // its checklist and assignee, as they are: no guidance, no "Claude", even for an item APS knows
-  await page.evaluate(() => { const c = BOARD_COLUMNS[1]; c.defaultChecklist = [{ id: 'x1', text: 'Plans in the Bidding folder' }, { id: 'x2', text: 'Crew booked' }]; c.checklistAssigneeOverride = 'karl'; cachedUserRoster = [{ username: 'karl', displayName: 'Karl Hedrickson', isLead: true }]; });
+  await expect(page.locator('#sh-walk')).toHaveCount(0);
+  await page.locator('#stepBody .sh-head .sh-btn').click();
+  await expect(page.locator('#sh-f-sold-job')).toHaveValue('Trailside Resort');
+  // no jobs in a step: one plain line
+  await page.evaluate(() => boardCards.filter((c) => c.column === 'sold').forEach((c) => { c.column = 'design'; c.manualColumn = 'design'; }));
   await redraw(page);
-  await station(page, 'Scheduled').click();
-  await expect(items(page).locator('b')).toHaveText(['Plans in the Bidding folder', 'Crew booked']);
-  await expect(items(page).locator('small')).toHaveCount(0);
-  await expect(items(page).locator('.hg-who')).toHaveText(['Karl', 'Karl']);
-  await expect(facts(page).locator('dt')).toHaveText(['Owner', 'Next on the Board']);
-  await expect(page.locator('#homeGuideBody')).not.toContainText('Claude');
-  await station(page, 'Invoiced').click();
-  await expect(facts(page)).toHaveCount(0);
-  if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: SHOTS + '/home-default-board-step.png' }); }
+  await expect(page.locator('#stepBody > .sh > .sh-none')).toHaveText('No jobs in Sold right now.');
 });
 
-test('home: at 1920 one row; with the Jobs list open it still reads; on a phone the track wraps four across, one column, no sideways scroll', async ({ page }) => {
-  await setup(page, { width: 1920, height: 1080, mock: APS_MOCK });
+test('step homes: each step at 1366 and the Design home and Home on a phone: no sideways scroll, rows stack', async ({ page }) => {
+  await setup(page, { mock: APS_MOCK, user: 'karl', bunks: true });
   await apsBoard(page);
-  const ys = async () => stations(page).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().y)));
-  expect(new Set(await ys()).size).toBe(1);
-  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/home-1920.png' }); }
-  // 1366 with the Jobs list open: still one row of steps, nothing sideways
-  await page.setViewportSize({ width: 1366, height: 800 });
-  await page.locator('#jobRailToggleBtn').click();
-  await expect(page.locator('body')).toHaveClass(/job-rail-open/);
-  await page.waitForTimeout(400);
-  expect(new Set(await ys()).size).toBe(1);
-  expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
-  if (SHOTS) await page.screenshot({ path: SHOTS + '/home-1366-jobs-open.png' });
-  await page.locator('#jobRailToggleBtn').click();
+  for (const name of ['Cut', 'Panel', 'Deliver']) {
+    await page.locator('#brandHomeBtn').click();
+    await station(page, name).click();
+    await expect(page.locator('.tab-panel.active .sh-num')).toBeVisible();
+    expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
+    if (SHOTS) { await page.waitForTimeout(500); await page.screenshot({ path: SHOTS + '/' + name.toLowerCase() + '.png' }); }
+  }
+  // the row: name on the left, the next move on the right, at 1366
+  await page.locator('#area-design').click();
+  const left = await box(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-left'));
+  const right = await box(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-next'));
+  expect(right.x).toBeGreaterThan(left.r);
+  expect(Math.abs(right.y - left.y)).toBeLessThan(4);
   // a phone
   await page.setViewportSize({ width: 390, height: 780 });
+  await page.evaluate(() => setMobileView('dtoday'));
+  await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'dtoday');
+  const l2 = await box(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-left'));
+  const r2 = await box(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-next'));
+  expect(r2.y).toBeGreaterThan(l2.b - 1);
+  expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
+  for (const b of await page.locator('#dtodayBody .sh-copy, #dtodayBody .sh-tick, #dtodayBody .sh-prog').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()))) {
+    expect(b.height).toBeGreaterThanOrEqual(44);
+    expect(b.right).toBeLessThanOrEqual(390);
+  }
+  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/design-phone.png' }); await page.screenshot({ path: SHOTS + '/design-phone-full.png', fullPage: true }); }
+  // Home on a phone: the steps run down the page, one per row, easy to tap; a station opens its page
   await page.evaluate(() => setMobileView('home'));
-  await expect(page.locator('#panel-home')).toHaveClass(/active/);
-  const rows = await ys();
-  expect(new Set(rows.slice(0, 4)).size).toBe(1);
-  expect(new Set(rows.slice(4)).size).toBe(1);
-  expect(rows[4]).toBeGreaterThan(rows[0]);
-  for (const b of await stations(page).evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right))) expect(b).toBeLessThanOrEqual(390);
-  const what = await box(panel(page).locator('.hg-what'));
-  const how = await box(panel(page).locator('.hg-how'));
-  expect(how.y).toBeGreaterThan(what.b - 1);
+  const ys = await stations(page).evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { y: Math.round(r.y), h: r.height, right: r.right }; }));
+  for (let i = 1; i < ys.length; i++) expect(ys[i].y).toBeGreaterThan(ys[i - 1].y);
+  for (const s of ys) { expect(s.h).toBeGreaterThanOrEqual(44); expect(s.right).toBeLessThanOrEqual(390); }
   expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
-  await expect(page.locator('#brandHomeBtn')).toBeVisible();
-  await expect(page.locator('#tab-home')).toHaveCount(0);
-  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/home-phone.png' }); await page.screenshot({ path: SHOTS + '/home-phone-full.png', fullPage: true }); }
-  // the walkthrough on a phone: right under its buttons, nothing sideways
-  await buttons(page).filter({ hasText: 'Bid a new job' }).click();
-  await page.locator('#hg-f-bid-job').fill('Lakeview Lofts');
-  const walk = await box(page.locator('#hg-walk'));
-  expect(walk.y).toBeGreaterThan((await box(buttons(page).first())).b);
-  expect(walk.y).toBeLessThan(how.y + 1);
+  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/home-phone.png' }); }
+  await station(page, 'Billing').click();
+  await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'step');
+  await expect(page.locator('#panel-step')).toHaveClass(/active/);
   expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
-  if (SHOTS) { await page.waitForTimeout(300); await page.locator('#hg-walk').scrollIntoViewIfNeeded(); await page.screenshot({ path: SHOTS + '/home-phone-walk.png' }); }
-  // a button on a phone opens its page
+  await page.evaluate(() => setMobileView('home'));
   await station(page, 'Panel').click();
-  await buttons(page).filter({ hasText: 'Open Panel' }).click();
   await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'ptoday');
+});
+
+test("home and step pages on a Board that is not APS's: \"How a job runs\", every column a step; its page has the column's jobs, checklist and assignee, no Claude anywhere", async ({ page }) => {
+  await setup(page, { built: false, user: 'karl' });
+  await expect(page.locator('#panel-home')).toHaveClass(/active/);
+  await expect(page.locator('#homeGuideBody .hg-lead h2')).toHaveText('How a job runs');
+  await expect(page.locator('#homeGuideBody .hg-lead p')).toHaveText('Five steps, bid to invoiced. Click a step to open its page.');
+  await expect(stations(page).locator('.hg-stn-name')).toHaveText(['Bid', 'Scheduled', 'Active', 'Complete', 'Invoiced']);
+  await expect(stations(page).locator('.hg-plain-icon')).toHaveCount(5);
+  await expect(page.locator('#homeGuideBody')).not.toContainText('Claude');
+  expect(await scan(page, '#homeGuideBody')).toEqual([]);
+  // a checklist with an item APS knows and one it does not, sent to Karl
+  await page.evaluate(() => {
+    const c = BOARD_COLUMNS[1];
+    c.defaultChecklist = [{ id: 'x1', text: 'Plans in the Bidding folder' }, { id: 'x2', text: 'Crew booked' }];
+    c.checklistAssigneeOverride = 'karl';
+    cachedUserRoster = [{ username: 'karl', displayName: 'Karl Hedrickson', isLead: true }];
+    boardCards.slice(0, 2).forEach((card) => { card.column = c.id; card.manualColumn = c.id; card.manualColumnUntil = Date.now() + 3600000; });
+  });
+  await redraw(page);
+  await expect(station(page, 'Scheduled').locator('.hg-stn-you')).toHaveText(/waiting on you$/);
+  await station(page, 'Scheduled').click();
+  await expect(page.locator('#panel-step')).toHaveClass(/active/);
+  await expect(page.locator('#appNavPage')).toHaveText('Scheduled');
+  await expect(page.locator('#stepBody .sh-num')).toHaveText('2');
+  await expect(page.locator('#stepBody .sh-line')).toHaveCount(0);   // no one-liner for a column APS does not know
+  await expect(page.locator('#stepBody .sh-head .sh-btn')).toHaveCount(0);
+  const row = shRows(page, 'step').first();
+  await expect(row.locator('.sh-on')).toHaveText('0 of 2 done · now on Plans in the Bidding folder');
+  await expect(row.locator('.sh-who')).toHaveText('Your move');
+  await expect(row.locator('.sh-do')).toHaveText('Plans in the Bidding folder');   // its own words, not APS's
+  await expect(row.locator('.sh-hint, .sh-say')).toHaveCount(0);
+  await expect(row.locator('.sh-next .sh-tick')).toHaveText('Plans in the Bidding folder');
+  if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/default-board-step.png' }); }
+  await page.locator('#stepBody .sh-how summary').click();
+  await expect(page.locator('#stepBody .sh-how .sh-facts dt')).toHaveText(['Owner', 'Next on the Board']);
+  await expect(page.locator('#stepBody .sh-how small')).toHaveCount(0);
+  await expect(page.locator('#stepBody')).not.toContainText('Claude');
+  expect(await scan(page, '#stepBody')).toEqual([]);
+  // the last column: nothing comes after it; a column with no checklist says so
+  await page.locator('#brandHomeBtn').click();
+  await station(page, 'Invoiced').click();
+  await expect(page.locator('#appNavPage')).toHaveText('Invoiced');
 });
 
 test('home: not a page of Scheduling: no area is lit, the column holds only Jobs and Job Chat; Scheduling opens My Checklist or the page used last', async ({ page }) => {
@@ -1191,7 +1189,7 @@ test('job chat on a phone: its own view beside Jobs, the same way the job list i
   await expect(page.locator('#tab-jobchat')).toBeVisible();
 });
 
-test('tour and help: the tour walks to the end on Scheduling (Job Chat and the TeamSync name included); Help tells what Home (how a job runs) and Job Chat are', async ({ page }) => {
+test("tour and help: the tour walks to the end on Scheduling (Job Chat and the TeamSync name included); Help tells what Home (the map) and a step's page are, and Job Chat", async ({ page }) => {
   await setup(page, { mock: APS_MOCK });
   await apsBoard(page);
   // the slides say what Home is now
@@ -1217,10 +1215,18 @@ test('tour and help: the tour walks to the end on Scheduling (Job Chat and the T
   await page.locator('#brandHomeBtn').click();
   await page.locator('#helpBtn').click();
   await expect(page.locator('#helpPanel .help-section[open] summary')).toHaveText('Home');
-  await expect(page.locator('#helpPanel .help-section[open]')).toContainText('how a job runs');
-  await expect(page.locator('#helpPanel .help-section[open]')).toContainText('Tell Claude');
+  await expect(page.locator('#helpPanel .help-section[open]')).toContainText('the map of how a job runs');
+  await expect(page.locator('#helpPanel .help-section[open]')).toContainText('Click a step to open its page.');
   await expect(page.locator('#helpPanel')).not.toContainText('widget');
+  await expect(page.locator('#helpPanel')).not.toContainText('Tell Claude');
   await expect(page.locator('#helpPanel .help-section[data-section="chat"] summary')).toHaveText('Job Chat');
+  await page.locator('#helpBtn').click();
+  // Help on a step's page opens its section
+  await page.locator('#area-design').click();
+  await page.locator('#helpBtn').click();
+  await expect(page.locator('#helpPanel .help-section[open] summary')).toHaveText("A step's page");
+  await expect(page.locator('#helpPanel .help-section[open]')).toContainText('Your move');
+  await expect(page.locator('#helpPanel .help-section[open]')).toContainText("Claude's move");
 });
 
 test('header: the TeamSync name goes to Home from any area, looking as it did', async ({ page }) => {
@@ -1262,9 +1268,8 @@ test('header: six areas fit at 1366 and at 1000 wide; Deliver is its own area wi
   await expect(page.locator('#appNavPage')).toHaveText('Deliver');
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/deliver-area.png' }); }
   await page.locator('#area-panel').click();
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Built', 'Bunk Organizer']);
-  await expect(page.locator('#appNavPage')).toHaveText('Panel · Today');
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/page-name-panel-today.png', clip: { x: 0, y: 0, width: 1366, height: 160 } }); }
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Panel', 'Built', 'Bunk Organizer']);
+  await expect(page.locator('#appNavPage')).toHaveText('Panel');
   await page.setViewportSize({ width: 1000, height: 760 });
   await page.waitForTimeout(200);
   if (SHOTS) await page.screenshot({ path: SHOTS + '/header-1000.png', clip: { x: 0, y: 0, width: 1000, height: 120 } });

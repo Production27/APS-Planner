@@ -7,9 +7,11 @@
 // The pages are the same .nav-tab buttons as before (#appNavNotch); each carries data-area, and
 // CSS shows only those of body[data-area]. An area's button shows only when one of its pages is
 // available (the Bunk Organizer and the Built page switch themselves on after sign-in).
-// Home (how a job runs, src/app/home-guide.ts) is not a page of any area (Karl, 2026-12-14: "get rid
-// of the home button in scheduling"): the TeamSync logo opens it, and while it shows no area is lit and
-// the grey column holds only the Jobs and Job Chat buttons. It is where a person lands by default.
+// Home (the map of how a job runs, src/app/home-guide.ts) is not a page of any area (Karl, 2026-12-14:
+// "get rid of the home button in scheduling"): the TeamSync logo opens it, and while it shows no area is
+// lit and the grey column holds only the Jobs and Job Chat buttons. It is where a person lands by default.
+// The steps with no area (Bid, Sold, Billing; src/app/step-home.ts, tab 'step') open from it and count
+// as Home here: no area lit, never brought back at sign-in.
 export const AREA_FIRST: Record<string, string> = { sched: 'checklist', design: 'dtoday', cut: 'ctoday', panel: 'ptoday', deliver: 'pdeliver', lumber: 'lyard' };
 const KEY = 'teamsync_area_v1';
 
@@ -23,7 +25,7 @@ function tabEl(tab: string): HTMLElement | null {
   return document.getElementById('tab-' + tab);
 }
 export function areaOfTab(tab: string): string {
-  if (tab === 'home') return 'home';
+  if (tab === 'home' || tab === 'step') return 'home';   // a step's page with no area (src/app/step-home.ts) is Home's
   const el = tabEl(tab);
   return (el && el.dataset.area) || 'sched';
 }
@@ -67,17 +69,6 @@ export function pageName(tab: string, title: string): string {
   if (area === 'sched') return title;
   const name = areaName(area);
   return !name || name === title ? title : name + ' · ' + title;
-}
-
-// The areas a person can open right now (their header button shows), in header order.
-export function shownAreas(): string[] {
-  return Array.from(document.querySelectorAll<HTMLElement>('#areaRail .area-btn')).filter((b) => !b.hidden).map((b) => b.dataset.area as string);
-}
-
-// Home's buttons open an area the same way its header button does (src/app/home-guide.ts).
-export function pickArea(area: string): void {
-  navigated = true;
-  openArea(area);
 }
 
 function openArea(area: string): void {
