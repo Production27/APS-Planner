@@ -309,6 +309,13 @@ test('areas: Panel Checklist ticks the Panel checklist; Deliver lists the delive
   expect(await page.evaluate(() => boardCards[0].checklists.panel.filter((i) => i.done).map((i) => i.id))).toEqual(['p1', 'p2']);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-checklist.png' }); }
 
+  // the trucks the Bunk Organizer planned for the job delivering this week
+  const jid = await page.evaluate(() => boardCards[0].jobId);
+  await page.route('**/hub/built', (route) => {
+    const body = JSON.parse(route.request().postData() || '{}');
+    if (body.action !== 'trucks') return route.fallback();
+    route.fulfill({ status: 200, contentType: 'application/json', headers: HEADERS, body: JSON.stringify({ jobs: [{ projectId: 'p1', jobId: jid, plans: [{ project: 'X', floor: '1', label: '', trucks: 4, hand: false }] }] }) });
+  });
   await page.locator('#tab-pdeliver').click();
   await expect(page.locator('#appNavPage')).toHaveText('Deliver');
   // a delivery whose day passed with nothing ticked
@@ -319,6 +326,7 @@ test('areas: Panel Checklist ticks the Panel checklist; Deliver lists the delive
   await expect(week.locator('.pd-row')).toHaveCount(1);
   await expect(week.locator('.pd-row')).toContainText(names[0]);
   await expect(week.locator('.pd-row')).toContainText('Panel checklist 2 of 3');
+  await expect(week.locator('.pd-row')).toContainText('4 trucks planned in Bunk Organizer');
   await expect(week.locator('.pd-pill')).toHaveText(['Trucks planned', 'Delivery ticket made', 'Delivered']);
   await week.locator('.pd-pill', { hasText: 'Trucks planned' }).click();
   await expect(page.locator('#pdeliverBody .pt-box', { hasText: 'This week' }).locator('.pd-pill.done')).toHaveText(['Trucks planned']);

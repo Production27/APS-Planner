@@ -3,7 +3,8 @@
 //   Checklist  every job in the Panel stage with its Panel checklist, to tick right there (the same
 //              items as the job window and My Checklist), how far it is on the Built page, and
 //              under them the jobs coming from Cut.
-//   Deliver    the deliveries by day, this week and next, with the Deliver checklist as tap buttons;
+//   Deliver    the deliveries by day, this week and next, with the Deliver checklist as tap buttons and
+//              how many trucks the Bunk Organizer planned (POST /hub/built { action: "trucks" });
 //              on top, the deliveries whose day has passed with that checklist not done.
 // Nothing new is stored: these are the Board's cards, their stage checklists and the schedule's
 // Panel and Deliver tasks, read from the open project.
@@ -15,6 +16,7 @@ import { toggleMyChecklistItemDone } from '../views/checklist';
 import { refreshAreas } from './areas';
 import { stage, itemsOf, day10, todayIso, dayName } from './design-today';
 import { builtNow } from './panel-today';
+import { postUsersEndpoint } from './worker-client';
 
 interface Info { card: BoardCard; job: Job; phase: Phase | undefined; label: string; phaseName: string }
 
@@ -129,6 +131,28 @@ function partsText(parts: { part: string; date: string }[]): string {
   return days.map((d) => (d.parts.length ? d.parts.join(', ') + ' ' : '') + dayName(d.date)).join(' · ');
 }
 
+// The trucks the Bunk Organizer planned, per job and floor (worker/src/built.ts trucksByJob).
+interface TruckPlan { project: string; floor: string; label: string; trucks: number | null; hand: boolean }
+let trucks = new Map<string, TruckPlan[]>();
+let trucksAsked = false;
+// A job's plan for one Board phase: "F3" / "4 F1" / "Floor 2" pick the floor (and "4 F1" building 4 when
+// several buildings have that floor); a job without phases takes its only plan. Unsure: no hint.
+export function truckHint(plans: TruckPlan[] | undefined, phaseName: string): string {
+  if (!plans || !plans.length) return '';
+  let pick = plans;
+  if (phaseName) {
+    const f = phaseName.match(/(?:^|[^a-z])f(?:loor)?\s*(\d+)/i);
+    if (!f) return '';
+    pick = plans.filter((p) => (p.floor.match(/\d+/) || [''])[0] === f[1]);
+    const bld = phaseName.match(/^(\d+)\s/);
+    if (pick.length > 1 && bld) pick = pick.filter((p) => ((p.project + ' ' + p.label).match(/\d+/g) || ([] as string[])).indexOf(bld[1]) !== -1);
+  }
+  if (pick.length !== 1) return '';
+  const n = pick[0].trucks;
+  if (n === null) return 'trucks not planned in Bunk Organizer yet';
+  return n ? n + (n === 1 ? ' truck' : ' trucks') + ' planned in Bunk Organizer' : '';
+}
+
 function drawDeliver(): void {
   const body = document.getElementById('pdeliverBody');
   if (!body) return;
@@ -164,7 +188,7 @@ function drawDeliver(): void {
     const ready = r.panelItems.length > 0 && pDone === r.panelItems.length;
     const what = kind === 'passed' ? (countOf(r.items) ? countOf(r.items) + ' of ' + r.items.length + ' ticked on the Deliver checklist' : 'nothing ticked on the Deliver checklist')
       : ready ? 'all panels built' : r.panelItems.length ? 'Panel checklist ' + pDone + ' of ' + r.panelItems.length : '';
-    const sub = [partsText(r.parts), what].filter(Boolean).join(' · ');
+    const sub = [partsText(r.parts), what, kind === 'passed' ? '' : truckHint(trucks.get(r.info.job.id), r.info.phaseName)].filter(Boolean).join(' · ');
     return '<div class="pd-row" data-card="' + escapeHtml(String(r.info.card.id)) + '"><div class="pd-day">' + escapeHtml(dayName(r.date)) + '</div>' +
       '<div class="pt-name"><b>' + escapeHtml(r.info.label) + '</b>' + (sub ? '<small' + (ready && kind !== 'passed' ? ' class="pd-ready"' : '') + '>' + escapeHtml(sub) + '</small>' : '') + '</div>' +
       (pills ? '<div class="pd-pills">' + r.items.map((it) => '<label class="pd-pill' + (it.done ? ' done' : '') + '">' + checkbox(String(r.info.card.id), it, can) + '<span>' + escapeHtml(it.text) + '</span></label>').join('') + '</div>'
@@ -180,6 +204,14 @@ function drawDeliver(): void {
     toggleMyChecklistItemDone(activeProjectId as string, box.dataset.card as string, deliver.id, box.dataset.item as string);
     drawDeliver();
   }));
+  if (!trucksAsked) {
+    trucksAsked = true;
+    postUsersEndpoint('hub/built', { action: 'trucks' }).then((d) => {
+      const list = d && Array.isArray(d.jobs) ? d.jobs as { jobId: string; plans: TruckPlan[] }[] : [];
+      trucks = new Map(list.map((j) => [String(j.jobId), Array.isArray(j.plans) ? j.plans : []]));
+      if (trucks.size) redrawIfShown();
+    }).catch(() => { /* no shop record for this person */ });
+  }
 }
 
 // switchTab('plist') / switchTab('pdeliver') call these each time the page is shown.

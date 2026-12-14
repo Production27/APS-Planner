@@ -15,11 +15,13 @@
 //                    { token, action: "set", projectId, jobId, hub, panels: [[file, label]...], built }
 //                    { token, action: "today" }                     the Panel page: built today / this week,
 //                                                                   what is being built now, what comes from Cut
+//                    { token, action: "trucks" }                    the Deliver page: how many trucks the Bunk
+//                                                                   Organizer planned, per job and floor
 //   Bearer HUB_SYNC_TOKEN + { action: "all" }                       every tap (the office PC keeps a copy)
 import type { Project, Job, RoomState } from './types.ts';
 import type { KvStorage } from './room-storage.ts';
-import type { HubJob, HubFile, HubBunkPlan } from './hub.ts';
-import { readHub, readWalls, hubJobsFor } from './hub.ts';
+import type { HubJob, HubFile, HubBunkPlan, HubBunkSave } from './hub.ts';
+import { readHub, readWalls, hubJobsFor, mergeWebPlans, readWebPlans } from './hub.ts';
 import { partOf, progressOf } from './progress.ts';
 import type { ProgressOut } from './progress.ts';
 import { isJobVisible, cardsOf, columnsOf, isProjectArchived, jobUnits, isRealTask, stageName, addDays } from './mcp/schedule.ts';
@@ -233,6 +235,40 @@ export function panelToday(state: RoomState, hub: HubJob[], taps: Map<string, Bu
   return { today, canMark: tierAtLeast(me.role, BUILT_MIN_TIER), feet: { today: Math.round(t ? t.feet : 0), ext: Math.round(t ? t.ext : 0), int: Math.round(t ? t.int : 0), week: Math.round(week) }, days, now, next };
 }
 
+// ---- The trucks the Bunk Organizer planned, for the Panel area's Deliver page (Karl, 2026-12-14) ----
+export interface TruckPlan { project: string; floor: string; label: string; trucks: number | null; hand: boolean }
+export function trucksByJob(state: RoomState, hub: HubJob[], me: McpUser): { projectId: string; jobId: string; plans: TruckPlan[] }[] {
+  const out: { projectId: string; jobId: string; plans: TruckPlan[] }[] = [];
+  Object.keys(state.projects || {}).forEach((pid) => {
+    const p = state.projects[pid];
+    if (!p || isProjectArchived(p)) return;
+    Object.values(p.jobs || {}).forEach((job) => {
+      if (!job || job.archived || !isJobVisible(job, p, me)) return;
+      const seen = new Set<string>();
+      const plans: TruckPlan[] = [];
+      hubJobsFor(job, p, hub).forEach((h) => (h.bunkOrganizer || []).forEach((b) => {
+        const key = b.project + '|' + b.floor;
+        if (!b.plan || seen.has(key)) return;
+        seen.add(key);
+        const tr = b.plan.trucks;
+        plans.push({ project: b.project, floor: b.floor, label: b.plan.label, trucks: tr ? tr.loads.length : null, hand: !!(tr && tr.hand) });
+      }));
+      if (plans.length) out.push({ projectId: pid, jobId: String(job.id), plans });
+    });
+  });
+  return out;
+}
+
+// What the Deliver page needs of the web Bunk Organizer's plans (read from R2 outside the room):
+// who, which floor, when, and the trucks (count and whether set by hand); the bunks stay behind.
+function slimPlan(b: HubBunkSave): HubBunkSave | null {
+  if (!b.plan) return null;
+  const tr = b.plan.trucks;
+  return { project: b.project, floor: b.floor, bunks: b.bunks, walls: b.walls, savedAt: b.savedAt, web: true,
+    plan: { label: b.plan.label, file: b.plan.file, updatedAt: b.plan.updatedAt, bunks: [], precut: [], yard: null,
+      trucks: tr ? { hand: tr.hand, choice: tr.choice, yardChanged: tr.yardChanged, loads: tr.loads.map((l) => ({ n: l.n, trailer: l.trailer, bunks: [], order: [], weight: l.weight })), notOnTruck: [] } : null } };
+}
+
 // Runs inside the room's Durable Object (room-do.ts /internal/built): it has the storage.
 export async function builtRequest(storage: KvStorage, state: RoomState, body: AnyObj, today: string): Promise<{ status: number; data: unknown }> {
   const me = body.user as McpUser;
@@ -242,6 +278,10 @@ export async function builtRequest(storage: KvStorage, state: RoomState, body: A
   const hasPanels = (h: HubJob) => h.design.some((f) => (f.w || 0) > 0);
   if (body.action === 'cut') return { status: 200, data: cutToday(state, hub.jobs, await readSaws(storage), me, today) };
   if (body.action === 'today') return { status: 200, data: panelToday(state, hub.jobs, await readBuilt(storage), me, today) };
+  if (body.action === 'trucks') {
+    const web: HubBunkSave[] = Array.isArray(body.web) ? body.web : [];
+    return { status: 200, data: { jobs: trucksByJob(state, web.length ? mergeWebPlans(hub.jobs, web) : hub.jobs, me) } };
+  }
   if (body.action === 'jobs') {
     const jobs: AnyObj[] = [];
     Object.keys(state.projects || {}).forEach((pid) => {
@@ -305,9 +345,14 @@ export async function handleHubBuilt(request: Request, env: Env, cors: Record<st
     if (body.action === 'all') return json({ error: 'not allowed' }, 403);
     me = { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: (user as AnyObj).assignedProjectId || null };
   }
+  // the web Bunk Organizer's plans live in R2, which the room cannot read: the Deliver page's trucks
+  let web: HubBunkSave[] = [];
+  if (body.action === 'trucks') {
+    try { web = (await readWebPlans((env as unknown as { BACKUP_BUCKET?: R2Bucket }).BACKUP_BUCKET)).map(slimPlan).filter((x): x is HubBunkSave => !!x); } catch (e) { console.error('web bunk plans:', e); }
+  }
   const res = await getRoomStub(env).fetch('https://internal/internal/built', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: body.action, projectId: body.projectId, jobId: body.jobId, hub: body.hub, panels: body.panels, built: body.built, user: me }),
+    body: JSON.stringify({ action: body.action, projectId: body.projectId, jobId: body.jobId, hub: body.hub, panels: body.panels, built: body.built, web, user: me }),
   });
   return json(await res.json().catch(() => ({ error: 'not available' })), res.status);
 }

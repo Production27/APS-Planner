@@ -93,3 +93,23 @@ test('the Panel page: what is being built now, what comes from Cut, and the feet
   assert.deepEqual(t.next.map((r) => [r.name, r.start]), [['Later', '2026-12-16']]);   // long past and far off are left out
   assert.equal(t.canMark, true);
 });
+
+test("the Deliver page's trucks: each job's Bunk Organizer floors with their truck count; a newer web save wins", async () => {
+  const storage = makeFakeStorage().storage;
+  const sent = folder();
+  sent.bunkOrganizer[0].savedAt = '2026-12-01 08:00';
+  sent.bunkOrganizer[0].summary = sent.bunkOrganizer[0].plan;   // the office PC sends the plan as "summary"
+  await writeHub(storage, { scannedAt: 'x', source: 'test' }, [cleanHubJob(sent)], 1);
+  const state = { projects: { p1: { name: 'P', jobs: { j1: { id: 'j1', name: 'Howard' }, j2: { id: 'j2', name: 'Other' } }, boardColumns: [{ id: 'c', label: 'Deliver' }],
+    boardCards: { k1: { id: 'k1', jobId: 'j1', column: 'c', customFields: { poNumber: 'APS2632' } } } } } };
+  const admin = { username: 'karl', displayName: 'Karl', role: 'admin', assignedProjectId: null };
+  // the office PC's plan: trucks not planned yet
+  let res = await builtRequest(storage, state, { action: 'trucks', user: admin }, '2026-12-14');
+  assert.deepEqual(res.data.jobs, [{ projectId: 'p1', jobId: 'j1', plans: [{ project: 'Howard', floor: '3', label: '', trucks: null, hand: false }] }]);
+  // a newer save from the web Bunk Organizer, with 4 trucks
+  const load = (n) => ({ n, trailer: 'dovetail', bunks: [], order: [], weight: 1000 });
+  const web = [{ project: 'Howard', floor: '3', bunks: 1, walls: null, savedAt: '2026-12-08 16:18', web: true,
+    plan: { label: 'Howard Lake 3rd floor', file: '', updatedAt: '2026-12-08T16:18', bunks: [], precut: [], yard: null, trucks: { hand: false, choice: 'dovetail', yardChanged: false, loads: [load(1), load(2), load(3), load(4)], notOnTruck: [] } } }];
+  res = await builtRequest(storage, state, { action: 'trucks', user: admin, web }, '2026-12-14');
+  assert.deepEqual(res.data.jobs[0].plans, [{ project: 'Howard', floor: '3', label: 'Howard Lake 3rd floor', trucks: 4, hand: false }]);
+});
