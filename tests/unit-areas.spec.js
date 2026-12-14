@@ -24,18 +24,20 @@ const cut = { today: TODAY,
 const view = { job: { projectId: 'p1', jobId: 'j2', name: 'Sawatzke' }, canMark: true, today: TODAY, days: [], built: 0, total: 12,
   floors: [{ id: 'h|', label: 'All panels', hub: 'h', files: ['s.ehx'], groups: [{ name: 'Panels', kind: 'ext', panels: [{ id: '1E-1', f: 0, in: 144, k: 'ext', d: '' }] }], built: 0, total: 12 }] };
 
-async function setup(page, { built = true, bunks = false, width = 1366, height = 800, before } = {}) {
+async function setup(page, { built = true, bunks = false, width = 1366, height = 800, before, mock = {} } = {}) {
   await page.setViewportSize({ width, height });
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.addInitScript(() => localStorage.setItem('gantt_tutorial_state_v1_testadmin', JSON.stringify({ neverShow: true })));
   if (before) await page.addInitScript(before);
   const asked = [];
+  const replies = Object.assign({ today, cut, jobs: [] }, mock);
   await page.route('**/hub/built', (route) => {
     const body = JSON.parse(route.request().postData() || '{}');
     asked.push(body);
-    const reply = !built ? { jobs: [] } : body.action === 'jobs' ? { jobs: [{ projectId: 'p1', jobId: 'j1', name: 'Howard Lake', rank: 0, built: 0, total: 100 }, { projectId: 'p1', jobId: 'j2', name: 'Sawatzke', rank: 0, built: 0, total: 12 }], canMark: true }
-      : body.action === 'today' ? today : body.action === 'cut' ? cut : Object.assign({}, view, { job: { projectId: 'p1', jobId: body.jobId, name: body.jobId === 'j2' ? 'Sawatzke' : 'Howard Lake' } });
+    const reply = !built ? { jobs: [] } : body.action === 'jobs' ? { jobs: [{ projectId: 'p1', jobId: 'j1', name: 'Howard Lake', rank: 0, built: 0, total: 100 }, { projectId: 'p1', jobId: 'j2', name: 'Sawatzke', rank: 0, built: 0, total: 12 }].concat(replies.jobs), canMark: true }
+      : body.action === 'today' ? replies.today : body.action === 'cut' ? replies.cut : Object.assign({}, view, { job: { projectId: 'p1', jobId: body.jobId, name: body.jobId === 'j2' ? 'Sawatzke' : 'Howard Lake' } });
+    if (reply === 'fail') return route.fulfill({ status: 500, contentType: 'application/json', headers: HEADERS, body: JSON.stringify({ error: 'down' }) });
     route.fulfill({ status: 200, contentType: 'application/json', headers: HEADERS, body: JSON.stringify(reply) });
   });
   if (bunks) {
@@ -46,6 +48,31 @@ async function setup(page, { built = true, bunks = false, width = 1366, height =
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   return asked;
 }
+
+// Puts Board stages on the open project and moves the starter jobs' cards into them (held there, as
+// after a drag on the Board). plan: [{ job: 'job-1', column: 'panel', tasks: [[stage, start, finish]]
+// (days from today), checklists }]. Returns each job's name and card id.
+async function stages(page, columns, plan) {
+  return page.evaluate(([cols, rows]) => {
+    const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const add = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
+    BOARD_COLUMNS.push(...cols);
+    const out = rows.map((p, i) => {
+      const card = boardCards.find((c) => c.jobId === p.job);
+      card.column = p.column; card.manualColumn = card.column; card.manualColumnUntil = Date.now() + 3600000;
+      if (p.checklists) card.checklists = p.checklists;
+      const job = jobs.find((j) => j.id === card.jobId);
+      const list = job.phases && job.phases.length ? job.phases.find((ph) => (ph.id || null) === (card.phaseId || null)).tasks : job.tasks;
+      (p.tasks || []).forEach(([col, a, b], k) => list.push({ id: 'st' + i + k, name: col, columnId: col, start: add(a), finish: add(b), order: 20 + k }));
+      return { name: job.name, card: String(card.id) };
+    });
+    renderAll();
+    return out;
+  }, [columns, plan]);
+}
+const PANEL_STAGES = [{ id: 'cut', label: 'Cut', defaultChecklist: [{ id: 'c1', text: 'Saw files loaded' }, { id: 'c2', text: 'All pieces cut' }] },
+  { id: 'panel', label: 'Panel', defaultChecklist: [{ id: 'p1', text: 'Exterior walls built' }, { id: 'p2', text: 'Interior walls built' }, { id: 'p3', text: 'Bunks stacked and labeled' }] },
+  { id: 'deliver', label: 'Deliver', defaultChecklist: [{ id: 'v1', text: 'Trucks planned' }] }];
 
 test('areas: Scheduling is TeamSync as it was; the areas run across the header, the pages are icons in the grey column', async ({ page }) => {
   await setup(page, { bunks: true, width: 1500 });
@@ -104,33 +131,82 @@ test('areas: Scheduling is TeamSync as it was; the areas run across the header, 
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/sched-calendar.png' }); }
 });
 
-test('areas: Panel opens on Today; a job there opens the Built page on it; Feet per day lists the days', async ({ page }) => {
-  const asked = await setup(page);
+test("areas: Panel Today lists the jobs in the Panel stage with their checklist; a job's name opens its card, Built opens the Built page; the feet per day are on the Built page", async ({ page }) => {
+  const asked = await setup(page, { mock: {
+    jobs: [{ projectId: 'p1', jobId: 'job-1', name: 'Project Summary 1', rank: 0, built: 0, total: 50 }],
+    today: Object.assign({}, today, {
+      now: [{ projectId: 'p1', jobId: 'job-1', name: 'Project Summary 1', unit: '', pct: 41, start: '2026-12-09', finish: TODAY, deliver: '2026-12-19', cut: 100 }],
+      next: [{ projectId: 'p1', jobId: 'job-2', name: 'Project Summary 2', unit: '', pct: null, start: '2026-12-16', finish: '2026-12-18', deliver: '', cut: 31 },
+        { projectId: 'p1', jobId: 'jx', name: 'Highland', unit: '4 F1 · Ext', pct: null, start: '2026-12-16', finish: '2026-12-18', deliver: '', cut: 0 }],
+    }),
+  } });
   await expect(page.locator('#area-design')).toBeHidden();
+  const names = await stages(page, PANEL_STAGES, [
+    { job: 'job-1', column: 'panel', tasks: [['panel', -3, -1], ['deliver', 2, 2]], checklists: { panel: [{ id: 'p1', text: 'Exterior walls built', done: true }] } },
+    { job: 'job-2', column: 'cut', tasks: [['panel', 5, 5]] },
+  ]);
   await page.locator('#area-panel').click();
   await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
   await expect(page.locator('#area-panel')).toHaveClass(/active/);
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Built', 'Feet per day']);   // (the Bunk Organizer joins them when it is switched on)
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Built', 'Deliver']);   // (the Bunk Organizer joins them when it is switched on)
   await expect(page.locator('.pt-big').first()).toHaveText('412 ft');
   await expect(page.locator('.pt-big').nth(1)).toHaveText('1,151 ft');
-  await expect(page.locator('.pt-open')).toHaveCount(2);
-  await expect(page.locator('.pt-open').first()).toContainText('Howard Lake');
-  await expect(page.locator('.pt-open').first()).toContainText('F3 · Int NB · due today');
-  await expect(page.locator('.pt-open .pt-pct').first()).toHaveText('41%');
-  await expect(page.locator('#ptodayBody')).toContainText('Coming from Cut');
-  await expect(page.locator('#ptodayBody')).toContainText('cut 31%');
+  // the job in Panel: its name, late (Panel was due yesterday), when it delivers, how far it is built
+  const row = page.locator('#ptodayBody .st-row');
+  await expect(row).toHaveCount(1);
+  await expect(row.locator('.st-name')).toHaveText(names[0].name);
+  await expect(row.locator('small')).toContainText('was due');
+  await expect(row.locator('small')).toContainText('delivers');
+  await expect(row.locator('small')).toHaveClass(/st-late/);
+  await expect(row.locator('.pt-pct')).toHaveText('41%');
+  // coming from Cut: the job matched to its card (its name opens it), one with no card is plain text
+  const coming = page.locator('#ptodayBody .pt-box', { hasText: 'Coming from Cut' });
+  await expect(coming.locator('.pt-row')).toHaveCount(2);
+  await expect(coming.locator('.pt-row').first().locator('.st-name')).toHaveText(names[1].name);
+  await expect(coming.locator('.pt-row').first()).toContainText('cut 31%');
+  await expect(coming.locator('.pt-row').nth(1).locator('.st-name')).toHaveCount(0);
+  await expect(coming.locator('.pt-row').nth(1)).toContainText('Highland');
+
+  // the row starts closed; its button opens the Panel checklist to tick right there
+  const toggle = row.locator('.st-toggle');
+  await expect(toggle).toHaveText('Panel checklist 1 of 3');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(row.locator('.dl-item')).toHaveCount(0);
+  await toggle.click();
+  await expect(page.locator('#ptodayBody .st-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#ptodayBody .st-row .dl-item')).toHaveCount(3);
+  await page.locator('#ptodayBody .dl-item', { hasText: 'Interior walls built' }).locator('input').check();
+  await expect(page.locator('#ptodayBody .st-toggle')).toHaveText('Panel checklist 2 of 3');
+  await expect(page.locator('#ptodayBody .dl-item.done')).toHaveCount(2);
+  expect(await page.evaluate(() => boardCards.find((c) => c.jobId === 'job-1').checklists.panel.filter((i) => i.done).map((i) => i.id))).toEqual(['p1', 'p2']);
+  // the opened row stays open when the page is redrawn (here: someone else ticks an item)
+  await page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); boardCards.find((c) => c.jobId === 'job-1').checklists.panel.find((i) => i.id === 'p3').done = true; renderAll(); });
+  await expect(page.locator('#ptodayBody .st-toggle')).toHaveText('Panel checklist 3 of 3');
+  await expect(page.locator('#ptodayBody .st-row .dl-item')).toHaveCount(3);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-today.png' }); }
 
-  await page.locator('.pt-open').nth(1).click();                       // Sawatzke
-  await expect(page.locator('#panel-built')).toHaveClass(/active/);
-  await expect(page.locator('#builtJob')).toHaveValue('p1|j2');
-  expect(asked.some((b) => b.action === 'get' && b.jobId === 'j2')).toBe(true);
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-built.png' }); }
+  // the job's name opens the card window, the same one the Board opens; the page follows what changed there
+  await page.locator('#ptodayBody .st-row .st-name').click();
+  await expect(page.locator('#cardModal')).toHaveClass(/show/);
+  await expect(page.locator('#c_title')).toHaveValue(names[0].name);
+  await page.locator('#c_title').fill('Renamed In The Window');
+  await page.locator('#cardCloseBtn').click();
+  await expect(page.locator('#cardModal')).not.toHaveClass(/show/);
+  await expect(page.locator('#ptodayBody .st-row .st-name')).toHaveText('Renamed In The Window');
+  await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
 
-  await page.locator('#tab-pfeet').click();
-  await expect(page.locator('.pt-table tr')).toHaveCount(3);
-  await expect(page.locator('.pt-table tr').nth(1)).toContainText('Today');
-  await expect(page.locator('.pt-table tr').nth(1)).toContainText('Howard Lake 300, Modern Roots 112');
+  // the small Built button opens the Built page on that job
+  await page.locator('#ptodayBody .st-row [data-built]').click();
+  await expect(page.locator('#panel-built')).toHaveClass(/active/);
+  await expect(page.locator('#builtJob')).toHaveValue('p1|job-1');
+  expect(asked.some((b) => b.action === 'get' && b.jobId === 'job-1')).toBe(true);
+  // the feet per day, all jobs, at the bottom of the Built page
+  const feet = page.locator('#builtBody .built-feet');
+  await expect(feet.locator('.pt-cap')).toHaveText('Feet per day, all jobs');
+  await expect(feet.locator('tr')).toHaveCount(3);
+  await expect(feet.locator('tr').nth(1)).toContainText('Today');
+  await expect(feet.locator('tr').nth(1)).toContainText('Howard Lake 300, Modern Roots 112');
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-built.png', fullPage: true }); }
 
   // back to Scheduling: the page you were on there
   await page.locator('#area-sched').click();
@@ -138,8 +214,27 @@ test('areas: Panel opens on Today; a job there opens the Built page on it; Feet 
   await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(6);
 });
 
-test('areas: Cut shows what each saw cut last, the jobs being cut and what is next; Saws lists the files', async ({ page }) => {
+test('areas: the pages that were folded into Today are gone', async ({ page }) => {
   await setup(page);
+  for (const id of ['dlist', 'plist', 'pfeet']) {
+    await expect(page.locator('#tab-' + id)).toHaveCount(0);
+    await expect(page.locator('#panel-' + id)).toHaveCount(0);
+  }
+  // a page that is no longer there lands on Home instead of breaking
+  await page.evaluate(() => switchTab('plist'));
+  await expect(page.locator('#panel-home')).toHaveClass(/active/);
+});
+
+test("areas: Cut Today shows the saws, the jobs in the Cut stage with the saws' percent and the Cut checklist, what is next; Saws lists the files", async ({ page }) => {
+  await setup(page, { mock: { cut: Object.assign({}, cut, {
+    now: [{ projectId: 'p1', jobId: 'job-1', name: 'Project Summary 1', unit: '', pct: 31, start: '2026-12-10', finish: '2026-12-15', panel: '2026-12-16' },
+      { projectId: 'p1', jobId: 'job-2', name: 'Project Summary 2', unit: 'Ext', pct: 50, start: '2026-12-10', finish: '2026-12-15', panel: '' },
+      { projectId: 'p1', jobId: 'job-2', name: 'Project Summary 2', unit: 'Int', pct: 10, start: '2026-12-10', finish: '2026-12-15', panel: '' }],
+  }) } });
+  const names = await stages(page, [{ id: 'design', label: 'Design' }].concat(PANEL_STAGES), [
+    { job: 'job-1', column: 'cut', tasks: [['cut', -1, 1], ['panel', 2, 3]] },
+    { job: 'job-2', column: 'cut', tasks: [['cut', 0, 2]] },
+  ]);
   await page.locator('#area-cut').click();
   await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
   await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Saws']);
@@ -149,11 +244,30 @@ test('areas: Cut shows what each saw cut last, the jobs being cut and what is ne
   await expect(page.locator('#ctodayBody .pt-top .pt-box').first()).toContainText('HL41Ext · 31% · last cut today 2:05 PM');
   await expect(page.locator('#ctodayBody .pt-top .pt-box').nth(1)).toContainText('nothing cut lately');
   await expect(page.locator('#ctodayBody')).toContainText('Cutting now');
-  await expect(page.locator('#ctodayBody .pt-pct').first()).toHaveText('31%');
-  await expect(page.locator('#ctodayBody')).toContainText('4 F1 · Ext · due Tue, 12/15 · panel starts Wed, 12/16');
-  await expect(page.locator('#ctodayBody')).toContainText('Coming from Design');
-  await expect(page.locator('#ctodayBody')).toContainText('cut starts Mon, 12/14');
+  // one saw row for the job: the meter; two (exterior and interior): each part's percent in the short line
+  const one = page.locator('#ctodayBody .st-row', { hasText: names[0].name });
+  await expect(one.locator('.pt-pct')).toHaveText('31%');
+  await expect(one.locator('small')).toContainText('panel starts');
+  const two = page.locator('#ctodayBody .st-row', { hasText: names[1].name });
+  await expect(two.locator('.pt-pct')).toHaveCount(0);
+  await expect(two.locator('small')).toContainText('Ext 50% cut, Int 10% cut');
+  await expect(one.locator('.st-toggle')).toHaveText('Cut checklist 0 of 2');
+  await one.locator('.st-toggle').click();
+  await page.locator('#ctodayBody .st-row', { hasText: names[0].name }).locator('.dl-item', { hasText: 'Saw files loaded' }).locator('input').check();
+  await expect(page.locator('#ctodayBody .st-row', { hasText: names[0].name }).locator('.st-toggle')).toHaveText('Cut checklist 1 of 2');
+  // what is next: a job with no Board card is plain text
+  const coming = page.locator('#ctodayBody .pt-box', { hasText: 'Coming from Design' });
+  await expect(coming).toContainText('Chad Hendrickson');
+  await expect(coming).toContainText('cut starts Mon, 12/14');
+  await expect(coming.locator('.st-name')).toHaveCount(0);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/cut-today.png' }); }
+  // the job's name opens its card window
+  await one.locator('.st-name').click();
+  await expect(page.locator('#cardModal')).toHaveClass(/show/);
+  await expect(page.locator('#c_title')).toHaveValue(names[0].name);
+  await page.locator('#cardCloseBtn').click();
+  await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
+
   await page.locator('#tab-csaws').click();
   await expect(page.locator('#panel-csaws')).toHaveClass(/active/);
   await expect(page.locator('#csawsBody .ct-table tr')).toHaveCount(3);
@@ -161,6 +275,16 @@ test('areas: Cut shows what each saw cut last, the jobs being cut and what is ne
   await expect(page.locator('#csawsBody .ct-table tr').nth(2)).toContainText('no job matched');
   await expect(page.locator('#csawsBody')).toContainText('Nothing loaded in the last three weeks.');
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/cut-saws.png' }); }
+});
+
+test("areas: Cut Today still shows the jobs and their checklist when the saws' numbers do not load", async ({ page }) => {
+  await setup(page, { mock: { cut: 'fail' } });
+  const names = await stages(page, PANEL_STAGES, [{ job: 'job-1', column: 'cut', tasks: [['cut', 0, 1]] }]);
+  await page.locator('#area-cut').click();
+  await expect(page.locator('#ctodayBody')).toContainText("The saws' numbers couldn't be loaded");
+  await expect(page.locator('#ctodayBody .st-row .st-name')).toHaveText(names[0].name);
+  await expect(page.locator('#ctodayBody .st-row .st-toggle')).toHaveText('Cut checklist 0 of 2');
+  await expect(page.locator('#ctodayBody .pt-top')).toHaveCount(0);
 });
 
 test('areas: TeamSync opens on the area you used last', async ({ page }) => {
@@ -175,9 +299,14 @@ test('areas on a phone: a strip of areas above the pages, only when there is mor
   const areas = await page.locator('#areaRail').boundingBox();
   const pages = await page.locator('#appNavNotch').boundingBox();
   expect(pages.y).toBeGreaterThan(areas.y + areas.height - 1);
+  await stages(page, PANEL_STAGES, [{ job: 'job-1', column: 'panel', tasks: [['panel', 0, 1], ['deliver', 2, 2]] }]);
   await page.locator('#area-panel').click();
   await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'ptoday');
   await expect(page.locator('.pt-big').first()).toBeVisible();
+  // the rows on a phone: the checklist opens under the row; names and buttons are easy to tap
+  await page.locator('#ptodayBody .st-toggle').click();
+  await expect(page.locator('#ptodayBody .st-row .dl-item')).toHaveCount(3);
+  for (const sel of ['#ptodayBody .st-name', '#ptodayBody .st-toggle']) expect((await page.locator(sel).first().boundingBox()).height).toBeGreaterThanOrEqual(32);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(wide).toBeLessThanOrEqual(1);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/phone-panel.png' }); }
@@ -189,7 +318,7 @@ test('areas on a phone: with only Scheduling there is no strip', async ({ page }
   await expect(page.locator('#areaRail')).toBeHidden();
 });
 
-test('areas: Design lists the jobs in the Design stage with their checklist, and ticks an item there', async ({ page }) => {
+test('areas: Design Today lists the jobs in the Design stage; a row opens its checklist to tick; a name opens the card', async ({ page }) => {
   await setup(page, { built: false });
   await expect(page.locator('#area-design')).toBeHidden();             // this project's Board has no Design stage
   const names = await page.evaluate(() => {
@@ -214,29 +343,45 @@ test('areas: Design lists the jobs in the Design stage with their checklist, and
   await expect(page.locator('#area-design')).toBeVisible();
   await page.locator('#area-design').click();
   await expect(page.locator('#panel-dtoday')).toHaveClass(/active/);
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today', 'Checklist']);
-  // the job with a Cut date comes first: 1 of 4 done, what is next, when Cut starts
-  const first = page.locator('#dtodayBody .pt-open').first();
-  await expect(page.locator('#dtodayBody .pt-open')).toHaveCount(2);
-  await expect(first).toContainText(names[0]);
-  await expect(first).toContainText('1 of 4 done · next: Panel review · cut starts Mon, 3/3');
+  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Today']);
+  // the job with a Cut date comes first: what is next, when Cut starts, 1 of 4 done
+  const rows = page.locator('#dtodayBody .st-row');
+  await expect(rows).toHaveCount(2);
+  const first = rows.first();
+  await expect(first.locator('.st-name')).toHaveText(names[0]);
+  await expect(first.locator('small')).toHaveText('next: Panel review · cut starts Mon, 3/3');
   await expect(first.locator('.pt-pct')).toHaveText('25%');
+  await expect(first.locator('.st-toggle')).toHaveText('Design checklist 1 of 4');
   await expect(page.locator('#dtodayBody')).toContainText('Coming from Sold');
   await expect(page.locator('#dtodayBody')).toContainText('0 of 1 done · next: P.O. number assigned');
+  await expect(page.locator('#dtodayBody .dl-item')).toHaveCount(0);                  // rows start closed
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/design-today.png' }); }
 
-  await first.click();                                                  // opens that job's checklist
-  await expect(page.locator('#panel-dlist')).toHaveClass(/active/);
-  await expect(page.locator('#appNavPage')).toHaveText('Design checklist');
-  const box = page.locator('#dlistBody .pt-box').first();
-  await expect(box.locator('.dl-item')).toHaveCount(4);
-  await expect(box.locator('.dl-item.done')).toHaveCount(1);
-  await box.locator('.dl-item', { hasText: 'Panel review' }).locator('input').check();
-  await expect(page.locator('#dlistBody .pt-box').first().locator('.dl-item.done')).toHaveCount(2);
-  await expect(page.locator('#dlistBody .pt-box').first().locator('.dl-head span')).toContainText('2 of 4');
-  // it is the card's own checklist that changed
+  // the row opens its design checklist right there; a tick is the card's own checklist
+  await first.locator('.st-toggle').click();
+  const open = page.locator('#dtodayBody .st-row').first();
+  await expect(open.locator('.dl-item')).toHaveCount(4);
+  await expect(open.locator('.dl-item.done')).toHaveCount(1);
+  await open.locator('.dl-item', { hasText: 'Panel review' }).locator('input').check();
+  await expect(page.locator('#dtodayBody .st-row').first().locator('.dl-item.done')).toHaveCount(2);
+  await expect(page.locator('#dtodayBody .st-row').first().locator('.st-toggle')).toHaveText('Design checklist 2 of 4');
+  await expect(page.locator('#dtodayBody .st-row').first().locator('.pt-pct')).toHaveText('50%');
   expect(await page.evaluate(() => boardCards[0].checklists.design.filter((i) => i.done).map((i) => i.id))).toEqual(['d1', 'd2']);
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/design-list.png' }); }
+  await expect(page.locator('#dtodayBody .st-row').nth(1).locator('.dl-item')).toHaveCount(0);   // the other row stays closed
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/design-open.png' }); }
+
+  // a job's name opens its card window, from Today's rows and from Coming from Sold
+  await page.locator('#dtodayBody .st-row').first().locator('.st-name').click();
+  await expect(page.locator('#cardModal')).toHaveClass(/show/);
+  await expect(page.locator('#c_title')).toHaveValue(names[0]);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#cardModal')).not.toHaveClass(/show/);
+  await page.locator('#dtodayBody .pt-box', { hasText: 'Coming from Sold' }).locator('.st-name').click();
+  await expect(page.locator('#cardModal')).toHaveClass(/show/);
+  await expect(page.locator('#c_title')).toHaveValue(names[2]);
+  await page.locator('#cardCloseBtn').click();
+  // the row opened earlier is still open
+  await expect(page.locator('#dtodayBody .st-row').first().locator('.dl-item')).toHaveCount(4);
 });
 
 test('areas: Lumber is a placeholder page until Dwight\'s program is ready', async ({ page }) => {
@@ -255,7 +400,7 @@ test('areas: no Lumber area without the APS pages', async ({ page }) => {
   await expect(page.locator('#area-lumber')).toBeHidden();
 });
 
-test('areas: Panel Checklist ticks the Panel checklist; Deliver lists the deliveries by week with the Deliver checklist', async ({ page }) => {
+test('areas: Panel Today ticks the Panel checklist without the shop pages; Deliver lists the deliveries by week with the Deliver checklist', async ({ page }) => {
   await setup(page, { built: false });
   const names = await page.evaluate(() => {
     const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -290,24 +435,28 @@ test('areas: Panel Checklist ticks the Panel checklist; Deliver lists the delive
   await expect(page.locator('#area-panel')).toBeVisible();
   await page.locator('#area-panel').click();
   await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(2);
-  await expect(page.locator('#tab-plist')).toBeVisible();
+  await expect(page.locator('#tab-ptoday')).toBeVisible();
   await expect(page.locator('#tab-pdeliver')).toBeVisible();
-  // with no Built page here, Panel opens on its Checklist
-  await expect(page.locator('#panel-plist')).toHaveClass(/active/);
-  await expect(page.locator('#appNavPage')).toHaveText('Panel checklist');
-  // the job in Panel: its checklist, late (Panel was due yesterday)
-  const job = page.locator('#plistBody .pl-job');
+  // with no Built page here, Panel opens on Today, with no feet boxes
+  await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
+  await expect(page.locator('#appNavPage')).toHaveText('Today');
+  await expect(page.locator('#ptodayBody .pt-top')).toHaveCount(0);
+  // the job in Panel: late (Panel was due yesterday), no Built button
+  const job = page.locator('#ptodayBody .st-row');
   await expect(job).toHaveCount(1);
-  await expect(job).toContainText(names[0]);
-  await expect(job.locator('.dl-head span')).toHaveText('1 of 3');
-  await expect(job.locator('.pl-sub')).toHaveClass(/late/);
-  await expect(job.locator('.pl-sub')).toContainText('was due');
-  await expect(page.locator('#plistBody')).toContainText('Coming from Cut');
-  await expect(page.locator('#plistBody .pl-next')).toContainText(names[1]);
-  await job.locator('.dl-item', { hasText: 'Interior walls built' }).locator('input').check();
-  await expect(page.locator('#plistBody .pl-job .dl-head span')).toHaveText('2 of 3');
+  await expect(job.locator('.st-name')).toHaveText(names[0]);
+  await expect(job.locator('.st-toggle')).toHaveText('Panel checklist 1 of 3');
+  await expect(job.locator('small')).toHaveClass(/st-late/);
+  await expect(job.locator('small')).toContainText('was due');
+  await expect(job.locator('[data-built]')).toHaveCount(0);
+  // coming from Cut: the cards in Cut
+  await expect(page.locator('#ptodayBody')).toContainText('Coming from Cut');
+  await expect(page.locator('#ptodayBody .pt-box', { hasText: 'Coming from Cut' }).locator('.st-name')).toHaveText(names[1]);
+  await job.locator('.st-toggle').click();
+  await page.locator('#ptodayBody .st-row .dl-item', { hasText: 'Interior walls built' }).locator('input').check();
+  await expect(page.locator('#ptodayBody .st-row .st-toggle')).toHaveText('Panel checklist 2 of 3');
   expect(await page.evaluate(() => boardCards[0].checklists.panel.filter((i) => i.done).map((i) => i.id))).toEqual(['p1', 'p2']);
-  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-checklist.png' }); }
+  if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-today-board-only.png' }); }
 
   // the trucks the Bunk Organizer planned for the job delivering this week
   const jid = await page.evaluate(() => boardCards[0].jobId);
@@ -336,4 +485,10 @@ test('areas: Panel Checklist ticks the Panel checklist; Deliver lists the delive
   await expect(next.locator('.pd-row')).toContainText(names[1]);
   await expect(next.locator('.pd-row .pt-side')).toHaveText('0 of 3');
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/panel-deliver.png' }); }
+  // a job's name opens its card window here too
+  await week.locator('.pd-row .st-name').click();
+  await expect(page.locator('#cardModal')).toHaveClass(/show/);
+  await expect(page.locator('#c_title')).toHaveValue(names[0]);
+  await page.locator('#cardCloseBtn').click();
+  await expect(page.locator('#panel-pdeliver')).toHaveClass(/active/);
 });

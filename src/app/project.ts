@@ -31,8 +31,7 @@ import { renderReportsIfActive } from '../views/reports';
 import { readIdbProjects, writeIdbProjects } from './local-store';
 import { commitPendingUndo } from './undo';
 import { ensureProgressLoaded } from './progress';
-import { refreshDesign } from './design-today';
-import { refreshPanelLists } from './panel-lists';
+import { refreshStagePages } from './stage-today';
 import { isBusyEditing } from '../sync/connection';
 
 declare global {
@@ -535,8 +534,7 @@ export function renderAll(): void {
   renderMyChecklist();
   renderHomeDashboard();
   renderReportsIfActive();
-  refreshDesign();
-  refreshPanelLists();
+  refreshStagePages();
   updateProjectToggle();
   applyPermissionGating();
 }

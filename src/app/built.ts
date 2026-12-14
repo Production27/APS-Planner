@@ -4,12 +4,14 @@
 // each with its panels. Tap a panel = built today; tap again = not built. "Whole bunk" does them
 // all. The top says the feet built today; the strip at the bottom the last days and the job.
 // Everything is kept on the server (worker/src/built.ts, POST /hub/built); the same taps feed
-// the Panel percentage on the Gantt and the Board.
+// the Panel percentage on the Gantt and the Board. At the bottom: the feet marked built each day,
+// all jobs (POST /hub/built { action: "today" }), what Reid used to keep in a spreadsheet.
 //
 // The tab (#tab-built) stays hidden until the server says there is a job with panels to show.
 import { postUsersEndpoint } from './worker-client';
 import { escapeHtml } from '../utils/html';
 import { refreshAreas } from './areas';
+import { setShopPages } from './stage-today';
 
 interface Panel { id: string; f: number; in: number; k: string; d: string }
 interface Group { name: string; kind: string; panels: Panel[] }
@@ -17,12 +19,14 @@ interface Floor { id: string; label: string; hub: string; files: string[]; group
 interface Day { date: string; feet: number; ext: number; int: number }
 interface View { job: { projectId: string; jobId: string; name: string }; canMark: boolean; today: string; floors: Floor[]; days: Day[]; built: number; total: number }
 interface JobRow { projectId: string; jobId: string; name: string; rank: number; built: number; total: number }
+interface FeetDay { date: string; feet: number; ext: number; int: number; jobs: { name: string; feet: number }[] }
 
 let jobs: JobRow[] = [];
 let view: View | null = null;
 let floorId = '';
 let busy = false;
 let note = '';
+let feetDays: FeetDay[] = [];
 
 const KEY = 'teamsync_built_pick_v1';
 function remembered(): { job?: string; floor?: string } {
@@ -45,15 +49,21 @@ function dayName(iso: string, today: string): string {
 }
 const kindWord = (k: string) => (k === 'ext' ? 'Exterior' : k === 'int' ? 'Interior' : '');
 
-// The Panel area's three pages come and go together (Today and Feet per day are panel-today.ts),
-// and the Cut area's two with them (cut-today.ts): both read the same job folders. The Lumber
-// placeholder (a page in index.html, waiting on Dwight's program) shows with them.
+// The shop pages come and go together: Built, the Cut area's Saws (cut-today.ts) and the Lumber
+// placeholder (a page in index.html, waiting on Dwight's program); Cut's and Panel's Today show with
+// them too, or when the Board has that stage (stage-today.ts).
 function setTabShown(shown: boolean): void {
-  ['tab-ptoday', 'tab-built', 'tab-pfeet', 'tab-ctoday', 'tab-csaws', 'tab-lyard'].forEach((id) => { const tab = document.getElementById(id); if (tab) tab.hidden = !shown; });
+  ['tab-built', 'tab-csaws', 'tab-lyard'].forEach((id) => { const tab = document.getElementById(id); if (tab) tab.hidden = !shown; });
+  setShopPages(shown);
   refreshAreas();
 }
 
-// The Panel page's rows open the Built page on their job.
+// Panel Today's "Built" button shows on the jobs this page has panels for.
+export function hasBuiltJob(jobId: string): boolean {
+  return jobs.some((j) => j.jobId === jobId);
+}
+
+// Panel Today's "Built" button opens the Built page on its job.
 export function pickBuiltJob(jobId: string): void {
   view = null; floorId = '';
   try { localStorage.setItem(KEY, JSON.stringify({ job: jobId, floor: '' })); } catch (e) { /* not kept */ }
@@ -109,7 +119,24 @@ function draw(): void {
     (note ? '<p class="built-note" role="status">' + escapeHtml(note) + '</p>' : '') +
     '<div class="built-body">' + groups + '</div>' +
     '<div class="built-days">' + days + '<span>' + (fl && view.floors.length > 1 ? escapeHtml(fl.label) + ' <b>' + feet(fl.built) + ' of ' + feet(fl.total) + ' ft</b></span><span>' : '') + 'Job so far <b>' + feet(view.built) + ' of ' + feet(view.total) + ' ft</b></span></div>' +
+    feetTable(view.today) +
     '</div>';
+}
+
+// Every job's feet by day (what Reid used to keep in a spreadsheet).
+function feetTable(today: string): string {
+  if (!feetDays.length) return '';
+  return '<div class="pt-box pt-scroll built-feet"><div class="pt-cap">Feet per day, all jobs</div><table class="pt-table">' +
+    '<tr><th>Day</th><th>Feet</th><th>Exterior</th><th>Interior</th><th class="pt-jobs">Jobs</th></tr>' +
+    feetDays.map((x) => '<tr><td>' + escapeHtml(dayName(x.date, today)) + '</td><td><b>' + feet(x.feet) + '</b></td><td>' + feet(x.ext) + '</td><td>' + feet(x.int) + '</td><td class="pt-jobs">' +
+      escapeHtml(x.jobs.map((j) => j.name + ' ' + feet(j.feet)).join(', ')) + '</td></tr>').join('') +
+    '</table></div>';
+}
+async function loadFeet(): Promise<void> {
+  try {
+    const d = await postUsersEndpoint('hub/built', { action: 'today' });
+    feetDays = d && Array.isArray(d.days) ? d.days : [];
+  } catch (e) { /* the table is left as it was */ }
 }
 
 async function load(projectId: string, jobId: string): Promise<void> {
@@ -197,5 +224,6 @@ export async function showBuilt(): Promise<void> {
   if (!jobs.length) { view = null; draw(); return; }
   const want = remembered();
   const pick = (view && jobs.find((j) => j.jobId === view!.job.jobId)) || jobs.find((j) => j.jobId === want.job) || jobs[0];
-  await load(pick.projectId, pick.jobId);
+  await Promise.all([load(pick.projectId, pick.jobId), loadFeet()]);
+  draw();
 }

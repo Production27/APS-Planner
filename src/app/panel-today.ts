@@ -1,12 +1,13 @@
-// The Panel area's own pages (the APS layer, src/app/areas.ts):
-//   Today         feet built today and this week, what is being built now and how far, what is
-//                 coming from Cut. A row opens the Built page on that job.
-//   Feet per day  the feet marked built each day, by job: what Reid used to keep in a spreadsheet.
-// Both read POST /hub/built { action: "today" } (worker/src/built.ts panelToday).
+// The Panel area's Today page (the APS layer, src/app/areas.ts): feet built today and this week;
+// the jobs in the Panel stage (Board cards), how far each is on the Built page, when it is due and
+// delivers, and the Panel checklist to tick right there (src/app/stage-today.ts); what is coming from Cut.
+// The feet and percentages are POST /hub/built { action: "today" } (worker/src/built.ts panelToday);
+// without them (not loaded, or no shop pages) the cards and checklists still show.
+// The feet per day, all jobs, are at the bottom of the Built page (built.ts).
 import { postUsersEndpoint } from './worker-client';
-import { escapeHtml } from '../utils/html';
 import { goTab } from './areas';
-import { pickBuiltJob } from './built';
+import { pickBuiltJob, hasBuiltJob } from './built';
+import { stage, dayName as cardDay, todayIso, itemsOf, countDone, cardsIn, tasksIn, firstStart, lastEnd, pctFor, cardForRow, stageRowsHtml, comingRowsHtml, registerPage, redrawIfShown, shopPagesOn, type StageRow, type ComingRow } from './stage-today';
 
 interface Row { projectId: string; jobId: string; name: string; unit: string; pct: number | null; start: string; finish: string; deliver: string; cut: number | null }
 interface Day { date: string; feet: number; ext: number; int: number; jobs: { name: string; feet: number }[] }
@@ -29,77 +30,54 @@ async function load(): Promise<void> {
   catch (e) { problem = e instanceof Error && e.message ? e.message : 'This page couldn\'t be loaded. Try again in a moment.'; }
 }
 
-// The Panel checklist page shows how far each job is on the Built page: the rows being built now.
-export async function builtNow(): Promise<{ jobId: string; unit: string; pct: number | null }[]> {
-  if (!data) await load();
-  return data ? data.now : [];
-}
-
-function rowHtml(r: Row, i: number, kind: 'now' | 'next', today: string): string {
-  const title = '<b>' + escapeHtml(r.name) + '</b><small>' + escapeHtml([
-    r.unit,
-    kind === 'now' ? (r.finish < today ? 'was due ' + dayName(r.finish, today) : 'due ' + dayName(r.finish, today)) : 'panel starts ' + dayName(r.start, today),
-    kind === 'now' && r.deliver ? 'delivers ' + dayName(r.deliver, today) : '',
-  ].filter(Boolean).join(' · ')) + '</small>';
-  if (kind === 'next') {
-    return '<div class="pt-row"><div class="pt-name">' + title + '</div><div class="pt-side">' + (r.cut === null ? '' : 'cut ' + r.cut + '%') + '</div><div></div></div>';
-  }
-  return '<button type="button" class="pt-row pt-open" data-i="' + i + '" title="Open the Built page for this job"><div class="pt-name">' + title + '</div>' +
-    '<div class="pt-meter" aria-hidden="true"><i style="width:' + (r.pct || 0) + '%"></i></div><div class="pt-pct">' + (r.pct === null ? '' : r.pct + '%') + '</div></button>';
-}
-
 function drawToday(): void {
   const body = document.getElementById('ptodayBody');
   if (!body) return;
-  if (!data) { body.innerHTML = '<p class="built-msg">' + escapeHtml(problem || 'Loading…') + '</p>'; return; }
+  const panel = stage(/^panel/), cut = stage(/^cut/), deliver = stage(/^deliver/);
+  const today = todayIso();
   const d = data;
+  const now: StageRow[] = panel ? cardsIn(panel).map((info) => {
+    const items = itemsOf(info.card, panel);
+    const mine = tasksIn(info.phase, panel);
+    const due = lastEnd(mine), start = firstStart(mine), delivers = firstStart(tasksIn(info.phase, deliver));
+    const all = items.length > 0 && countDone(items) === items.length;
+    const p = pctFor(info, d ? d.now : [], 'built');
+    return {
+      info, items, pct: p.pct, late: !all && !!due && due < today, built: hasBuiltJob(info.job.id),
+      sub: [due ? (due < today ? 'was due ' : 'due ') + cardDay(due) : '', delivers ? 'delivers ' + cardDay(delivers) : '', p.hint].filter(Boolean).join(' · '),
+      due, start,
+    };
+  }).sort((a, b) => (a.due || a.start || '9').localeCompare(b.due || b.start || '9') || a.info.label.localeCompare(b.info.label, undefined, { numeric: true })) : [];
+  // Coming from Cut: the schedule's Panel starting this week, with how far Cut is; without it, the cards in Cut.
+  const cutCards = cardsIn(cut);
+  const next: ComingRow[] = d ? d.next.map((r) => ({
+    info: cardForRow(r, cutCards.concat(cardsIn(panel))), name: r.name, pct: null, side: r.cut === null ? '' : 'cut ' + r.cut + '%',
+    sub: [r.unit, 'panel starts ' + dayName(r.start, d.today)].filter(Boolean).join(' · '),
+  })) : cutCards.map((info) => {
+    const start = firstStart(tasksIn(info.phase, panel)), delivers = firstStart(tasksIn(info.phase, deliver));
+    const items = panel ? itemsOf(info.card, panel) : [];
+    return {
+      info, name: info.label, pct: null, side: items.length ? countDone(items) + ' of ' + items.length : '',
+      sub: [start ? 'panel starts ' + cardDay(start) : '', delivers ? 'delivers ' + cardDay(delivers) : ''].filter(Boolean).join(' · '),
+    };
+  });
   body.innerHTML = '<div class="built-wrap">' +
-    '<div class="pt-top">' +
+    (d ? '<div class="pt-top">' +
       '<div class="pt-box"><div class="pt-cap">Built today</div><div class="pt-big good">' + feet(d.feet.today) + ' ft</div><div class="pt-sub">' +
         (d.feet.today ? feet(d.feet.ext) + ' exterior, ' + feet(d.feet.int) + ' interior' : 'nothing marked yet today') + '</div></div>' +
       '<div class="pt-box"><div class="pt-cap">This week</div><div class="pt-big">' + feet(d.feet.week) + ' ft</div><div class="pt-sub">Monday through today</div></div>' +
-    '</div>' +
-    '<div class="pt-box"><div class="pt-cap">Building now</div>' + (d.now.length ? d.now.map((r, i) => rowHtml(r, i, 'now', d.today)).join('') : '<p class="pt-none">Nothing is scheduled in Panel today.</p>') + '</div>' +
-    (d.next.length ? '<div class="pt-box"><div class="pt-cap">Coming from Cut</div>' + d.next.map((r, i) => rowHtml(r, i, 'next', d.today)).join('') + '</div>' : '') +
+    '</div>' : '') +
+    (!d && problem && shopPagesOn() ? '<p class="pt-sub">The feet built couldn\'t be loaded. Try again in a moment.</p>' : '') +
+    '<div class="pt-box"><div class="pt-cap">Building now</div>' + (panel && now.length ? stageRowsHtml('ptoday', panel, 'Panel', now) : '<p class="pt-none">' + (panel ? 'No job is in the Panel stage.' : 'This project\'s Board has no Panel stage.') + '</p>') + '</div>' +
+    (next.length ? '<div class="pt-box"><div class="pt-cap">Coming from Cut</div>' + comingRowsHtml(next) + '</div>' : '') +
     '</div>';
 }
 
-function drawFeet(): void {
-  const body = document.getElementById('pfeetBody');
-  if (!body) return;
-  if (!data) { body.innerHTML = '<p class="built-msg">' + escapeHtml(problem || 'Loading…') + '</p>'; return; }
-  const d = data;
-  if (!d.days.length) { body.innerHTML = '<p class="built-msg">No panels have been marked built yet. Each day\'s feet show here once panels are tapped on the Built page.</p>'; return; }
-  body.innerHTML = '<div class="built-wrap"><div class="pt-box pt-scroll"><table class="pt-table">' +
-    '<tr><th>Day</th><th>Feet</th><th>Exterior</th><th>Interior</th><th class="pt-jobs">Jobs</th></tr>' +
-    d.days.map((x) => '<tr><td>' + escapeHtml(x.date === d.today ? 'Today' : dayName(x.date, d.today)) + '</td><td><b>' + feet(x.feet) + '</b></td><td>' + feet(x.ext) + '</td><td>' + feet(x.int) + '</td><td class="pt-jobs">' +
-      escapeHtml(x.jobs.map((j) => j.name + ' ' + feet(j.feet)).join(', ')) + '</td></tr>').join('') +
-    '</table></div></div>';
-}
-
-let wired = false;
-function wire(): void {
-  const body = document.getElementById('ptodayBody');
-  if (!body || wired) return;
-  wired = true;
-  body.addEventListener('click', (e) => {
-    const row = (e.target as HTMLElement).closest('.pt-open') as HTMLElement | null;
-    const r = row && data ? data.now[Number(row.dataset.i)] : null;
-    if (!r) return;
-    pickBuiltJob(r.jobId);
-    goTab('built');
-  });
-}
-
-// switchTab('ptoday') / switchTab('pfeet') call these each time the page is shown.
+// switchTab('ptoday') calls this each time the page is shown.
 export async function showPanelToday(): Promise<void> {
-  wire();
+  registerPage({ tab: 'ptoday', body: 'ptodayBody', draw: drawToday, onBuilt: (jobId) => { pickBuiltJob(jobId); goTab('built'); } });
   drawToday();
+  if (!shopPagesOn()) return;
   await load();
-  drawToday();
-}
-export async function showPanelFeet(): Promise<void> {
-  drawFeet();
-  await load();
-  drawFeet();
+  redrawIfShown('ptoday');
 }

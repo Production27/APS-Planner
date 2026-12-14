@@ -1,123 +1,26 @@
-// The Panel area's Checklist and Deliver pages (Karl picked them 2026-12-12 from
-// https://claude.ai/artifact/436v2D5LaqV1CSG9fEHzVB):
-//   Checklist  every job in the Panel stage with its Panel checklist, to tick right there (the same
-//              items as the job window and My Checklist), how far it is on the Built page, and
-//              under them the jobs coming from Cut.
-//   Deliver    the deliveries by day, this week and next, with the Deliver checklist as tap buttons and
-//              how many trucks the Bunk Organizer planned (POST /hub/built { action: "trucks" });
-//              on top, the deliveries whose day has passed with that checklist not done.
+// The Panel area's Deliver page (Karl picked it 2026-12-12 from
+// https://claude.ai/artifact/436v2D5LaqV1CSG9fEHzVB): the deliveries by day, this week and next,
+// with the Deliver checklist as tap buttons and how many trucks the Bunk Organizer planned
+// (POST /hub/built { action: "trucks" }); on top, the deliveries whose day has passed with that
+// checklist not done. A job's name opens its card window (src/app/stage-today.ts).
 // Nothing new is stored: these are the Board's cards, their stage checklists and the schedule's
 // Panel and Deliver tasks, read from the open project.
-import type { BoardCard, BoardColumn, ChecklistItem, Job, Phase, Task } from '../core/types';
-import { findJob, getJobPhases } from '../core/models';
+import type { ChecklistItem } from '../core/types';
 import { escapeHtml } from '../utils/html';
 import { hasMinTier } from '../auth/permissions';
 import { toggleMyChecklistItemDone } from '../views/checklist';
-import { refreshAreas } from './areas';
-import { stage, itemsOf, day10, todayIso, dayName } from './design-today';
-import { builtNow } from './panel-today';
+import { stage, itemsOf, day10, todayIso, dayName, infoOf, tasksIn, countDone as countOf, registerPage, redrawIfShown, type Info } from './stage-today';
 import { postUsersEndpoint } from './worker-client';
 
-interface Info { card: BoardCard; job: Job; phase: Phase | undefined; label: string; phaseName: string }
-
-function infoOf(card: BoardCard): Info | null {
-  const found = findJob(card.jobId as string);
-  if (!found || found.job.archived || !isJobVisibleToMe(found.job)) return null;
-  const job = found.job;
-  const phases = getJobPhases(job);
-  const phase = phases.find((p) => (p.id || null) === (card.phaseId || null));
-  const named = phases.length > 1 && !!phase && !phase.isDefault;
-  return { card, job, phase, label: job.name + (named && phase ? ' — ' + phase.name : ''), phaseName: named && phase ? phase.name : '' };
-}
-
-// A phase's tasks in one stage, each with the sub-phase it belongs to ('' for the phase itself).
-function tasksIn(phase: Phase | undefined, col: BoardColumn | undefined): { part: string; t: Task }[] {
-  if (!phase || !col) return [];
-  const out = (phase.tasks || []).filter((t) => t.columnId === col.id).map((t) => ({ part: '', t }));
-  (phase.subPhases || []).forEach((s) => (s.tasks || []).filter((t) => t.columnId === col.id).forEach((t) => out.push({ part: s.name, t })));
-  return out;
-}
-const starts = (xs: { t: Task }[]) => xs.map((x) => day10(x.t.start)).filter(Boolean).sort();
-const ends = (xs: { t: Task }[]) => xs.map((x) => day10(x.t.finish) || day10(x.t.start)).filter(Boolean).sort();
 const plusDays = (iso: string, n: number) => {
   const d = new Date(iso + 'T12:00:00');
   d.setDate(d.getDate() + n);
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 };
-const countOf = (items: ChecklistItem[]) => items.filter((i) => i.done).length;
 
 function checkbox(cardId: string, item: ChecklistItem, can: boolean): string {
   return '<input type="checkbox" data-card="' + escapeHtml(cardId) + '" data-item="' + escapeHtml(String(item.id)) + '"' + (item.done ? ' checked' : '') + (can ? '' : ' disabled') + '>';
 }
-
-// ---- Checklist ----
-
-interface PRow { info: Info; items: ChecklistItem[]; done: number; start: string; due: string; deliver: string }
-
-function panelRows(inCol: BoardColumn | undefined, panel: BoardColumn, deliver: BoardColumn | undefined): PRow[] {
-  if (!inCol) return [];
-  const rows: PRow[] = [];
-  boardCards.forEach((card) => {
-    if (card.column !== inCol.id) return;
-    const info = infoOf(card);
-    if (!info) return;
-    const items = itemsOf(card, panel);
-    const p = tasksIn(info.phase, panel);
-    rows.push({ info, items, done: countOf(items), start: starts(p)[0] || '', due: ends(p).slice(-1)[0] || '', deliver: starts(tasksIn(info.phase, deliver))[0] || '' });
-  });
-  rows.sort((a, b) => (a.due || a.start || '9').localeCompare(b.due || b.start || '9') || a.info.label.localeCompare(b.info.label, undefined, { numeric: true }));
-  return rows;
-}
-
-let built: { jobId: string; unit: string; pct: number | null }[] = [];
-let builtAsked = false;
-function builtHint(info: Info): string {
-  return built.filter((r) => r.jobId === info.job.id && r.pct !== null).map((r) => {
-    let unit = r.unit || '';
-    if (info.phaseName && unit.indexOf(info.phaseName + ' · ') === 0) unit = unit.slice(info.phaseName.length + 3);
-    return (unit ? unit + ' ' : '') + r.pct + '% built';
-  }).join(', ');
-}
-
-function drawList(): void {
-  const body = document.getElementById('plistBody');
-  if (!body) return;
-  const panel = stage(/^panel/);
-  if (!panel) { body.innerHTML = '<p class="built-msg">This project\'s Board has no Panel stage.</p>'; return; }
-  const deliver = stage(/^deliver/);
-  const now = panelRows(panel, panel, deliver), next = panelRows(stage(/^cut/), panel, deliver);
-  const today = todayIso(), can = hasMinTier('editor');
-  const job = (r: PRow) => {
-    const all = r.items.length > 0 && r.done === r.items.length;
-    const late = !all && !!r.due && r.due < today;
-    const hint = builtHint(r.info);
-    const sub = [r.due ? (r.due < today ? 'was due ' : 'due ') + dayName(r.due) : '', r.deliver ? 'delivers ' + dayName(r.deliver) : '', hint].filter(Boolean).join(' · ');
-    const pct = r.items.length ? Math.round((r.done / r.items.length) * 100) : 0;
-    return '<div class="pl-job" data-card="' + escapeHtml(String(r.info.card.id)) + '">' +
-      '<div class="dl-head"><b>' + escapeHtml(r.info.label) + '</b><span' + (all ? ' class="pl-done"' : '') + '>' + r.done + ' of ' + r.items.length + (all ? ' · done' : '') + '</span></div>' +
-      (sub ? '<div class="pl-sub' + (late ? ' late' : '') + '">' + escapeHtml(sub) + '</div>' : '') +
-      '<div class="pt-meter pl-meter" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' +
-      r.items.map((it) => '<label class="dl-item' + (it.done ? ' done' : '') + '">' + checkbox(String(r.info.card.id), it, can) + '<span>' + escapeHtml(it.text) + '</span></label>').join('') +
-      '</div>';
-  };
-  const coming = (r: PRow) => '<div class="pt-row pl-next"><div class="pt-name"><b>' + escapeHtml(r.info.label) + '</b><small>' +
-    escapeHtml([r.start ? 'panel starts ' + dayName(r.start) : '', r.deliver ? 'delivers ' + dayName(r.deliver) : ''].filter(Boolean).join(' · ')) + '</small></div>' +
-    '<div class="pt-side">' + r.done + ' of ' + r.items.length + '</div></div>';
-  body.innerHTML = '<div class="built-wrap">' +
-    '<div class="pt-box"><div class="pt-cap">In Panel now</div>' + (now.length ? now.map(job).join('') : '<p class="pt-none">No job is in the Panel stage.</p>') + '</div>' +
-    (next.length ? '<div class="pt-box"><div class="pt-cap">Coming from Cut</div>' + next.map(coming).join('') + '</div>' : '') +
-    '</div>';
-  body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((box) => box.addEventListener('change', () => {
-    toggleMyChecklistItemDone(activeProjectId as string, box.dataset.card as string, panel.id, box.dataset.item as string);
-    drawList();
-  }));
-  if (!builtAsked) {
-    builtAsked = true;
-    builtNow().then((rows) => { built = rows || []; if (built.length) redrawIfShown(); }).catch(() => { /* no Built page for this person */ });
-  }
-}
-
-// ---- Deliver ----
 
 interface DRow { info: Info; items: ChecklistItem[]; panelItems: ChecklistItem[]; parts: { part: string; date: string }[]; date: string }
 
@@ -190,7 +93,7 @@ function drawDeliver(): void {
       : ready ? 'all panels built' : r.panelItems.length ? 'Panel checklist ' + pDone + ' of ' + r.panelItems.length : '';
     const sub = [partsText(r.parts), what, kind === 'passed' ? '' : truckHint(trucks.get(r.info.job.id), r.info.phaseName)].filter(Boolean).join(' · ');
     return '<div class="pd-row" data-card="' + escapeHtml(String(r.info.card.id)) + '"><div class="pd-day">' + escapeHtml(dayName(r.date)) + '</div>' +
-      '<div class="pt-name"><b>' + escapeHtml(r.info.label) + '</b>' + (sub ? '<small' + (ready && kind !== 'passed' ? ' class="pd-ready"' : '') + '>' + escapeHtml(sub) + '</small>' : '') + '</div>' +
+      '<div class="pt-name"><button type="button" class="st-name" data-open-card="' + escapeHtml(String(r.info.card.id)) + '" title="Open this job\'s card">' + escapeHtml(r.info.label) + '</button>' + (sub ? '<small' + (ready && kind !== 'passed' ? ' class="pd-ready"' : '') + '>' + escapeHtml(sub) + '</small>' : '') + '</div>' +
       (pills ? '<div class="pd-pills">' + r.items.map((it) => '<label class="pd-pill' + (it.done ? ' done' : '') + '">' + checkbox(String(r.info.card.id), it, can) + '<span>' + escapeHtml(it.text) + '</span></label>').join('') + '</div>'
         : '<div class="pt-side">' + countOf(r.items) + ' of ' + r.items.length + '</div>') +
       '</div>';
@@ -209,30 +112,13 @@ function drawDeliver(): void {
     postUsersEndpoint('hub/built', { action: 'trucks' }).then((d) => {
       const list = d && Array.isArray(d.jobs) ? d.jobs as { jobId: string; plans: TruckPlan[] }[] : [];
       trucks = new Map(list.map((j) => [String(j.jobId), Array.isArray(j.plans) ? j.plans : []]));
-      if (trucks.size) redrawIfShown();
+      if (trucks.size) redrawIfShown('pdeliver');
     }).catch(() => { /* no shop record for this person */ });
   }
 }
 
-// switchTab('plist') / switchTab('pdeliver') call these each time the page is shown.
-export function showPanelList(): void { drawList(); }
-export function showPanelDeliver(): void { drawDeliver(); }
-
-const shown = (id: string) => { const p = document.getElementById(id); return !!p && p.classList.contains('active'); };
-const busy = (id: string) => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('#' + id));
-function redrawIfShown(): void {
-  if (shown('panel-plist') && !busy('plistBody')) drawList();
-  else if (shown('panel-pdeliver') && !busy('pdeliverBody')) drawDeliver();
-}
-
-// renderAll() calls this (a new snapshot, another project): each page is there when the project's
-// Board has its stage, and the open page follows the change.
-export function refreshPanelLists(): void {
-  let changed = false;
-  ([['tab-plist', !!stage(/^panel/)], ['tab-pdeliver', !!stage(/^deliver/)]] as [string, boolean][]).forEach(([id, has]) => {
-    const tab = document.getElementById(id);
-    if (tab && tab.hidden === has) { tab.hidden = !has; changed = true; }
-  });
-  if (changed) refreshAreas();
-  redrawIfShown();
+// switchTab('pdeliver') calls this each time the page is shown.
+export function showPanelDeliver(): void {
+  registerPage({ tab: 'pdeliver', body: 'pdeliverBody', draw: drawDeliver });
+  drawDeliver();
 }

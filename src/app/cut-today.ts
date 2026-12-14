@@ -1,10 +1,12 @@
 // The Cut area's pages (the APS layer, src/app/areas.ts):
-//   Today  what each saw cut last, the jobs being cut now and how far, what comes from Design.
+//   Today  what each saw cut last; the jobs in the Cut stage (Board cards), how far the saws are on
+//          each and the Cut checklist to tick right there (src/app/stage-today.ts); what comes from Design.
 //   Saws   every file each saw has loaded lately: pieces cut, percent, last cut.
-// Both read POST /hub/built { action: "cut" } (worker/src/cut.ts). Nothing is typed in: the
-// numbers are the saws' own.
+// The saws' numbers are POST /hub/built { action: "cut" } (worker/src/cut.ts). Nothing is typed in:
+// the numbers are the saws' own. Without them (not loaded, or no shop pages) the cards still show.
 import { postUsersEndpoint } from './worker-client';
 import { escapeHtml } from '../utils/html';
+import { stage, dayName as cardDay, todayIso, itemsOf, cardsIn, tasksIn, firstStart, lastEnd, pctFor, cardForRow, stageRowsHtml, comingRowsHtml, registerPage, redrawIfShown, shopPagesOn, type StageRow, type ComingRow } from './stage-today';
 
 interface Row { projectId: string; jobId: string; name: string; unit: string; pct: number | null; start: string; finish: string; panel: string }
 interface SawFile { file: string; job: string; cut: number; of: number; pct: number; last: string }
@@ -34,17 +36,6 @@ async function load(): Promise<void> {
   catch (e) { problem = e instanceof Error && e.message ? e.message : 'This page couldn\'t be loaded. Try again in a moment.'; }
 }
 
-function rowHtml(r: Row, kind: 'now' | 'next', today: string): string {
-  const title = '<b>' + escapeHtml(r.name) + '</b><small>' + escapeHtml([
-    r.unit,
-    kind === 'now' ? (r.finish < today ? 'was due ' + dayName(r.finish, today) : 'due ' + dayName(r.finish, today)) : 'cut starts ' + dayName(r.start, today),
-    r.panel ? 'panel starts ' + dayName(r.panel, today) : '',
-  ].filter(Boolean).join(' · ')) + '</small>';
-  if (kind === 'next') return '<div class="pt-row"><div class="pt-name">' + title + '</div><div></div><div></div></div>';
-  return '<div class="pt-row"><div class="pt-name">' + title + '</div>' +
-    '<div class="pt-meter" aria-hidden="true"><i style="width:' + (r.pct || 0) + '%"></i></div><div class="pt-pct">' + (r.pct === null ? '' : r.pct + '%') + '</div></div>';
-}
-
 function sawBox(s: Saw, today: string): string {
   const f = s.files.filter((x) => x.last)[0];
   return '<div class="pt-box"><div class="pt-cap">' + escapeHtml(s.saw) + '</div>' +
@@ -60,12 +51,34 @@ function message(body: HTMLElement): boolean {
 
 function drawToday(): void {
   const body = document.getElementById('ctodayBody');
-  if (!body || message(body)) return;
-  const d = data as Cut;
+  if (!body) return;
+  const cut = stage(/^cut/), design = stage(/^design/), panel = stage(/^panel/);
+  const today = todayIso();
+  const d = data;
+  const now: StageRow[] = cut ? cardsIn(cut).map((info) => {
+    const mine = tasksIn(info.phase, cut);
+    const due = lastEnd(mine), panelStart = firstStart(tasksIn(info.phase, panel));
+    const p = pctFor(info, d ? d.now : [], 'cut');
+    return {
+      info, items: itemsOf(info.card, cut), pct: p.pct, late: !!due && due < today && (p.pct === null || p.pct < 100),
+      sub: [p.hint, due ? (due < today ? 'was due ' : 'due ') + cardDay(due) : '', panelStart ? 'panel starts ' + cardDay(panelStart) : ''].filter(Boolean).join(' · '),
+      due,
+    };
+  }).sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.info.label.localeCompare(b.info.label, undefined, { numeric: true })) : [];
+  // Coming from Design: the saws' list of Cut starting this week; without it, the cards in Design.
+  const designCards = cardsIn(design);
+  const next: ComingRow[] = d ? d.next.map((r) => ({
+    info: cardForRow(r, designCards.concat(cardsIn(cut))), name: r.name, pct: null, side: '',
+    sub: [r.unit, 'cut starts ' + dayName(r.start, d.today), r.panel ? 'panel starts ' + dayName(r.panel, d.today) : ''].filter(Boolean).join(' · '),
+  })) : designCards.map((info) => {
+    const start = firstStart(tasksIn(info.phase, cut));
+    return { info, name: info.label, pct: null, side: '', sub: start ? 'cut starts ' + cardDay(start) : '' };
+  });
   body.innerHTML = '<div class="built-wrap">' +
-    (d.saws.length ? '<div class="pt-top">' + d.saws.map((s) => sawBox(s, d.today)).join('') + '</div>' : '') +
-    '<div class="pt-box"><div class="pt-cap">Cutting now</div>' + (d.now.length ? d.now.map((r) => rowHtml(r, 'now', d.today)).join('') : '<p class="pt-none">Nothing is scheduled in Cut today.</p>') + '</div>' +
-    (d.next.length ? '<div class="pt-box"><div class="pt-cap">Coming from Design</div>' + d.next.map((r) => rowHtml(r, 'next', d.today)).join('') + '</div>' : '') +
+    (d && d.saws.length ? '<div class="pt-top">' + d.saws.map((s) => sawBox(s, d.today)).join('') + '</div>' : '') +
+    (!d && problem && shopPagesOn() ? '<p class="pt-sub">The saws\' numbers couldn\'t be loaded. Try again in a moment.</p>' : '') +
+    '<div class="pt-box"><div class="pt-cap">Cutting now</div>' + (cut && now.length ? stageRowsHtml('ctoday', cut, 'Cut', now) : '<p class="pt-none">' + (cut ? 'No job is in the Cut stage.' : 'This project\'s Board has no Cut stage.') + '</p>') + '</div>' +
+    (next.length ? '<div class="pt-box"><div class="pt-cap">Coming from Design</div>' + comingRowsHtml(next) + '</div>' : '') +
     '</div>';
 }
 
@@ -83,9 +96,11 @@ function drawSaws(): void {
 
 // switchTab('ctoday') / switchTab('csaws') call these each time the page is shown.
 export async function showCutToday(): Promise<void> {
+  registerPage({ tab: 'ctoday', body: 'ctodayBody', draw: drawToday });
   drawToday();
+  if (!shopPagesOn()) return;
   await load();
-  drawToday();
+  redrawIfShown('ctoday');
 }
 export async function showCutSaws(): Promise<void> {
   drawSaws();

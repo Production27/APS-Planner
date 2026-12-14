@@ -44,7 +44,7 @@ export function syncAreaToTab(tab: string): void {
   if (navigated) { try { localStorage.setItem(KEY, area); } catch (e) { /* not kept */ } }
 }
 
-// Open a page from anywhere (the Panel page's rows open the Built page).
+// Open a page from anywhere (Panel Today's "Built" button opens the Built page).
 export function goTab(tab: string): void {
   navigated = true;
   go(tab);
