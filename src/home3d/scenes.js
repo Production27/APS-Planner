@@ -350,6 +350,11 @@ const BUILD = {
     const wm = w.group.clone(true); wm.traverse(o=>{ delete o.userData.fadeOwn; delete o.userData.fadeList; });
     if(!RAW) H3.mergeStatic(wm); wm.visible = false; scene.add(wm); H3.prepFade(wm); O.wallM = wm;
     O.slots=['bottom plate','top plate'].map(kind=>w.parts.boards.find(b=>b.userData.piece.kind===kind));
+    // All four board groups share the same wall coordinates. Complete the
+    // opening with the header plies and kings, leaving just field/end studs.
+    const {opening,header,studs}=w.parts;
+    opening.add(header, ...studs.children.filter(b=>b.userData.piece.kind==='king'));
+    H3.prepFade(opening);
     O.wallTable = {p:L.wallTable.clone(), q:new T.Quaternion().setFromEuler(new T.Euler(PI/2, 0, 0))};
   },
   bunk(){
@@ -536,6 +541,8 @@ function rest(k){
   if(O.frame){ O.frameSet.show(k === 4 ? 1 : 0); O.frame.group.position.copy(L.frame);O.frame.animate(.909); }
   // the wall 3E-1
   if(O.wall){ const w = O.wall; show(w.group, k === 4); show(O.wallM, k >= 5); w.parts.boards.forEach(b=>{ b.position.copy(b.userData.home); H3.fade(b, 1); }); if(w.parts.sheathing){ w.parts.sheathing.position.z = 0; H3.fade(w.parts.sheathing, 1); }
+    w.parts.opening.position.x=0;
+    w.parts.opening.visible=true;
     if(w.parts.label) H3.fade(w.parts.label, 1); if(k === 4){
       place(w.group,O.wallTable);
       const c=O.cut;
@@ -656,23 +663,33 @@ TR[3] = function(full){
   return out;
 };
 
-/* 5 PANEL: the saw line sinks away while the framing line comes up; the pieces lift off and 3E-1 is laid up on the table,
-   with two plates followed by the rest of the framing */
+/* 5 PANEL: seat the plates, feed the built opening along the rollers, then drop the studs. */
 TR[4] = function(full){
-  const out = [], w = O.wall, c = O.cut, f = O.frame, boards = w.parts.boards.filter(b=>!O.slots.includes(b)).sort((a,b)=>a.userData.piece.x0 - b.userData.piece.x0);
+  const out = [], w = O.wall, c = O.cut, {opening,plates,studs}=w.parts;
+  const cap=plates.children.find(b=>b.userData.piece.kind==='very top plate');
+  const boards=studs.children.slice().sort((a,b)=>a.userData.piece.x0 - b.userData.piece.x0);
   const drop = (b, u)=>{ b.position.copy(b.userData.home); b.position.z -= (1 - u)*24; H3.fade(b, clamp(u*1.8, 0, 1)); };
   place(w.group,O.wallTable);
   const landings=O.slots.map(slot=>{
     const p=slot.userData.piece,half=V3((p.axis==='x'?p.x1-p.x0:p.y1-p.y0)/2,0,0);
     return {half,target:frameOf(slot,half.toArray())};
   });
-  const startWall = ()=>{ H3.fade(w.group, 1); O.slots.forEach(slot=>H3.fade(slot,0)); place(w.group, O.wallTable); boards.forEach(b=>drop(b, 0)); H3.fade(w.parts.label, 0); };
-  const a0=2370;
+  const startWall = ()=>{
+    H3.fade(w.group,1);
+    O.slots.forEach(slot=>H3.fade(slot,0));
+    H3.fade(opening,0);
+    drop(cap,0);
+    boards.forEach(b=>drop(b,0));
+    H3.fade(w.parts.label,0);
+  };
+  const a0=2120;
+  const infeed={...CAMS[4],tx:110,dist:288};
+  out.push(camFlow(0,a0,full?CAMS[3]:CAMS[4],infeed),
+    camFlow(a0,1510,infeed,CAMS[4]));
   if(full){
     const tIn = O.sawSet.start(O.saw.parts.infeed, -1, 0, 500);
     out.push(
       tr(0, 1, ()=>{ O.frameSet.show(0); startWall(); }),
-      camFlow(0, 2680, CAMS[3], CAMS[4]),
       ...O.sawSet.tracks(-1, 0, 500, 600),
       mv(0, 600, u=>{ riseFade(O.cab.group, 0, 30, 1 - u); }, E.in2),
       mv(tIn, 600, u=>riseFade(c.rest, 36.75, 30, 1 - u), E.in2),
@@ -697,9 +714,15 @@ TR[4] = function(full){
       p.sub(half.clone().applyQuaternion(q));
     });
   },E.lin));
-  const n=boards.length, span=1250;
-  boards.forEach((b,i)=>out.push(mv(a0+i/(n-1)*span,450,u=>drop(b,u),E.sine)));
-  out.push(tr(a0+span+400,300,u=>H3.fade(w.parts.label,u),E.lin));
+  // Stage just short of the plate ends. Local X runs down the line and
+  // local Z controls elevation, so the opening stays on the roller tops.
+  const feed=118, roll=2200, seated=roll+1070;
+  out.push(mv(1840,360,u=>drop(cap,u),E.sine),
+    mv(1740,440,u=>H3.fade(opening,u),E.sine),
+    mv(roll,seated-roll,u=>{ opening.position.x=-feed*(1-u); },E.sine));
+  const span=610;
+  boards.forEach((b,i)=>out.push(mv(seated+i/(boards.length-1)*span,350,u=>drop(b,u),E.sine)));
+  out.push(tr(seated+span+260,230,u=>H3.fade(w.parts.label,u),E.lin));
   return out;
 };
 
