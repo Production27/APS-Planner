@@ -1,9 +1,6 @@
-// Home: the map of how a job runs at APS (Karl, 2026-12-14: each step's guide became that step's own
-// home page, src/app/step-home.ts). Home keeps only the track: the steps in order, each a station with
-// its number, icon, name, owner's first name and one quiet count line ("3 jobs", "2 waiting on you").
-// Clicking a station opens that step's home page: the area's first page for Design, Cut, Panel and
-// Deliver, the generic step page for the others (Bid, Sold, Billing; every column of a Board that is
-// not APS's, src/app/steps.ts).
+// Full APS Boards get the illustrated guide. Other Boards keep the station map.
+import { showScene, leaveHome } from './home-scene';
+export { leaveHome };
 import { escapeHtml } from '../utils/html';
 import { goTab, AREA_FIRST } from './areas';
 import { cardsIn, itemsOf, registerPage, redrawIfShown } from './stage-today';
@@ -31,6 +28,17 @@ function draw(): void {
   const body = document.getElementById('homeGuideBody');
   if (!body) return;
   const { steps, aps } = stepsNow();
+  // Every one of the seven steps must be there once (two columns both called "Bid ..." would leave a scene with no step).
+  if (aps && steps.length === 7 && new Set(steps.map((s) => s.kind && s.kind.key)).size === 7 && steps.every((s) => !!s.kind)) {
+    showScene(body, steps, step => {
+      const page = pageOf(step, true);
+      if (page) goTab(page);
+      else openStep(step.col.id);
+    });
+    needNames(() => redrawIfShown('home'));
+    return;
+  }
+  leaveHome();
   if (!steps.length) {
     body.innerHTML = '<div class="hg"><div class="hg-lead"><h2>How a job runs</h2></div><p class="hg-quiet">This project\'s Board has no columns yet.</p></div>';
     return;

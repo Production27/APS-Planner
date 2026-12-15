@@ -216,11 +216,11 @@ function valueOf(id: string): string {
   if (v && f.jobsOf) { const jobs = jobsFor(f.jobsOf); if (jobs.length && jobs.indexOf(v) === -1) return ''; }
   return v;
 }
-function wordsOf(key: string): string {
+export function wordsOf(key: string, blank = false): string {
   const parts = PROMPTS[key];
   return parts.map((p, i) => {
     if (typeof p === 'string') return escapeHtml(p);
-    let v = valueOf(p.f);
+    let v = blank ? '' : valueOf(p.f);
     const next = parts[i + 1];
     if (v && typeof next === 'string' && next.charAt(0) === '.' && /\.$/.test(v)) v = v.slice(0, -1);   // "Downloads." + ". Bid..."
     return v ? escapeHtml(v) : '<span class="sh-blank">' + escapeHtml(FIELDS[p.f].blank) + '</span>';
@@ -359,7 +359,7 @@ export function showStep(): void {
 
 // ---- Clicks on a step page ----
 
-function copy(btn: HTMLElement, sayId: string): void {
+export function copy(btn: HTMLElement, sayId: string): void {
   const el = document.getElementById(sayId);
   const text = el ? (el.textContent || '') : '';
   const label = btn.querySelector('span');

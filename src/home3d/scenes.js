@@ -1,0 +1,1110 @@
+/* home-3d/scenes.js : the seven steps of job APS 2656 in one 3D picture, and the hand-offs between them.
+   Uses the models in models/ exactly as they are; anything a step needs (position, scale, a hidden part, a screen
+   picture) is done from here.
+
+   One world, in inches. The job is ONE thing that persists and changes:
+     Bid/Sold   takeoff and proposal share the monitor
+     Design     the plan expands on the monitor: floor plan -> 3D framed model (rendered live) -> panel 3E-1
+     Cut        the monitor turns into the EasyFrame cabinet where it stands; the picture pulls back to the saw line;
+                a board is fed and cut, the pieces stack on the outfeed
+     Panel      the pieces become 3E-1 on the framing table (this wall object stays the job from here on)
+     Deliver    forklift loading, truck travel, four crane lifts
+     Billing    erect the building, fold it into the desktop view and reveal the invoice
+
+   window.H3S = { boot(), rest(k), forward(k), replay(k), jump(k), ensure(k), info(k), warm(), isReady(k), makeReady(k) } */
+(function(){
+'use strict';
+const T = window.THREE, H3 = window.H3, E = H3.ease, tr = H3.tr, mv = H3.mv, cue = H3.cue, lerp = H3.lerp, clamp = H3.clamp;
+let kit, M, scene;
+const O = {};                         // everything built, by name
+const V3 = (x,y,z)=>new T.Vector3(x,y,z);
+const PI = Math.PI;
+
+/* ---------------- world layout (inches) ---------------- */
+const L = {
+  plan:{x:-8.5, z:1.8, yaw:.03},        // plan sheet lying on the desk
+  prop:{x:19.7, z:1.7, yaw:-.08},       // proposal clipboard beside it
+  cab:V3(-0.4, 0, -11.94),              // EasyFrame cabinet: its screen lands exactly where the office monitor's screen was
+  saw:V3(56.1, 0, 12.66),               // saw-line origin (blade line)
+  frame:V3(175, 0, 10),                 // framing-line origin: 3E-1 lies centred at x 165 on the Triad table
+  wallTable:V3(165, 36.8, 10 - 97.125/2),
+  bunk0:V3(165, 0, 10),                 // where the bunk is made up, on the floor
+  XT:330, bunkZ:10,                     // trailer centre line, and where the bunk sits along it
+  job:V3(330, 0, 31)                    // job-site deck: 3E-1 lying on it lines up with the bunk on the trailer
+};
+const PS = 1; // proposal canvas only
+/* camera pose at rest for each step (target, distance, azimuth, elevation) and the key light's shadow box (R) */
+const CAMS = [
+  {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
+  {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
+  {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
+  {tx:108, ty:32, tz:14, dist:347, az:-12, el:20},
+  {tx:178, ty:40,   tz:12,  dist:440, az:-12, el:22},
+  {tx:-15,ty:62,tz:-690,dist:1430,az:-22,el:26},
+  {tx:0,ty:40.78,tz:-6.39,dist:41.5,az:0,el:2.57831}
+];
+const LIGHTS = [[0,20,0,42],[0,20,0,42],[0,25,-4,44],[40,30,0,270],[175,24,10,290],[0,55,-690,780],[0,25,-4,44]];
+const lightAt = k=>H3.light(...LIGHTS[k]);
+function lightBoth(a, b){ const A = LIGHTS[a], B = LIGHTS[b], d = Math.hypot(A[0]-B[0], A[1]-B[1], A[2]-B[2]);
+  H3.light((A[0]+B[0])/2, (A[1]+B[1])/2, (A[2]+B[2])/2, Math.max(A[3], B[3]) + d/2); }
+/* one calm move of the camera over the whole hand-off; the distance changes evenly in scale (log), so pull-backs feel even */
+const camAt = (a, b, u)=>{ const o = {}; for(const k in a) o[k] = lerp(a[k], b[k], u); o.dist = a.dist*Math.pow(b.dist/a.dist, u); return o; };
+const camFlow = (s, d, a, b)=>tr(s, d, u=>Object.assign(H3.cam, camAt(a, b, u)), E.sine);
+const seg = (t, a, b, e)=>(e || E.inOut)(clamp((t - a)/(b - a), 0, 1));
+
+let mark = ()=>{};                    // set by the page: highlights a line of "What happens, in order"
+const RAW = /[?&]raw=1/.test(location.search);       // headless analysis only: build the models untouched
+function optimize(name, root, merge){
+  if(RAW) return;
+  const hide = (window.H3HIDE||{})[name];
+  if(hide){
+    let count=0;root.traverse(o=>{if(o.isMesh)count++});
+    const sizes={saw:188,frame:152,bunk:88,fork:124,rig:195,site:61};
+    if(count===sizes[name])H3.applyHide(root,hide);
+  }
+  if(merge) merge();
+}
+
+/* ---------------- small helpers ---------------- */
+function makeSet(group, rise){
+  group.updateMatrixWorld(true);
+  const kids = group.children.map(c=>{ let x = c.position.x; try{ const b = new T.Box3().setFromObject(c); if(!b.isEmpty()){ const m = (b.min.x + b.max.x)/2; if(isFinite(m) && Math.abs(m) < 3000) x = m; } }catch(e){} return {c, x}; })
+    .sort((a,b)=>a.x - b.x).map(o=>o.c);
+  kids.forEach(c=>{ c.userData.y0 = c.position.y; });
+  const set = { group, kids, rise,
+    show(a){ group.visible = a > .003; kids.forEach(c=>{ c.position.y = c.userData.y0; H3.fade(c, a); }); },
+    start(c, dir, s, span){ const n = kids.length, i = kids.indexOf(c); return s + (n > 1 ? (dir > 0 ? i : n - 1 - i)/(n - 1) : 0)*span; },
+    // dir 1: pieces rise in one after another (left to right); -1: they sink away. Each rises/sinks AND fades.
+    tracks(dir, s, span, dur){
+      return kids.map(c=>mv(set.start(c, dir, s, span), dur, u=>{ const a = dir > 0 ? u : 1 - u; if(a > .003) group.visible = true; c.position.y = c.userData.y0 - (1 - a)*rise; H3.fade(c, a); }, dir > 0 ? E.out : E.in2)); } };
+  return set;
+}
+function riseFade(obj, y0, rise, a){ obj.position.y = y0 - (1 - a)*rise; H3.fade(obj, a); }
+const _m = new T.Matrix4(), _m2 = new T.Matrix4(), _s = V3(1,1,1);
+function frameOf(obj, off){ obj.updateWorldMatrix(true, false); _m.copy(obj.matrixWorld).multiply(_m2.makeTranslation(off[0], off[1], off[2])); const p = V3(), q = new T.Quaternion(); _m.decompose(p, q, _s); return {p, q}; }
+function place(obj, fr){ obj.position.copy(fr.p); obj.quaternion.copy(fr.q); }
+
+/* ---------------- building (lazy) ---------------- */
+/* the computer's 3D picture: camera poses and the one state function that every frame of it goes through */
+const MTOP = {tx:50.4, ty:.06, tz:-13.2, d:288/Math.tan(15*PI/180), az:0, el:89.9};      // the whole sheet, square from above, exactly as the flown plan lands (centre set from the plan in mini())
+const MTHREE = {tx:-10, ty:40, tz:20, d:980, az:-24, el:31};
+const W3E1 = {x:-168, y:48.6, z:165.25}, PULL = {dz:150, dy:8};
+const MFIN = {tx:W3E1.x, ty:W3E1.y + PULL.dy, tz:W3E1.z + PULL.dz, d:215, az:0, el:0};       // 3E-1 pulled out, square on, filling the drawing area
+const ml = (a, b, u)=>{ const o = {}; for(const n in a) o[n] = lerp(a[n], b[n], u); o.d = a.d*Math.pow(b.d/a.d, u); return o; };     // distance changes evenly in scale
+function miniState(walls, dim, pull, pose){
+  const m = O.mini; if(!m) return; const bf = m.bf;
+  bf.animate(walls);
+  if(Math.abs(dim - m.dim) > 1e-4){ bf.setHighlight(dim > 1e-4 ? '3E-1' : null, dim); m.dim = dim; }
+  m.pullG.position.set(0, pull*PULL.dy, pull*PULL.dz);
+  m.restG.position.y = -pull*30; const a = 1 - pull; m.restG.visible = a > .003;
+  const wo = 1 - dim*.55; m.wallMats.forEach(mt=>{ mt.opacity = (dim > 1e-4 ? wo : 1)*a; mt.transparent = dim > 1e-4 || a < .999; });
+  // the plan sheet fades into the screen's white by colour (its see-through fade did not take in this renderer)
+  m.baseMats.forEach(mt=>{ mt.color.setScalar(a); mt.emissive.copy(m.bgLin).multiplyScalar(1 - a); });
+  if(pose) Object.assign(m.pose, pose);
+}
+const BUILD = {
+  desk(){
+    const d = M['office-desk'](T, kit, {}); scene.add(d.group); H3.prepFade(d.group);
+    const scr = d.parts.screen.material; O.scr = scr; O.elevTex = scr.emissiveMap;
+    // a second picture plane over the drawing area of the screen: the live 3D model is shown on it
+    const k = 23.5/1600, head = d.parts.screen.parent;
+    const om = new T.MeshBasicMaterial({color:new T.Color(.93,.93,.93), transparent:true, opacity:0, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-4});
+    O.scrOver = new T.Mesh(new T.PlaneGeometry(1536*k, 784*k), om); O.scrOver.position.set(32*k, .18 - 28*k, .228); O.scrOver.visible = false; O.scrOver.renderOrder = 3; head.add(O.scrOver);
+    d.parts.monitor.userData.y0 = d.parts.monitor.position.y;
+    O.desk = d;
+  },
+  plan(){
+    const p = M['plan-sheet'](T, kit, {flat:true}); p.group.position.set(L.plan.x, 29, L.plan.z); p.group.rotation.y = L.plan.yaw; scene.add(p.group);
+    // the takeoff: the wall lines traced in red on the bid plan (exterior first, then interior)
+    const map = APS3D.plan.map, CW = 1536, CH = 1024, plan = APS3D.plan;
+    const cv = kit.canvas(CW, CH, ()=>{}), g = cv.getContext('2d'), tex = kit.tex(cv);
+    const P = (x, y)=>[(map.u0 + x/480*map.su)*CW, (map.v0 + (336 - y)/336*map.sv)*CH];
+    const ext = plan.outline.concat([plan.outline[0]]).map(q=>P(q[0], q[1]));
+    const ints = plan.panels.filter(p=>p.type === 'I').map(p=>[P(p.a[0], p.a[1]), P(p.b[0], p.b[1])]);
+    const segLen = (a,b)=>Math.hypot(b[0]-a[0], b[1]-a[1]);
+    let extLen = 0; for(let i=1;i<ext.length;i++) extLen += segLen(ext[i-1], ext[i]);
+    const red = '#'+new T.Color(kit.red).lerp(new T.Color('#ffffff'), .25).getHexString();
+    function draw(prog){ g.clearRect(0,0,CW,CH); g.lineCap = 'round'; g.lineJoin = 'round';
+      const pe = clamp(prog/.62, 0, 1)*extLen; let left = pe; g.strokeStyle = red; g.lineWidth = 11; g.beginPath(); g.moveTo(ext[0][0], ext[0][1]);
+      for(let i=1;i<ext.length && left > 0;i++){ const a = ext[i-1], b = ext[i], l = segLen(a,b), u = Math.min(1, left/l); g.lineTo(a[0] + (b[0]-a[0])*u, a[1] + (b[1]-a[1])*u); left -= l; } g.stroke();
+      const pi = clamp((prog - .62)/.38, 0, 1); g.lineWidth = 7; g.setLineDash([]);
+      ints.forEach((s,i)=>{ const u = clamp(pi*ints.length - i, 0, 1); if(u <= 0) return; g.beginPath(); g.moveTo(s[0][0], s[0][1]); g.lineTo(s[0][0] + (s[1][0]-s[0][0])*u, s[0][1] + (s[1][1]-s[0][1])*u); g.stroke(); });
+      tex.needsUpdate = true; }
+    const ov = new T.Mesh(new T.PlaneGeometry(36, 24), new T.MeshBasicMaterial({map:tex, transparent:true, depthWrite:false, toneMapped:false, polygonOffset:true, polygonOffsetFactor:-4}));
+    ov.position.z = .09; ov.renderOrder = 2; p.parts.sheet.parent.add(ov);
+    // the BID PLAN and BUILD PLAN pictures are both made now and swapped at the flip (redrawing and re-uploading a
+    // 3072 x 2048 canvas in the middle of the hand-off was a visible hitch)
+    p.setState({caption:'BUILD PLAN', po:APS3D.plan.po}); const cB = document.createElement('canvas'); cB.width = p.canvas.width; cB.height = p.canvas.height; cB.getContext('2d').drawImage(p.canvas, 0, 0);
+    O.planBuildCanvas = cB; p.setState({caption:'BID PLAN', po:''});
+    H3.prepFade(p.group);
+    const sm = p.parts.sheet.material; O.planTex = [sm.map, kit.tex(cB)]; O.planTex[1].anisotropy = 16;
+    O.planState = v=>{ const t = O.planTex[v ? 1 : 0]; if(sm.map !== t){ sm.map = t; } };
+    O.plan = p; O.takeoff = {mesh:ov, draw, prog:-1, set(v){ if(v !== this.prog){ this.prog = v; draw(v); } }};
+    O.planRest = {p:p.group.position.clone(), q:p.group.quaternion.clone()};
+  },
+  proposal(){
+    const p = M['proposal'](T, kit, {flat:true,homeView:true}); p.group.position.set(L.prop.x, 29, L.prop.z); p.group.rotation.y = L.prop.yaw; p.group.scale.setScalar(PS); scene.add(p.group);
+    H3.prepFade(p.group); O.prop = p; O.propRest = p.group.position.clone();
+  },
+  office(){
+    // Reuse the drawing, takeoff overlay and proposal textures in the monitor workspace.
+    const cv=kit.canvas(1600,900,()=>{}), g=cv.getContext('2d'), tex=kit.tex(cv);
+    const text=(s,x,y,size,ink,weight=600)=>{
+      g.fillStyle=ink;g.font=weight+' '+size+'px "Public Sans",Arial,sans-serif';g.fillText(s,x,y,1570-x);
+    };
+    const ink='#252c37', muted='#5e697b';
+    O.drawOffice=(trace,share,sold,expand=0)=>{
+      const job=sold>.47;
+      O.takeoff.set(trace);
+      propAnim(sold);
+      O.scr.emissiveMap=tex;
+      g.fillStyle='#edf0f4';g.fillRect(0,0,1600,900);
+      g.fillStyle=ink;g.fillRect(0,0,1600,68);
+      text('APS',32,48,40,'white',800);
+      text(expand>.5?'VERTEX BD     /     3RD FLOOR':job?'BUILD PLAN     /     SIGNED PROPOSAL':'TAKEOFF     /     WALL PANEL PROPOSAL',161,45,29,'white');
+      if(job)text('APS 2656',1380,47,34,'white',800);
+      const a=share*(1-expand);
+      const x=lerp(244,25,a),y=lerp(86,133,a),w=lerp(1176,985,a);
+      g.drawImage(O.plan.canvas,x,y,w,w*2/3);
+      if(sold>.29){
+        g.globalAlpha=seg(sold,.29,.65,E.sine);
+        g.drawImage(O.planBuildCanvas,x,y,w,w*2/3);g.globalAlpha=1;
+      }
+      g.globalAlpha=1-seg(sold,.25,.6);g.drawImage(O.takeoff.mesh.material.map.image,x,y,w,w*2/3);g.globalAlpha=1;
+      if(a>0){
+        const left=1598-a*547;
+        g.fillStyle='#ccd1d8';g.fillRect(left+6,104,509,663);
+        g.drawImage(O.prop.canvas,left,94,509,659);
+        const sign=seg(sold,.05,.48);
+        g.fillStyle=job?kit.red:ink;g.fillRect(left,768,509,85);
+        text(job?'SOLD   /   P.O.  APS 2656':'PROPOSAL     /     REVIEW',left+28,824,34,'white',800);
+        if(sign>0){
+          g.save();g.globalAlpha=sign;g.fillStyle='white';g.fillRect(left+20,657,280,54);
+          g.drawImage(O.prop.canvas,68,1158,505,89,left+24,660,272,49);g.restore();
+        }
+        text(job?'BUILD PLAN   /   3E-1':'BID PLAN    /    WALL TAKEOFF',30,844,32,ink,700);
+        text('3RD FLOOR',784,844,31,muted);
+      }
+      tex.needsUpdate=true;
+    };
+  },
+
+  mini(){
+    // the computer's picture is ONE live 3D scene from start to end: building-frame stood on its own plan sheet (the same
+    // drawing that flew in), rendered into a texture on the monitor. The plan is seen square from above, the walls rise
+    // out of it, 3E-1 is picked and pulled out toward the viewer while the rest sinks away; it rests on that 3D wall.
+    const ms = new T.Scene(); ms.background = new T.Color('#fbfbfc'); ms.environment = scene.environment;
+    ms.add(new T.HemisphereLight(0xffffff, 0xb9bdc5, 1.05)); const dl = new T.DirectionalLight(0xfff8ee, 2.1); dl.position.set(-500, 1100, 700); ms.add(dl);
+    const bf = M['building-frame'](T, kit, {base:'sheet', caption:'BUILD PLAN', po:'APS 2656'}); ms.add(bf.group);
+    { const pm = APS3D.plan.map; MTOP.tx = (.5 - (pm.u0 + pm.su/2))*864; MTOP.tz = (.5 - (pm.v0 + pm.sv/2))*576; }     // the sheet's centre
+    // 3E-1 (with its tip-up pivot) goes in a group of its own that can be pulled out; everything else, the plan sheet
+    // included, goes in one group that can sink away behind it
+    const pullG = new T.Group(), restG = new T.Group(), piv = bf.parts.walls['3E-1'].parent;
+    bf.group.children.slice().forEach(c=>{ (c === piv ? pullG : restG).add(c); }); bf.group.add(pullG, restG);
+    const baseMats = []; bf.parts.base.traverse(o=>{ if(o.material){ o.material = o.material.clone(); baseMats.push(o.material); } });
+    const wallMats = new Set(); restG.traverse(o=>{ if(o.material && !baseMats.includes(o.material)) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m=>wallMats.add(m)); });
+    const rt = new T.WebGLRenderTarget(1152, 588, {samples:4});
+    const cam = new T.PerspectiveCamera(30, 1536/784, 20, 20000);
+    O.mini = {scene:ms, bf, rt, cam, live:false, once:false, pose:Object.assign({}, MTOP), pullG, restG, baseMats, wallMats:[...wallMats], dim:-1, bgLin:ms.background.clone()};
+    O.scrOver.material.map = rt.texture; O.scrOver.material.needsUpdate = true;
+    H3.beforeRender = ()=>{ const m = O.mini; if(!m || !(m.live || m.once)) return; m.once = false; const p = m.pose, az = p.az*PI/180, el = p.el*PI/180;
+      m.cam.position.set(p.tx + p.d*Math.sin(az)*Math.cos(el), p.ty + p.d*Math.sin(el), p.tz + p.d*Math.cos(az)*Math.cos(el)); m.cam.up.set(0, 1, 0); m.cam.lookAt(p.tx, p.ty, p.tz);
+      const r = H3.renderer; r.setRenderTarget(m.rt); r.render(m.scene, m.cam); r.setRenderTarget(null); };
+    miniState(0, 0, 0, MTOP);
+  },
+  screenA(){
+    // the app frame around the live 3D picture (title bar, tool bars); the drawing area itself is the 3D picture
+    const c = kit.canvas(1600, 900, (g,w,h)=>{ g.drawImage(O.elevTex.image, 0, 0, w, h);
+      g.fillStyle = '#2f3640'; g.fillRect(0,0,w,46); g.fillStyle = '#fff'; g.font = '700 24px "Barlow Condensed","Arial Narrow",Arial'; g.textBaseline = 'middle'; g.fillText('Vertex BD · APS 2656 · 3rd floor', 18, 24);
+      g.fillStyle = '#fbfbfc'; g.fillRect(64, 86, w-64, 784);
+      g.fillStyle = '#dfe2e6'; g.fillRect(0, h-30, w, 30); g.fillStyle = '#6a707c'; g.font = '500 17px Barlow,Arial'; g.fillText('APS 2656   3RD FLOOR   BUILD PLAN   3E-1  2x6  12\'-0" x 8\'-1 1/8"', 80, h-14); });
+    O.texA = kit.tex(c); O.texA.anisotropy = 16;
+  },
+  morph(){
+    // The screen is a fixed plane. The lip of the monitor opens out into the real door.
+    const g = new T.Group(); g.visible=false; scene.add(g);
+    const rim = new T.Mesh(kit.rbox(24.1,14.3,.42,.22,.1),kit.paint('#1d1e22'));
+    g.add(rim);
+    const scrG = new T.Group(); g.add(scrG);
+    const k = 23.5/1600;
+    const pChrome = new T.Mesh(new T.PlaneGeometry(23.5, 13.22), new T.MeshStandardMaterial({color:0x000000, emissive:0xffffff, emissiveMap:O.texA, emissiveIntensity:.9, roughness:.35, transparent:true})); pChrome.position.z = .01;
+    const pRT = new T.Mesh(new T.PlaneGeometry(1536*k, 784*k), new T.MeshBasicMaterial({map:O.mini.rt.texture, color:new T.Color(.93,.93,.93), transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-4})); pRT.position.set(32*k, -28*k, .02); pRT.renderOrder = 3;
+    const cs = O.cab.parts.screen, SWH = (O.cab.dims && O.cab.dims.screen) || [23.4, 13.2];
+    const pCut = new T.Mesh(new T.PlaneGeometry(SWH[0], SWH[1]), cs.material.clone()); pCut.material.transparent = true; pCut.position.z = .03; pCut.renderOrder = 4;
+    pCut.renderOrder=3; pRT.renderOrder=5; pRT.position.z=.048;
+      scrG.add(pChrome,pCut,pRT);
+      // Preview pane on the real cabinet. Keep the same render texture and aspect ratio.
+      const thumb=O.thumb=new T.Mesh(pRT.geometry,pRT.material.clone());
+      const x1=(953/1280-.5)*SWH[0], y1=(.5-235/800)*SWH[1];
+      const small=8.48/(1536*k);
+      thumb.position.set(x1,y1,.055);thumb.scale.setScalar(small);thumb.renderOrder=5;
+      cs.add(thumb);
+    H3.prepFade(g);
+    const cab=O.cab, body=cab.parts.box, posts=cab.parts.posts;
+    const head=O.desk.parts.screen.parent;
+    const center=cs.getWorldPosition(V3()), local=body.worldToLocal(center.clone());
+    const home=body.position.clone();
+    const office=O.desk.parts.screen.getWorldPosition(V3());
+    const delta=center.clone().sub(office);
+    const startTilt=head.rotation.x;
+    O.morph={group:g, delta,
+      hide(){
+        g.visible=false;
+        body.scale.setScalar(1); body.rotation.x=0; body.position.copy(home);
+        posts.visible=true; cs.visible=true;
+      },
+      set(u,scr){
+        H3.fade(g,1);
+        const tilt=startTilt*(1-u), ease=seg(u,.12,.67);
+        scrG.position.copy(center); scrG.rotation.x=tilt;
+        rim.rotation.x=tilt;
+        rim.scale.set(1+.096*u,1+.824*u,1+u*13);
+        rim.position.copy(center).add(V3(-.4*u,-.18,-.222*rim.scale.z).applyEuler(rim.rotation));
+        rim.visible=ease<1;
+        rim.material.color.set('#1d1e22').lerp(new T.Color('#c1c5ca'),u);
+        body.scale.set(lerp(.91,1,u),lerp(.54,1,u),lerp(.046,1,u));
+        body.rotation.x=tilt;
+        body.position.copy(center).sub(cab.group.position).sub(local.clone().multiply(body.scale).applyEuler(body.rotation));
+        cab.group.visible=true;
+        H3.fade(body,ease); cs.visible=false;
+        H3.fade(posts,seg(u,.31,.74));
+        cabGrow(seg(u,.41,.92),0);
+        pChrome.material.opacity=1-scr;pCut.material.opacity=scr;
+        pRT.material.opacity=1;
+        pRT.position.set(lerp(32*k,x1,scr),lerp(-28*k,y1,scr),.048);
+        pRT.scale.setScalar(lerp(1,small,scr));
+      }
+    };
+  },
+  saw(){
+    const s = M['saw-line'](T, kit, {cabinet:false, floor:false, lumber:false}); s.group.position.copy(L.saw); scene.add(s.group);
+    const keep = new Set([s.parts.saw, s.parts.infeed].filter(Boolean));
+    optimize('saw', s.group, ()=>{ s.group.children.forEach(k=>{ if(!keep.has(k)) H3.mergeStatic(k); });
+      // the miter saw: only its head swings down; the shelf, base, table and fences are merged
+      const sp = (s.saw && s.saw.parts) || {}, still = ['stand','bridge','estop','base','turntable','fenceL','fenceR','miter'];
+      const moving = new Set(Object.keys(sp).filter(n=>still.indexOf(n) < 0).map(n=>sp[n]).filter(o=>o && o.isObject3D));
+      if(s.parts.saw) H3.mergeStatic(s.parts.saw, moving); });
+    H3.prepFade(s.group); O.saw = s; O.sawSet = makeSet(s.group, 30);
+    // the pusher bar's end on the infeed (world x) for a pusher pose t: the board is fed with its end against it
+    const XI = s.dims.x0 + 252, sawEnd = L.saw.x + XI, REACH = Math.max(4, -XI - 2.5);
+    O.barEnd = t=>sawEnd - (252 - 14) + (252 - 14 - 58)*t + 58 + REACH;
+    const c = M['easyframe-cabinet'](T, kit, {row:2}); c.group.position.copy(L.cab); scene.add(c.group); H3.prepFade(c.group); O.cab = c;
+    const paint=c.drawScreen, map=c.parts.screen.material.map;
+    let last=-1;
+    c.drawScreen=row=>{
+      if(row===last)return;last=row;paint(row);
+      const ctx=map.image.getContext('2d');
+      ctx.fillStyle=kit.red;ctx.fillRect(15,136,598,43);
+      ctx.fillStyle='#fff';ctx.font='600 19px Segoe UI';
+      ['3E-1','2x6','144"','2','Plate'].forEach((v,i)=>ctx.fillText(v,[24,144,234,384,464][i],158));
+      ctx.fillStyle='#f7f8fa';ctx.fillRect(641,101,624,638);
+      ctx.fillStyle='#303843';ctx.font='bold 21px Segoe UI';ctx.fillText('3E-1     /     PANEL ELEVATION',662,125);
+      ctx.fillStyle='white';ctx.fillRect(667,142,573,220);
+      ctx.fillStyle='#dde1e6';ctx.fillRect(660,391,588,2);
+      ctx.fillStyle='#49505b';ctx.font='600 25px Segoe UI';ctx.fillText('NOW CUTTING    /    2x6    PLATE',672,438);
+      ctx.fillStyle='#191e27';ctx.font='bold 93px Segoe UI';ctx.fillText('144"',674,532);
+      ctx.fillStyle=kit.red;ctx.font='bold 28px Segoe UI';ctx.fillText('3E-1     •     TOP PLATE',674,631);
+      ctx.fillStyle='#dfe3e9';ctx.fillRect(674,677,528,14);
+      ctx.fillStyle=kit.red;ctx.fillRect(674,677,row===2?254:213,14);
+      map.needsUpdate=true;
+    };
+    c.drawScreen(0);
+    // the board fed into the saw, and the stack of 3E-1's pieces on the outfeed
+    const zIn = L.saw.z - 7 + 2.75, y = 36.75;
+    const label = (b, txt)=>{ const l = kit.label(txt, {w:9, h:2.25, align:'left', font:'600 76px "Courier New",monospace', color:'rgba(30,32,40,.84)'}); l.rotation.x = -PI/2; l.position.set(6.2, .762, -b.userData.w/2 + 1.55); b.add(l); return b; };
+    const cut = O.cut = {group:new T.Group()}; scene.add(cut.group);
+    const x0 = O.barEnd(0), stockL = L.saw.x - .2 - x0; O.pushT1 = 144.4/(O.barEnd(1) - O.barEnd(0));
+    cut.stock = kit.board({size:'2x6', length:stockL}); cut.stock.position.set(x0, y, zIn); cut.group.add(cut.stock); cut.stockX = x0;
+    cut.rest = kit.board({size:'2x6', length:stockL - 144.4}); cut.rest.position.set(x0 + 144.4, y, zIn); cut.group.add(cut.rest);
+    cut.fresh=label(kit.board({size:'2x6',length:144}),'3E-1  T  144');cut.group.add(cut.fresh);
+    cut.freshFrom=V3(L.saw.x+.2,y,zIn);
+    cut.stack=new T.Group();cut.group.add(cut.stack);
+    const bottom=label(kit.board({size:'2x6',length:144}),'3E-1  B  144');
+    bottom.position.set(165-72,.75,36);cut.stack.add(bottom);
+    cut.freshTo=V3(165-72,2.25,36);
+    cut.pieces=[...cut.stack.children,cut.fresh];
+    cut.origins=cut.pieces.map(b=>b===cut.fresh?cut.freshTo:b.position.clone());
+    H3.prepFade(cut.group);
+  },
+  frame(){
+    const f = M['framing-line'](T, kit, {wall:false, ceiling:false, floor:false, extras:false, lumber:false, crane:false});
+    // Park the carriage and stops above the 5.5-inch panel before merging.
+    const accessories=f.parts.bridge.children.filter(c=>c.isGroup);
+    const carriage=accessories.find(c=>c.position.x===-5.5&&c.position.y===47.5);
+    const stops=accessories.find(c=>c.position.x===30&&c.position.y===38);
+    if(carriage)carriage.position.y+=12.5;
+    if(stops)stops.position.y+=6.5;
+    f.group.position.copy(L.frame); scene.add(f.group);
+    const keep = new Set([f.parts.bridge, f.parts.header].filter(Boolean));
+    optimize('frame', f.group, ()=>{ f.group.children.forEach(k=>H3.mergeStatic(k, keep)); if(f.parts.bridge) H3.mergeStatic(f.parts.bridge); });   // the bridge moves as one piece
+    H3.prepFade(f.group); O.frame = f; O.frameSet = makeSet(f.group, 36);
+  },
+  wall(){
+    const w = M['wall-panel'](T, kit, {sheathing:false}); scene.add(w.group); H3.prepFade(w.group); O.wall = w;
+    w.parts.boards.forEach(b=>{ b.userData.home = b.position.clone(); });
+    // once it is built the wall no longer changes shape: from Deliver on, a merged copy of it is moved instead (a few draw calls, not 60)
+    const wm = w.group.clone(true); wm.traverse(o=>{ delete o.userData.fadeOwn; delete o.userData.fadeList; });
+    if(!RAW) H3.mergeStatic(wm); wm.visible = false; scene.add(wm); H3.prepFade(wm); O.wallM = wm;
+    O.slots=['bottom plate','top plate'].map(kind=>w.parts.boards.find(b=>b.userData.piece.kind===kind));
+    O.wallTable = {p:L.wallTable.clone(), q:new T.Quaternion().setFromEuler(new T.Euler(PI/2, 0, 0))};
+  },
+  bunk(){
+    const b = M['bunk'](T, kit, {layers:4, bunk:2, sheathing:false}); b.group.rotation.y = -PI/2; b.group.position.copy(L.bunk0); scene.add(b.group); optimize('bunk', b.group, ()=>H3.mergeStatic(b.group, new Set([b.parts.layers[2], b.parts.layers[3], b.parts.straps, b.parts.tag].filter(Boolean)))); H3.prepFade(b.group); O.bunk = b;
+    O.bunkHolder = b.parts.layers[2].children[0];
+  },
+  fork(){ const f = M['forklift'](T, kit, {}); scene.add(f.group);
+    // measured on the model (facing +Z before it is turned): how far in front of its origin the carriage/mast reach
+    // (that face must stop at the bunk) and where the fork tips are
+    f.group.updateMatrixWorld(true); const fb = new T.Box3(), tb = new T.Box3(), forks = f.parts.forks;
+    const under = (o, root)=>{ for(let p=o; p; p=p.parent) if(p === root) return true; return false; };
+    f.group.traverse(o=>{ if(!o.isMesh || under(o, forks)) return; if(under(o, f.parts.carriage) || under(o, f.parts.mast)){ o.geometry.computeBoundingBox(); tb.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); fb.union(tb); } });
+    const kb = new T.Box3(); forks.traverse(o=>{ if(o.isMesh){ o.geometry.computeBoundingBox(); tb.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); kb.union(tb); } });
+    O.forkFront = fb.max.z; O.forkTip = kb.max.z; O.forkHeel = kb.min.z;
+    O.FO = 97.125/2 + .15 + .6 + O.forkFront;                // forklift origin to bunk centre when the carriage is 0.6 in off the bunk's face
+    f.group.rotation.y = PI/2;
+    const keep = new Set([f.parts.wheelFL,f.parts.wheelFR,f.parts.steerL,f.parts.steerR,f.parts.mastMid, f.parts.mastInner, f.parts.carriage].filter(Boolean));
+    optimize('fork', f.group, ()=>{ H3.mergeStatic(f.group, keep); [f.parts.mastMid, f.parts.mastInner, f.parts.carriage].forEach(p=>p && H3.mergeStatic(p, keep)); });   // each lifting stage merged on its own
+    H3.prepFade(f.group); O.fork = f; },
+  rig(){
+    const r = M['truck-rig'](T, kit, {}); const h = new T.Group(); h.rotation.y = -PI/2; h.add(r.group); scene.add(h);
+    h.updateMatrixWorld(true); const p = r.inner.localToWorld(r.deckPoint('lower',226));
+    h.position.set(L.XT - p.x, 0, L.bunkZ - p.z); h.userData.p0 = h.position.clone();
+    H3.mergeStatic(r.group,new Set(r.parts.wheels));            // retain the wheel groups for travel
+    H3.prepFade(h); O.rig = r; O.rigH = h;
+    // the real deck surface under the bunk's footprint (ray cast down onto the trailer), not just the nominal deck height
+    h.updateMatrixWorld(true); const ray = new T.Raycaster(); let top = -1e9;
+    for(const dx of [-40, 0, 40]) for(const dz of [-70, -30, 0, 30, 70]){ ray.set(V3(L.XT + dx, 400, L.bunkZ + dz), V3(0, -1, 0)); const hit = ray.intersectObject(r.group, true)[0]; if(hit) top = Math.max(top, hit.point.y); }
+    O.deckY = top > 0 ? top : p.y; O.deckNominal = p.y;
+  },
+  site(){
+    const root=new T.Group();scene.add(root);
+    const group=parent=>kit.group(parent,0,0,0);
+    const paint=hex=>kit.paint(hex,{roughness:.59,metalness:.08});
+    const iron=paint('#383e47'),steel=paint('#757e89'),white=paint('#f7f7f5'),accent=paint(kit.red);
+    function block(parent,w,h,d,x,y,z,mat,r=0){
+      return kit.mesh(r?kit.rbox(w,h,d,r,.16):new T.BoxGeometry(w,h,d),mat,x,y,z,parent);
+    }
+    const cyl=(p,r,h,axis,x,y,z,m)=>kit.mesh(kit.cyl(r,h,axis,16),m,x,y,z,p);
+    const freight=group(root);
+    const extra=[];
+    // The lower deck has 453 level inches. Leave room for the 156-inch centre package.
+    for(const [i,len,z,y] of [[1,140,-151,40],[3,140,151,40],[4,110,-288,60]]){
+      const pack=group(freight); extra.push({pack,z,y});
+      const wood=paint('#dabb89');
+      for(const dz of [-len*.32,len*.32]){
+        block(pack,97,3.5,3.5,0,1.75,dz,wood);
+        block(pack,97,6,5.5,0,12,dz,wood);
+      }
+      for(let j=0;j<4;j++){
+        const h=3.5+5.5*j+(j?6:0);
+        for(const sign of [-1,1]){
+          block(pack,1.5,5.5,len,sign*47.8,h+2.75,0,wood);
+          block(pack,94,5.5,1.5,0,h+2.75,sign*(len/2-.75),wood);
+        }
+        for(let z0=16;z0<len-2;z0+=16)block(pack,94,5.5,1.5,0,h+2.75,z0-len/2,wood);
+      }
+      for(const dz of [-len*.32,len*.32]){
+        block(pack,97.6,.31,1.35,0,31.65,dz,iron);
+        for(const side of [-1,1])block(pack,.34,31.5,1.35,side*48.72,15.75,dz,iron);
+      }
+      const tag=kit.label('APS 2656   /   0'+i,{w:23,h:7,bg:'#ffffff',color:'#252932'});
+      tag.position.set(-49,24,9);tag.rotation.y=-PI/2;pack.add(tag);
+      H3.mergeStatic(pack);
+    }
+    // Tower crane trolley is above the frame. Only its falls and hook block enter view.
+    const crane=group(root),hook=group(crane),loops=group(hook);
+    block(hook,25,23,14,0,0,0,accent,2);
+    for(const x of [-8,0,8])block(hook,4,21,14.5,x,0,0,iron).rotation.z=-.24;
+    for(const z of [-8,8]){
+      cyl(hook,6,2,'z',0,4,z,steel);
+      cyl(hook,3,3,'z',0,4,z,iron);
+    }
+    cyl(hook,4,7,'y',0,-14,0,steel);
+    kit.mesh(kit.tube([[0,-16,0],[-1,-20,0],[-6,-25,0],[-5,-31,0],[1,-33,0],[7,-30,0],[8,-24,0]],2.3),iron,0,0,0,hook);
+    const ropes=[-9,9].map(x=>cyl(crane,1.15,1,'y',x,0,0,iron));
+    // The cables continue far outside the shadow camera.
+    ropes.forEach(r=>r.castShadow=false);
+    loops.position.y=-32;
+    for(const z of [-47,47]){
+      block(loops,105,4,4,0,-34,z,steel);
+      for(const sign of [-1,1]){
+        const line=cyl(loops,1,1,'y',0,0,0,iron);
+        const v=V3(sign*51,-34,z);line.scale.y=v.length();line.position.copy(v).multiplyScalar(.5);
+        line.quaternion.setFromUnitVectors(V3(0,1,0),v.clone().normalize());
+        block(loops,2,36,2,sign*51,-52,z,iron);
+      }
+      block(loops,104,1.25,2.3,0,-70,z,iron);
+    }
+    const sling=group(crane);
+    const lines=[-1,1].map(()=>cyl(sling,1.1,1,'y',0,0,0,iron));
+    function hoist(x,y,z,attached){
+      sling.visible=false;
+      hook.position.set(x,y+104,z);loops.visible=attached;
+      ropes.forEach((r,i)=>{r.position.set(x+(i?9:-9),(1500+y+104)/2,z);r.scale.y=1500-y-104;});
+    }
+    function wallHook(eye,tips){
+      hoist(eye.x,eye.y+32-104,eye.z,false);
+      sling.visible=!!tips;
+      if(!tips)return;
+      lines.forEach((line,i)=>{
+        const vector=tips[i].clone().sub(eye);
+        line.position.copy(eye).addScaledVector(vector,.5);
+        line.scale.y=vector.length();
+        line.quaternion.setFromUnitVectors(V3(0,1,0),vector.normalize());
+      });
+    }
+    const road=group(root);
+    block(road,167,.45,2120,330,.125,-415,paint('#adb2b8'));
+    for(const s of [-1,1])for(let j=0;j<21;j++)block(road,2,.1,48,330+s*75,.46,535-98*j,white);
+    H3.mergeStatic(road);
+    const house=M['building-frame'](T,kit,{base:'deck',redHeaders:true});
+    const dock=group(root),rot=group(dock);rot.add(house.group);house.group.position.y=-47;
+    const invoice=M['job-site'](T,kit,{homeView:true}).parts.invoice;
+    let paper;
+    invoice.traverse(o=>{if(o.geometry?.type==='PlaneGeometry'&&o.material.map)paper=o.material.map;});
+    if(!paper)throw Error('Invoice texture missing');
+    const inv=kit.canvas(760,942,(g,w,h)=>{
+      g.fillStyle='rgba(29,37,48,.19)';g.fillRect(16,14,738,927);
+      g.fillStyle='white';g.fillRect(0,0,738,927);g.drawImage(paper.image,0,0,738,927);
+      g.fillStyle=kit.red;g.fillRect(0,0,738,9);
+    });
+    const bill=new T.Mesh(new T.PlaneGeometry(9.17,11.37),new T.MeshBasicMaterial({map:kit.tex(inv),transparent:true,toneMapped:false,depthWrite:false}));
+    bill.renderOrder=12;root.add(bill);
+    H3.prepFade(root);
+    O.site={group:root,extra,freight,crane,road,hoist,wallHook,sling,house,dock,rot,bill};
+    O.site.panels=planStacks(O.site);
+    // Blend out only the floor shadow as the house becomes a screen drawing.
+    const cover=O.site.cover=new T.Mesh(H3.floor.geometry,H3.floor.material.clone());
+    Object.assign(cover.material,{transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+    cover.visible=false;cover.renderOrder=-10;root.add(cover);
+  }
+
+
+};
+const NEED = [['desk','plan','proposal','office'], ['desk','plan','proposal','office'], ['desk','plan','proposal','mini','screenA'], ['saw','morph'], ['frame','wall'], ['bunk','fork','rig','wall','site'], ['site','wall']];
+function ensure(k){ if(k===3||k===6)ensure(2); (NEED[k] || []).forEach(n=>{ if(!O['_'+n]){ O['_'+n] = true; const before = new Set(scene.children); BUILD[n]();
+  // anything built ahead of time stays hidden until its step shows it (rest() decides what is seen)
+  scene.children.forEach(c=>{ if(!before.has(c) && !c.isLight) H3.fade(c, 0); }); } }); }
+function ensureAll(){ for(let k=0;k<7;k++) ensure(k); }
+const ROOTS = k=>[[O.desk&&O.desk.group, O.plan&&O.plan.group, O.prop&&O.prop.group], [O.desk&&O.desk.group, O.plan&&O.plan.group, O.prop&&O.prop.group], [O.desk&&O.desk.group],
+  [O.saw&&O.saw.group, O.cab&&O.cab.group, O.cut&&O.cut.group, O.morph&&O.morph.group], [O.frame&&O.frame.group, O.wall&&O.wall.group], [O.bunk&&O.bunk.group, O.fork&&O.fork.group, O.rigH, O.wallM,O.site&&O.site.group], [O.site&&O.site.group,O.wallM]][k] || [];
+
+/* forklift fork blade top (world y) for a lift value, and back */
+const forkTop = v=>.3 + 1.75 + 189*v, liftFor = y=>(y - 2.05)/189;
+const GAP_TOP = 15;                   // underside of the bunk's second wall (top of the 6 in forklift gap), above the bunk's base
+function bunkSet(v){
+  O.bunk.animate(v);
+  // This hidden placeholder defines the seat of the incoming panel.
+  const slot=O.bunk.parts.layers[2];
+  slot.position.y=0;slot.visible=false;
+}
+const bunkFrame = ()=>frameOf(O.bunkHolder, [72,0,0]);
+
+
+/* ---------------- the rest pose of every step ---------------- */
+let lastRest = 0;
+/* the proposal redraws its whole page on every call: only when the value changes */
+function propAnim(v){ if(O.propT !== v){ O.propT = v; O.prop.animate(v); } }
+function rest(k){
+  lastRest = k;
+  if(k > 0) ensure(k - 1); ensure(k);
+  const show = (o, on)=>{ if(o) H3.fade(o, on ? 1 : 0); };
+  // office: desk, plan, proposal, monitor
+  if(O.desk){ const d = O.desk; show(d.group,k<=2||k===6); if(k<=2||k===6){ d.parts.desk.position.y = 0; d.group.position.set(0,0,0); H3.fade(d.parts.desk, 1);
+      ['monitor','keyboard','mouse'].forEach(n=>{ H3.fade(d.parts[n], 1); }); d.parts.keyboard.position.y = 29; d.parts.mouse.position.y = 29;
+      d.parts.monitor.position.y = d.parts.monitor.userData.y0; d.parts.monitor.scale.set(1,1,1);
+      O.scr.emissiveMap = O.texA || O.elevTex; O.scr.emissiveIntensity = .9; O.scr.needsUpdate = true;
+      H3.fade(d.parts.screen.parent, 1); if(d.parts.cable) H3.fade(d.parts.cable, 1); } }
+  if(O.scrOver){ const on = k === 2 && !!O.mini; O.scrOver.visible = on; O.scrOver.material.opacity = on ? 1 : 0; }
+  if(O.mini){ O.mini.live = false; if(k === 2){ miniState(1, .62, 1, MFIN); O.mini.once = true; } }
+  if(O.morph)O.morph.hide();
+  if(k<2)O.drawOffice(1,1,k);
+  if(O.mini&&k===3){miniState(1,.62,1,MFIN);O.mini.once=true;}
+  // The document meshes stay off stage. Their canvases feed the computer.
+  if(O.plan)O.plan.group.visible=false;
+  if(O.prop)O.prop.group.visible=false;
+  // Return every board to the saw stack before any new traversal.
+  if(O.cut)O.cut.pieces.forEach((b,i)=>{b.position.copy(O.cut.origins[i]);b.quaternion.identity();});
+  // shop: saw line
+  if(O.saw){ const on = k === 3; O.sawSet.show(on ? 1 : 0); show(O.cab.group, on); O.cab.group.position.copy(L.cab); O.cab.group.scale.set(1,1,1); O.cab.drawScreen(0); cabGrow(1);
+    if(O.saw.saw && O.saw.saw.animate) O.saw.saw.animate(0); O.saw.animate(O.pushT1);
+    const c = O.cut; show(c.group, on); c.group.position.set(0,0,0); if(on){ H3.fade(c.stock, 0); H3.fade(c.rest, 1); H3.fade(c.fresh, 1); c.fresh.quaternion.identity(); c.fresh.position.copy(c.freshTo); H3.fade(c.stack, 1); c.stack.position.set(0,0,0); c.rest.position.y = 36.75; } }
+  if(O.frame){ O.frameSet.show(k === 4 ? 1 : 0); O.frame.group.position.copy(L.frame);O.frame.animate(.909); }
+  // the wall 3E-1
+  if(O.wall){ const w = O.wall; show(w.group, k === 4); show(O.wallM, k >= 5); w.parts.boards.forEach(b=>{ b.position.copy(b.userData.home); H3.fade(b, 1); }); if(w.parts.sheathing){ w.parts.sheathing.position.z = 0; H3.fade(w.parts.sheathing, 1); }
+    if(w.parts.label) H3.fade(w.parts.label, 1); if(k === 4){
+      place(w.group,O.wallTable);
+      const c=O.cut;
+      H3.fade(c.group,1);
+      H3.fade(c.stock,0);H3.fade(c.rest,0);H3.fade(c.stack,1);H3.fade(c.fresh,1);
+      O.slots.forEach((slot,i)=>{
+        H3.fade(slot,0);place(c.pieces[i],frameOf(slot,[0,0,0]));
+      });
+    } }
+  if(O.rig){ const on = k === 5; show(O.rigH, on); O.rigH.position.copy(O.rigH.userData.p0); }
+  if(O.bunk){ const on = k === 5; show(O.bunk.group, on); O.bunk.group.position.set(L.XT, O.deckY, L.bunkZ); bunkSet(1); }
+  if(O.fork){ const on = k === 5; show(O.fork.group, on); O.fork.group.position.set(L.XT - O.FO - 190, 0, L.bunkZ); O.fork.pose({lift:0,roll:0}); }
+  if(O.site)siteRest(k);
+  Object.assign(H3.cam, CAMS[k]); lightAt(k);
+}
+
+/* ---------------- the hand-offs ----------------
+   Each returns a list of tracks (times in ms). full = arriving from the step before (2.5 to 4 s, everything overlapping:
+   the old equipment leaving, one camera move over the whole hand-off, the job changing from the first frame, the new
+   equipment arriving); full = false is "Play it again": only the step's own short action (1.5 to 2.5 s). */
+const TR = [];
+
+/* Bid through Design share one monitor. The plan expands into the live model viewport. */
+TR[0]=()=>[
+  tr(0,2050,u=>O.drawOffice(seg(u,0,.66,E.soft),seg(u,.56,1),0),E.lin),
+  cue(40,()=>mark(0)),cue(280,()=>mark(1)),cue(1250,()=>mark(4))
+];
+TR[1]=()=>[
+  tr(0,1820,u=>O.drawOffice(1,1,u),E.lin),
+  cue(820,()=>mark(0)),cue(1360,()=>mark(3))
+];
+TR[2]=function(full){
+  const m=O.mini;
+  return [
+    tr(0,820,u=>{
+      O.drawOffice(1,1,1,u);
+      O.scrOver.visible=u>.9;
+      O.scrOver.material.opacity=seg(u,.90,1);
+      miniState(0,0,0,MTOP);m.once=true;
+      if(u===1)O.scr.emissiveMap=O.texA;
+    },E.sine),
+    tr(820,2400,u=>{
+      m.live=true;
+      const build=seg(u,0,.46,E.sine),pick=seg(u,.43,.61),pull=seg(u,.57,1,E.sine);
+      miniState(build,pick*.62,pull,build<1?ml(MTOP,MTHREE,build):ml(MTHREE,MFIN,pull));
+    },E.lin),
+    cue(940,()=>mark(2)),cue(2190,()=>mark(3))
+  ];
+};
+
+/* 4 CUT: the office computer turns into the EasyFrame cabinet where it stands while the picture pulls back to the saw
+   line; the pusher feeds the board, the saw cuts it, the piece goes on the stack */
+function cabGrow(u, rags){ const p = O.cab && O.cab.parts; if(!p) return; if(rags == null) rags = u;
+  [[p.logo, u], [p.stop, u], [p.rags, rags]].forEach(([o, v])=>{ if(o){ o.scale.setScalar(Math.max(.001, v)); o.visible = v > .002; } }); }
+TR[3] = function(full){
+  const out = [], c = O.cut, cab = O.cab.group, sawM = O.saw.saw, set = O.sawSet, parts = O.saw.parts;
+  const close={...CAMS[3],tx:57,ty:42,dist:119,az:-19,el:17};
+  const feed = t=>{ O.saw.animate(t*O.pushT1); c.stock.position.x = c.stockX + 144.4*t; };
+  let a0;
+  if(full){
+    const d=O.desk, mon=d.parts.monitor, head=d.parts.screen.parent, mo=O.morph;
+    // Translate the complete office and camera by the same vector, once. The real
+    // machine is already at final shop height when the view starts to widen.
+    const A={...CAMS[2]}, B=close;
+    A.tx+=mo.delta.x; A.ty+=mo.delta.y; A.tz+=mo.delta.z;
+    const tIn=set.start(parts.infeed,1,1440,1160), tOut=set.start(parts.outfeed,1,1440,1160);
+    out.push(
+      tr(0,1,()=>{
+        d.group.position.copy(mo.delta);
+        H3.fade(head,0); if(d.parts.cable)H3.fade(d.parts.cable,0);
+        O.scrOver.visible=false;
+        H3.fade(c.group,1); H3.fade(c.rest,0); H3.fade(c.fresh,0); H3.fade(c.stock,0); H3.fade(c.stack,0);
+        feed(0); O.cab.drawScreen(0);
+      }),
+      mv(0,680,u=>{
+        for(const part of [d.parts.keyboard,d.parts.mouse,d.parts.desk,mon]){
+          H3.fade(part,1-u); part.position.y=(part===mon?mon.userData.y0:part===d.parts.desk?0:29)-u*13;
+        }
+        head.visible=false;
+      },E.inOut),
+      mv(0,1160,u=>{
+        if(u<1)mo.set(seg(u,0,.98),seg(u,.21,.86,E.sine));
+        else {mo.hide();H3.fade(cab,1);cabGrow(1,0);}
+      },E.lin),
+      cue(540,()=>mark(0)),
+      tr(1160,1860,u=>{
+        const pose=camAt(A,B,u);
+        pose.tx=lerp(A.tx,B.tx,u*(.3+.7*u));
+        Object.assign(H3.cam,pose);
+      },E.sine),
+      tr(2050,470,u=>cabGrow(1,u),E.out),
+      ...set.tracks(1,1440,1160,620),
+      mv(tIn,620,u=>riseFade(c.stock,36.75,30,u),E.out),
+      mv(tOut,620,u=>{c.stack.position.y=0; H3.fade(c.stack,u);},E.out)
+    );
+    a0 = 2230;
+  } else {
+    out.push(tr(0, 1, ()=>{ H3.fade(c.stock, 1); c.stock.position.y = 36.75; H3.fade(c.rest, 0); H3.fade(c.fresh, 0); feed(0); O.cab.drawScreen(0); }));
+    a0 = 0;
+    out.push(camFlow(0,790,CAMS[3],close));
+  }
+  out.push(
+    camFlow(a0+2310,1280,close,CAMS[3]),
+    cue(a0, ()=>{ c.fresh.quaternion.identity(); O.cab.drawScreen(0); mark(1); }),
+    mv(a0, 700, u=>feed(u), E.inOut),
+    mv(a0 + 810, 1640, u=>{ if(sawM && sawM.animate) sawM.animate(seg(u,0,.5,E.sine)-seg(u,.59,1,E.sine)); }, E.lin),
+    cue(a0 + 1630, ()=>{ H3.fade(c.stock, 0); H3.fade(c.rest, 1); H3.fade(c.fresh, 1); c.fresh.position.copy(c.freshFrom); O.cab.drawScreen(0); mark(2); }),
+    mv(a0+2500,1420,u=>{
+      const p=c.fresh.position;
+      p.copy(c.freshFrom);
+      p.x=lerp(c.freshFrom.x,c.freshTo.x,seg(u,0,.46,E.sine));
+      p.z=lerp(c.freshFrom.z,c.freshTo.z,seg(u,.38,.77,E.sine));
+      p.y=lerp(c.freshFrom.y,c.freshTo.y,seg(u,.65,1,E.soft));
+    },E.lin)
+  );
+  return out;
+};
+
+/* 5 PANEL: the saw line sinks away while the framing line comes up; the pieces lift off and 3E-1 is laid up on the table,
+   with two plates followed by the rest of the framing */
+TR[4] = function(full){
+  const out = [], w = O.wall, c = O.cut, f = O.frame, boards = w.parts.boards.filter(b=>!O.slots.includes(b)).sort((a,b)=>a.userData.piece.x0 - b.userData.piece.x0);
+  const drop = (b, u)=>{ b.position.copy(b.userData.home); b.position.z -= (1 - u)*24; H3.fade(b, clamp(u*1.8, 0, 1)); };
+  place(w.group,O.wallTable);
+  const landings=O.slots.map(slot=>{
+    const p=slot.userData.piece,half=V3((p.axis==='x'?p.x1-p.x0:p.y1-p.y0)/2,0,0);
+    return {half,target:frameOf(slot,half.toArray())};
+  });
+  const startWall = ()=>{ H3.fade(w.group, 1); O.slots.forEach(slot=>H3.fade(slot,0)); place(w.group, O.wallTable); boards.forEach(b=>drop(b, 0)); H3.fade(w.parts.label, 0); };
+  const a0=2370;
+  if(full){
+    const tIn = O.sawSet.start(O.saw.parts.infeed, -1, 0, 500);
+    out.push(
+      tr(0, 1, ()=>{ O.frameSet.show(0); startWall(); }),
+      camFlow(0, 3600, CAMS[3], CAMS[4]),
+      ...O.sawSet.tracks(-1, 0, 500, 600),
+      mv(0, 600, u=>{ riseFade(O.cab.group, 0, 30, 1 - u); }, E.in2),
+      mv(tIn, 600, u=>riseFade(c.rest, 36.75, 30, 1 - u), E.in2),
+      ...O.frameSet.tracks(1, 350, 900, 600),
+
+      cue(650, ()=>mark(0))
+    );
+  } else {
+    out.push(tr(0,1,startWall),cue(0,()=>mark(0)));
+  }
+  // Lift as a pair, separate across the table, then seat on edge.
+  out.push(mv(0,a0,u=>{
+    c.pieces.forEach((b,i)=>{
+      const {half,target}=landings[i],from=c.origins[i];
+      const turn=seg(u,.42,.78,E.sine);
+      const q=b.quaternion.identity().slerp(target.q,turn);
+      const p=b.position.copy(from).add(half).lerp(target.p,seg(u,.22,.81,E.sine));
+      const h=lerp(from.y,53+i*9,seg(u,0,.32,E.sine));
+      p.y=lerp(h,target.p.y,seg(u,.70,1,E.sine));
+      p.sub(half.clone().applyQuaternion(q));
+    });
+  },E.lin));
+  const n=boards.length, span=1250;
+  boards.forEach((b,i)=>out.push(mv(a0+i/(n-1)*span,450,u=>drop(b,u),E.sine)));
+  out.push(tr(a0+span+400,300,u=>H3.fade(w.parts.label,u),E.lin));
+  return out;
+};
+
+/* Loading bay, moving truck and job-site unloading. */
+const yardCam={tx:262,ty:56,tz:-50,dist:820,az:-16,el:17};
+const homeLot=V3(-235,47,-670);
+const lotCam={tx:homeLot.x,ty:47,tz:homeLot.z,dist:1000,az:-24,el:32};
+const haul=650, stopZ=L.bunkZ-haul, hoistTime=2880, touchdown=.74, unloadTime=hoistTime;
+function loads(){
+  const [a,b,c]=O.site.extra;
+  return [{pack:O.bunk.group,z:0,y:O.deckY},c,a,b];
+}
+function moveTruck(travel){
+  O.rigH.position.copy(O.rigH.userData.p0);O.rigH.position.z-=travel;
+  O.rig.spin(-travel/20);
+}
+function deckReady(s){
+  H3.fade(s.dock,1);s.house.animate(0);
+  s.dock.position.copy(homeLot);s.dock.scale.setScalar(1);
+  s.dock.quaternion.identity();s.rot.quaternion.identity();s.house.group.position.y=-47;
+  s.house.parts.base.visible=true;
+}
+// One descent across truck arrival and attachment, with no midair stop.
+const hookDrop=t=>lerp(530,O.deckY,seg(t,0,740+.14*hoistTime,E.sine));
+function setCargo(t){
+  const s=O.site;
+  const job=loads()[0],u=t/hoistTime;
+  const lift=seg(u,.14,.29,E.sine),across=seg(u,.29,.56,E.sine),lower=seg(u,.56,touchdown,E.sine);
+  const y=lerp(lerp(job.y,150,lift),s.house.dims.deck,lower);
+  const p=job.pack.position.set(lerp(L.XT,homeLot.x-176,across),y,lerp(stopZ,homeLot.z+58,across));
+  s.crane.visible=u<1;
+  s.hoist(p.x,u<.14?hookDrop(t+740):lerp(y,530,seg(u,.75,1,E.sine)),p.z,u>=.14&&u<.75);
+  place(O.wallM,bunkFrame());
+}
+// A stack is an ordered list of actual house panels, top first. Their pivots
+// stay in house coordinates through lift, rotation, seating and the monitor zoom.
+function planStacks(s){
+  const plan=APS3D.plan,house=s.house;
+  const rows=[['E9','E1','E10','E11'],['E8','I6','I2','I1'],['E7','E2','I3','I5'],['E6','E5','E4','E3','I4']];
+  const picks=rows.flatMap((row,i)=>row.map((id,j)=>{
+    const g=house.parts.walls[id.replace(/([EI])/,'3$1-')],pv=g.parent,p=g.userData.panel;
+    const pl=plan.place(p),len=plan.len(p),height=plan.height,D=plan.depth(p);
+    const base=pv.position.clone(),axis=pv.userData.axis;
+    const centre=V3(pl.x,house.dims.deck+height/2,pl.z).addScaledVector(axis,len/2);
+    const offset=centre.clone().sub(base);
+    const flat=new T.Quaternion();
+    // Local Y runs across a bunk. Local X points along the trailer.
+    flat.setFromAxisAngle(V3(0,1,0),Math.abs(axis.x)>.5?PI/2:0).premultiply(new T.Quaternion().setFromAxisAngle(V3(0,0,1),PI/2));
+    const below=row.slice(j+1).reduce((h,id)=>h+(id[0]==='I'?3.5:5.5),0);
+    const start=V3(-176+i*117,house.dims.deck+below+D/2,58);
+    const scale=V3(1,1,1);
+    scale[Math.abs(axis.x)>.5?'x':'z']=[148,106,136,136][i]/len;
+    return {g,pv,base,centre,offset,flat,start,scale,i,j,axis,len,height};
+  }));
+  // Take the top panel of each stack in turn. Clear both centre stacks before placing the crossing partitions.
+  picks.sort((a,b)=>a.j-b.j || (a.j===1?b.i-a.i:a.i-b.i));
+  let clock=260;
+  for(const [n,p] of picks.entries()){
+    p.delay=clock;
+    // Show one complete pick at a readable pace before the time-lapse.
+    p.duration=n===0?1350:110;
+    clock+=p.duration+(n===0?95:30);
+  }
+  return picks;
+}
+function raiseWalls(s,t){
+  for(const a of s.panels){
+    const {g,pv,base,centre,offset,flat,start,scale,delay}=a;
+    const u=(t-delay)/a.duration;
+    g.visible=true;
+    if(u>=1){pv.position.copy(base);pv.quaternion.identity();pv.scale.setScalar(1);continue;}
+    const r=seg(u,.09,.55,E.sine),travel=seg(u,.31,.77,E.sine);
+    pv.quaternion.copy(flat).slerp(identityQ,r);
+    pv.scale.copy(scale).lerp(unitScale,r);
+    pv.position.copy(start).lerp(centre,travel);
+    const high=163;
+    pv.position.y=lerp(lerp(start.y,high,seg(u,0,.39,E.sine)),centre.y,seg(u,.76,1,E.sine));
+    pv.position.sub(offset.clone().multiply(pv.scale).applyQuaternion(pv.quaternion));
+  }
+}
+// All panel pivots are expressed in deck coordinates until the monitor transition.
+function wallPick(a){
+  const {pv,offset,axis,height,len}=a;
+  const centre=offset.clone().add(V3(0,height/2-1,0)).multiply(pv.scale)
+    .applyQuaternion(pv.quaternion).add(pv.position).add(V3(homeLot.x,0,homeLot.z));
+  const reach=axis.clone().multiplyScalar(len*.28).multiply(pv.scale).applyQuaternion(pv.quaternion);
+  const tips=[centre.clone().sub(reach),centre.clone().add(reach)];
+  // Keep the sling above both attachments as the frame rotates off the stack.
+  const eye=centre.clone().add(V3(0,33+Math.abs(reach.y),0));
+  return {eye,tips};
+}
+function erect(s,t){
+  raiseWalls(s,t);
+  const picks=s.panels;
+  const next=picks.findIndex(a=>t<a.delay);
+  const current=picks[next<0?picks.length-1:next-1];
+  const target=picks[next];
+  s.crane.visible=t>0;
+  if(!current){
+    const eye=wallPick(target).eye;
+    eye.y=lerp(470,eye.y,seg(t,0,target.delay,E.sine));
+    s.wallHook(eye);return;
+  }
+  const {eye,tips}=wallPick(current),end=current.delay+current.duration;
+  if(t<=end){s.wallHook(eye,tips);return;}
+  if(target){
+    const u=seg(t,end,target.delay,E.sine);
+    eye.lerp(wallPick(target).eye,u);eye.y+=Math.sin(PI*u)*89;
+  }else{
+    eye.y=lerp(eye.y,470,seg(t,end,end+220,E.sine));
+    s.crane.visible=t<end+220;
+  }
+  s.wallHook(eye);
+}
+const identityQ=new T.Quaternion(),unitScale=V3(1,1,1);
+function unpack(s,u){
+  // The remaining loads dissolve on the truck and appear at their final deck coordinates.
+  // No flight path or extra hook cycles.
+  for(const o of [O.wallM,O.bunk.group,s.freight])H3.fade(o,1-u);
+  raiseWalls(s,0);
+  for(const a of s.panels)H3.fade(a.g,u);
+}
+function resetPanels(s){
+  for(const a of s.panels){
+    a.pv.position.copy(a.base);a.pv.scale.setScalar(1);a.pv.quaternion.identity();
+  }
+}
+function onScreen(u){
+  // Keep the house in the same camera-relative orientation throughout the move.
+  // Scale with camera distance so the change of scene units never changes its apparent size.
+  const {dock,rot,bill}=O.site, a=CAMS[6], head=O.desk.parts.screen;
+  const move=seg(u,0,.68,E.soft),view=camAt(lotCam,a,move);
+  Object.assign(H3.cam,view);
+  const orientation=c=>new T.Quaternion().setFromEuler(new T.Euler(-c.el*PI/180,c.az*PI/180,0,'YXZ'));
+  const face=head.getWorldQuaternion(new T.Quaternion());
+  const align=seg(u,.40,.76,E.sine);
+  dock.quaternion.copy(orientation(view)).slerp(face,align);
+  rot.quaternion.copy(orientation(lotCam).invert());
+  const k=view.dist*lerp(1/lotCam.dist,.021/a.dist,u);
+  const depth=lerp(1,.004,seg(u,.08,.73,E.sine));
+  dock.scale.set(k,k,k*depth);
+  const screen=head.getWorldPosition(V3()).sub(V3(a.tx,a.ty,a.tz));
+  screen.add(V3(-.68*u,0,.078*u).applyQuaternion(face));
+  dock.position.set(view.tx,view.ty,view.tz).addScaledVector(screen,move);
+  bill.quaternion.copy(face);
+  const cover=O.site.cover;
+  cover.material.color.copy(H3.floor.material.color);
+  cover.material.opacity=seg(u,0,.17,E.sine)*(1-seg(u,.71,1,E.sine));
+  cover.visible=cover.material.opacity>.001;
+  H3.light(view.tx,view.ty,view.tz,view.dist*.78);
+}
+function invoiceAt(u){
+  const s=O.site;
+  // The drawing stays centred until the paper starts moving over it.
+  const screen=O.desk.parts.screen;
+  if(s.dock.scale.z<.001){
+    s.dock.position.copy(screen.getWorldPosition(V3())).add(V3(-.68-2.45*u,0,.078).applyQuaternion(s.dock.quaternion));
+  }
+  s.bill.visible=u>.001;
+  if(!s.bill.visible)return;
+  const h=11.37*u;
+  s.bill.position.copy(O.desk.parts.screen.getWorldPosition(V3())).add(V3(6.14,-5.83+h/2,.17).applyQuaternion(s.dock.quaternion));
+  s.bill.scale.y=u;
+  const tex=s.bill.material.map;tex.repeat.y=u;tex.offset.y=1-u;
+}
+function siteRest(k){
+  const s=O.site;
+  s.cover.visible=false;resetPanels(s);H3.fade(s.group,k>=5?1:0);
+  if(k<5)return;
+  s.dock.visible=k===6;s.bill.visible=false;
+  s.road.visible=s.crane.visible=s.freight.visible=k===5;
+  if(k===5){
+    O.fork.group.visible=false;
+    moveTruck(haul);setCargo(unloadTime);
+    deckReady(s);unpack(s,1);
+  }else{
+    O.wallM.visible=false;
+    s.house.animate(1);onScreen(1);invoiceAt(1);
+  }
+}
+function driveAndUnload(out,start,full){
+  const s=O.site;
+  out.push(
+    tr(0,1,()=>{
+      resetPanels(s);H3.fade(s.group,1);deckReady(s);H3.fade(s.dock,0);s.bill.visible=s.crane.visible=s.road.visible=false;
+      H3.fade(s.freight,full?0:1);
+      moveTruck(0);
+      for(const j of s.extra)j.pack.position.set(L.XT,j.y,L.bunkZ+j.z);
+      if(!full){
+        H3.fade(O.bunk.group,1);H3.fade(O.wallM,1);H3.fade(O.fork.group,1);O.bunk.group.position.set(L.bunk0.x,0,L.bunkZ);
+        Object.assign(H3.cam,yardCam);
+      }
+    }),
+    mv(full?rollTime+650:0,full?850:1,u=>{
+      for(const j of s.extra)j.pack.position.y=j.y-(full?40*(1-E.out(u)):0);
+      H3.fade(s.freight,full?E.out(u):1);
+    },E.lin),
+    mv(start,1870,u=>{
+      if(!u)return;
+      const drive=seg(u,.04,.96,E.sine),travel=haul*drive;
+      moveTruck(travel);
+      for(const j of loads())j.pack.position.set(L.XT,j.y,L.bunkZ+j.z-travel);
+      place(O.wallM,bunkFrame());
+      H3.fade(O.fork.group,1-seg(u,0,.19));
+      H3.fade(s.road,seg(u,.02,.24)); H3.fade(s.dock,seg(u,.4,.89));s.house.animate(0);
+      const view=camAt(yardCam,CAMS[5],drive);
+      view.az-=Math.sin(PI*drive)*13;view.el+=Math.sin(PI*drive)*4;
+      Object.assign(H3.cam,view);H3.light(0,55,view.tz,780);
+    },E.lin),
+    cue(start+60,()=>mark(1)),
+    mv(start+1870,740,u=>{
+      if(!u)return;
+      s.crane.visible=true;
+      s.hoist(L.XT,hookDrop(740*u),stopZ+loads()[0].z,false);
+    },E.lin),
+    mv(start+2610,unloadTime,u=>{if(u)setCargo(u*unloadTime);},E.lin),
+    mv(start+2610+hoistTime*touchdown,390,u=>{if(u)unpack(s,u);},E.sine),
+    cue(start+2610+hoistTime*touchdown,()=>mark(2))
+  );
+}
+
+/* Deliver starts with the existing loading pass. */
+
+const rollTime=1230;
+TR[5] = function(full){
+  const out = [], b = O.bunk, fk = O.fork, w = {group:O.wallM}, XT = L.XT, X0 = L.bunk0.x, Z = L.bunkZ, DY = O.deckY;
+  const FO = O.FO, fx0 = X0 - FO;                              // forklift x with its carriage at the bunk's face, forks in the gap
+  const clear = O.forkTip - O.forkFront + 2;                    // how far it backs off before the forks are out of the bunk
+  const L0 = liftFor(9 + 1.4 + 1.75), L1 = liftFor(GAP_TOP + DY + 6), L2 = liftFor(GAP_TOP + DY), L3 = L2 - .014;
+  // the forklift's whole path as one function of time (ms): approach (forks low, in the gap), lift, drive, lower, back out
+  const path = (t, P)=>{
+    let x = lerp(P.xStart, fx0, seg(t, P.in0, P.in1, E.out));
+    x = lerp(x, XT - FO, seg(t, P.dr0, P.dr1, E.inOut));
+    x = lerp(x, XT - FO - 190, seg(t, P.bk0, P.bk1, E.inOut));
+    let l = lerp(L0, L1, seg(t, P.up0, P.up1, E.inOut));
+    l = lerp(l, L2, seg(t, P.dn0, P.dn1, E.inOut)); l = lerp(l, L3, seg(t, P.dn1, P.dn1 + 120, E.inOut));
+    if(t > P.bk0){ const back = (XT - FO) - x; l = lerp(L3, 0, clamp((back - clear)/30, 0, 1)); }     // forks come straight out, then down
+    const onTrailer = t >= P.dn1;
+    if(onTrailer) b.group.position.set(XT, DY, Z);
+    fk.group.position.set(x, 0, Z); fk.pose({lift:l,roll:(x-XT+FO+190)/14.15});
+    if(!onTrailer && t >= P.up0){ const y = forkTop(l) - GAP_TOP; b.group.position.set(x + FO, Math.max(0, y), Z); }
+  };
+  if(full){
+    const P = {xStart:fx0 - 170, in0:1000, in1:1800, up0:1750, up1:2150, dr0:2050, dr1:3050, dn0:2900, dn1:3250, bk0:3300, bk1:4000};
+    out.push(
+      tr(0, 1, ()=>{ b.group.position.set(X0, 0, Z); bunkSet(.235); H3.fade(b.group, 0); H3.fade(fk.group, 0); H3.fade(O.rigH, 0); place(w.group, O.wallTable); H3.fade(O.cut.group,0); H3.fade(O.wall.group, 0); H3.fade(w.group, 1); }),
+      tr(0,4000,u=>{
+        const view=camAt(CAMS[4],yardCam,E.sine(u));
+        view.dist=camAt(CAMS[4],yardCam,E.sine(u*(1.65-.65*u))).dist;
+        Object.assign(H3.cam,view);
+      },E.lin),
+      ...O.frameSet.tracks(-1, 0, 300, 420),
+      mv(650, 850, u=>riseFade(O.rigH, 0, 40, u), E.out),
+      mv(0, 4000, u=>{ const t = u*4000;
+        // the bunk comes up where the framing line was, as the framing line sinks away
+        const r = seg(t, 650, 1200, E.out); if(t < P.up0){ b.group.position.set(X0, -(1 - r)*20, Z); } H3.fade(b.group, r);
+        H3.fade(fk.group, seg(t, P.in0, P.in0 + 450, E.out));
+        path(t, P);
+        // the wall goes from the table into its slot in the bunk, then rides with it; the top wall, straps and tag follow
+        bunkSet(1);
+        const bp=b.parts,top=bp.layers[3];
+        const cover=seg(t,1290,1680,E.sine);
+        top.position.y=(1-cover)*21;
+        H3.fade(top,seg(t,1290,1480,E.sine));
+        H3.fade(bp.straps,seg(t,1640,1810,E.sine));
+        H3.fade(bp.tag,seg(t,1730,1900,E.sine));
+        const bf=bunkFrame();
+        // Rotate about the wall centre, clear the rollers and settle onto a fixed layer.
+        const turn=seg(t,0,1110,E.sine);
+        const q=w.group.quaternion.copy(O.wallTable.q).slerp(bf.q,turn);
+        const centre=V3(0,97.125/2,0);
+        const p=w.group.position.copy(O.wallTable.p).add(centre.clone().applyQuaternion(O.wallTable.q));
+        const end=bf.p.clone().add(centre.clone().applyQuaternion(bf.q));
+        p.lerp(end,seg(t,740,1290,E.sine));
+        p.y+=10*Math.sin(PI*seg(t,0,1290,E.sine));
+        p.sub(centre.applyQuaternion(q));
+      }, E.lin),
+      cue(1300, ()=>mark(0))
+    );
+    // Track the panel from the framing bed to beyond the last outfeed roller.
+    // Recenter the moving view on the loading bay as it clears the line.
+    for(const track of out.slice(1))track.s+=rollTime;
+    O.frame.group.updateMatrixWorld(true);
+    const end=new T.Box3().setFromObject(O.frame.parts.outfeed).max.x;
+    const run=end+72+14-X0;
+    out.push(mv(0,rollTime,u=>{
+      const shift=run*seg(u,.15,1,E.sine);
+      const travel=run*seg(u,0,1,E.sine);
+      O.frame.group.position.x=L.frame.x-shift;
+      place(w.group,O.wallTable);w.group.position.x+=travel-shift;
+      H3.cam.tx=CAMS[4].tx+travel-shift-28*Math.sin(PI*u)**2;
+    },E.lin));
+  } else {
+    const P = {xStart:fx0, in0:0, in1:1, up0:0, up1:450, dr0:350, dr1:1350, dn0:1250, dn1:1650, bk0:1700, bk1:2300};
+    out.push(
+      tr(0, 1, ()=>{ b.group.position.set(X0, 0, Z); bunkSet(1); }),
+      cue(0, ()=>mark(0)),
+      mv(0, 2300, u=>{ path(u*2300, P); place(w.group, bunkFrame()); }, E.lin)
+    );
+  }
+  driveAndUnload(out,full?4000+rollTime:2300,full);
+  // Scale all tracks together to preserve contact, handoffs and touchdown cues.
+  const rate=1.15;
+  for(const track of out){track.s/=rate;track.d/=rate;}
+  return out;
+};
+
+/* Billing. Erect the delivered panel, assemble the rest, then return the same building to the display. */
+TR[6]=function(full){
+  const s=O.site,d=O.desk;
+  if(!full)return [tr(0,800,u=>invoiceAt(u),E.sine),cue(420,()=>mark(1))];
+  const last=s.panels[s.panels.length-1],finish=last.delay+last.duration+220;
+  const liftingView={...lotCam,ty:104,dist:1160,el:26};
+  return [
+    tr(0,1,()=>{
+      s.dock.visible=true;H3.fade(s.house.group,1);raiseWalls(s,0);
+      d.group.position.set(0,0,0);d.parts.desk.position.y=0;
+      for(const name of ['desk','keyboard','mouse','monitor','cable']){
+        if(d.parts[name])d.parts[name].visible=true;
+      }
+      d.parts.keyboard.position.y=d.parts.mouse.position.y=29;
+      d.parts.monitor.position.y=d.parts.monitor.userData.y0;d.parts.screen.parent.visible=true;
+      O.scr.emissiveMap=O.texA;O.scr.needsUpdate=true; O.scr.emissiveIntensity=.9; O.scrOver.visible=false;
+    }),
+    camFlow(0,1250,CAMS[5],liftingView),
+    camFlow(finish-250,470,liftingView,lotCam),
+    mv(0,1160,u=>{moveTruck(haul+920*u*u);H3.fade(O.rigH,1-seg(u,.42,.99));H3.fade(s.road,1-seg(u,.45,1));},E.lin),
+    mv(0,finish,u=>erect(s,u*finish),E.lin),
+    cue(finish-220,()=>mark(0)),
+    mv(finish+220,1050,u=>{
+      if(!u)return;
+      onScreen(u);
+      const a=seg(u,.61,.98,E.sine);
+      H3.fade(d.group,a);d.parts.screen.parent.visible=a>.003;
+      O.scrOver.visible=false;
+    },E.sine),
+    tr(finish+1270,780,u=>invoiceAt(u),E.sine),
+    cue(finish+1310,()=>mark(1))
+  ];
+};
+
+/* ---------------- public ---------------- */
+function clearJump(){
+  if(fadeRaf)cancelAnimationFrame(fadeRaf);
+  fadeRaf=0;
+
+}
+function forward(k, done){ ensure(k); rest(k - 1); lightBoth(k - 1, k); const tracks = TR[k](true); H3.play(tracks, ()=>{ rest(k); if(done) done(); }); }
+function replay(k, done){ ensure(k); rest(k); const tracks = TR[k](false); H3.play(tracks, ()=>{ rest(k); if(done) done(); }); }
+
+/* going back or jumping: a quick cross-fade (0.36 s) between two still pictures */
+let fadeRaf = 0;
+function jump(k, overlay, done){
+  H3.stop(); ensure(k);
+  if(fadeRaf){ cancelAnimationFrame(fadeRaf); fadeRaf = 0; }
+  const gl = H3.renderer.domElement;
+  if(overlay){ H3.render(false); overlay.width = gl.width; overlay.height = gl.height; overlay.getContext('2d').drawImage(gl, 0, 0); overlay.style.opacity = '1'; overlay.hidden = false; }
+  rest(k); H3.render(true);
+  if(!overlay){ if(done) done(); return; }
+  const t0 = performance.now();
+  const step = now=>{ const u = clamp((now - t0)/360, 0, 1); overlay.style.opacity = String(1 - E.sine(u)); if(u < 1) fadeRaf = requestAnimationFrame(step); else { fadeRaf = 0; overlay.hidden = true; if(done) done(); } };
+  fadeRaf = requestAnimationFrame(step);
+}
+
+/* triangles and draw calls at a step's rest pose (main pass; shadow pass counted separately) */
+function info(k){ rest(k); H3.shadowDirty = false; H3.render(true); const r = H3.renderer.info.render, main = {calls:r.calls, triangles:r.triangles};
+  H3.shadowDirty = true; H3.render(true); const all = {calls:r.calls, triangles:r.triangles};
+  return {step:k+1, calls:main.calls, triangles:main.triangles, withShadowPass:all}; }
+
+function boot(onMark){ kit = H3.kit; M = APS3D.models; scene = H3.scene; if(onMark) mark = onMark; }
+
+/* build, compile and upload each step ahead of time, a step per idle slice after the first picture is up */
+const ready = {0:false};
+function prewarmStep(k){
+  const roots = ROOTS(k).filter(Boolean); if(!roots.length) return;
+  const r = H3.renderer, saved = [];
+  const target=r.getRenderTarget(), shadow=r.shadowMap.needsUpdate;
+  if(!O.warmTarget)O.warmTarget=new T.WebGLRenderTarget(32,18);
+  r.setRenderTarget(O.warmTarget);
+  // compile shaders, upload textures and geometry: draw the step's objects once into a tiny off-screen target
+  // (shadow casting as the object has it when shown, so the shadow pass's shaders are made too)
+  roots.forEach(o=>o.traverse(x=>{ saved.push([x, x.visible, x.frustumCulled, x.castShadow]); x.visible = true; x.frustumCulled = false; if(x.userData.cs != null) x.castShadow = x.userData.cs; }));
+  const all = new Set(); for(let j=0;j<7;j++) ROOTS(j).forEach(o=>o && all.add(o));
+  const others = [...all].filter(c=>!roots.includes(c) && c.visible); others.forEach(c=>{ c.visible = false; });     // lights and floor stay as they are
+  const mats = new Set(); roots.forEach(o=>o.traverse(x=>{ if(x.material) (Array.isArray(x.material) ? x.material : [x.material]).forEach(m=>mats.add(m)); }));
+  const st = [...mats].map(m=>[m, m.transparent, m.opacity]);
+  try{ H3.applyCamera(); H3.updateMatrices();
+    // once as they look when solid (objects built ahead of time are faded out, so put their own opacity back for this draw)
+    st.forEach(([m])=>{ if(m.userData.o0 != null){ m.opacity = m.userData.o0; m.transparent = !!m.userData.t0; } });
+    r.shadowMap.needsUpdate = false; r.render(H3.scene, H3.camera);
+    // and once more half see-through, as they are while fading in and out (the see-through draw is a different shader)
+    st.forEach(([m])=>{ m.transparent = true; m.opacity = .5; });
+    r.render(H3.scene, H3.camera); st.forEach(([m, t, o])=>{ m.transparent = t; m.opacity = o; });
+    }
+  catch(e){ console.error(e); }
+  finally{ r.setRenderTarget(target); r.shadowMap.needsUpdate=shadow; others.forEach(c=>{ c.visible = true; }); saved.forEach(([x, v, f, c])=>{ x.visible = v; x.frustumCulled = f; x.castShadow = c; }); }
+  if(k === 2 && O.texA) r.initTexture(O.texA);
+  if(k <= 1 && O.planTex) O.planTex.forEach(t=>r.initTexture(t));
+  if(k === 2 && O.mini){ try{ const bf = O.mini.bf; r.setRenderTarget(O.mini.rt); bf.animate(1); bf.setHighlight('3E-1', .62); r.render(O.mini.scene, O.mini.cam); bf.setHighlight(null); r.render(O.mini.scene, O.mini.cam); r.setRenderTarget(null); }catch(e){} }
+}
+function isReady(k){ return !!ready[k] && (k === 0 || !!ready[k - 1]); }
+function makeReady(k){ for(const j of [k - 1, k]){ if(j < 0 || ready[j]) continue; ensure(j); prewarmStep(j); ready[j] = true; } }
+function warm(onEach){
+  ready[0] = ready[1] = true; if(O.planTex) O.planTex.forEach(t=>H3.renderer.initTexture(t));
+  const order = [2,3,4,5,6]; let i = 0;
+  let timer, ticket;
+  const idle = f=>{ if(window.requestIdleCallback) ticket=requestIdleCallback(f,{timeout:600}); else timer=setTimeout(f,60); };
+  const next = ()=>{ if(i >= order.length) return; if(H3.isPlaying()){ timer=setTimeout(()=>idle(next), 300); return; }
+    const k = order[i++]; try{ makeReady(k); }catch(e){ console.error(e); } if(onEach) onEach(k);
+
+    idle(next); };
+  timer=setTimeout(()=>idle(next), 250);
+  return ()=>{ clearTimeout(timer); if(ticket) cancelIdleCallback(ticket); };
+}
+window.H3S = {clearJump, boot, rest, forward, replay, jump, ensure, ensureAll, info, warm, isReady, makeReady, CAMS, L, O, setMark:f=>{ mark = f; }};
+})();

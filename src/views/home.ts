@@ -22,7 +22,7 @@ import { showDesignToday } from '../app/design-today';
 import { showPanelDeliver } from '../app/panel-lists';
 import { showPanelToday } from '../app/panel-today';
 import { syncAreaToTab, pageName } from '../app/areas';
-import { drawHomeGuide, showHomeGuide } from '../app/home-guide';
+import { leaveHome, drawHomeGuide, showHomeGuide } from '../app/home-guide';
 import { showStep, stepPageTitle } from '../app/step-home';
 import { toIsoDate } from '../utils/date';
 import { renderGantt, setupScrollSync } from './gantt';
@@ -89,6 +89,7 @@ function switchTab(tab: string): void {
   const panel = document.getElementById('panel-' + tab);
   if (!panel) { switchTab('home'); return; }   // a page that is no longer there
   panel.classList.add('active');
+  if (tab !== 'home') leaveHome();
   if (tab === 'home') { showHomeGuide(); }
   else if (tab === 'step') { showStep(); }
   else if (tab === 'gantt') { setTimeout(() => { renderGantt(); setupScrollSync(); }, 50); }
@@ -136,6 +137,7 @@ function setMobileView(view: string): void {
     if (calendarViewMode === 'week') calendarViewMode = 'month';
   }
   if (view !== 'jobs' && view !== 'jobchat') switchTab(view);
+  else leaveHome();
   // switchTab() marks the matching page button; Jobs and Job Chat have no
   // panel of their own, so mark the strip here for every view.
   document.querySelectorAll('#appNavNotch .nav-tab').forEach(function (b) {

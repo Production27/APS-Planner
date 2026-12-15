@@ -295,7 +295,8 @@ test('Job Folder: the Jobs list menu opens the folder, or offers to link one', a
   await page.evaluate(() => flushAutoSaveJobForm());
   expect(await savedFolder(page, jobId)).toBe('https://drive.google.com/drive/folders/1HighlandAbcdef');
 
-  await page.route('https://drive.google.com/**', (route) => route.fulfill({ status: 200, body: 'drive' }));
+  // The first request in a popup bypasses routes on the opener.
+  await page.context().route('https://drive.google.com/**', (route) => route.fulfill({ status: 200, body: 'drive' }));
   // the Jobs list slides open and re-renders; open the menu again if a re-render closed it
   await expect(async () => {
     if (!(await page.locator('.job-card-menu').count())) await card.locator('.job-card-menu-btn').click();

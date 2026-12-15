@@ -32,6 +32,8 @@ async function prepPage(page) {
 }
 
 test('visual: home dashboard', async ({ page }) => {
+  // Keep the guidance visible over a stable background across GPUs.
+  await page.route('**/dist/home3d.js*', route => route.abort());
   await prepPage(page);
   await page.evaluate(() => switchTabMorphed('home'));
   await expect(page).toHaveScreenshot('home.png', { fullPage: true, animations: 'disabled' });

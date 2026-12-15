@@ -25,6 +25,8 @@ const view = { job: { projectId: 'p1', jobId: 'j2', name: 'Sawatzke' }, canMark:
   floors: [{ id: 'h|', label: 'All panels', hub: 'h', files: ['s.ehx'], groups: [{ name: 'Panels', kind: 'ext', panels: [{ id: '1E-1', f: 0, in: 144, k: 'ext', d: '' }] }], built: 0, total: 12 }] };
 
 async function setup(page, { built = true, bunks = false, width = 1366, height = 800, before, mock = {}, gate, user = 'testadmin', role = 'admin' } = {}) {
+  // Exercise the usable loading/fallback UI without compiling scenes in every worker.
+  await page.route('**/dist/home3d.js*', route => route.abort());
   await page.setViewportSize({ width, height });
   await seedSession(page, { role, username: user });
   await mockRoomWebSocket(page);
@@ -562,54 +564,65 @@ const catchClipboard = (page, refuse = false) => page.evaluate((no) => {
 const copied = (page) => page.evaluate(() => window.__copied);
 const box = (loc) => loc.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; });
 
-test('home: the map of how a job runs at APS: the steps in Board order on one track, numbered, with owners and counts; no guide panel', async ({ page }) => {
+const stops = page => page.locator('#homeGuideBody .stop');
+async function openHomeStep(page, name) {
+  await stops(page).filter({ hasText: name }).click();
+  await page.getByRole('button', { name: 'Open ' + name, exact: true }).click();
+}
+
+test('home: APS guidance uses Board labels, real lines, Copy and keyboard navigation without WebGL', async ({ page }) => {
   await setup(page, { mock: APS_MOCK, user: 'karl' });
   await apsBoard(page);
-  await expect(page.locator('#panel-home')).toHaveClass(/active/);
-  await expect(page.locator('#appNavPage')).toHaveText('Home');
-  await expect(page.locator('#homeGuideBody .hg-lead h2')).toHaveText('How a job runs at APS');
-  await expect(page.locator('#homeGuideBody .hg-lead p')).toHaveText('Seven steps, bid to billing. Click a step to open its page.');
-  // the seven steps in Board order (Loose Lumber is not a step), numbered, icon, owner
-  await expect(stations(page).locator('.hg-stn-name')).toHaveText(['Bid', 'Sold', 'Design', 'Cut', 'Panel', 'Deliver', 'Billing']);
-  await expect(stations(page).locator('.hg-n')).toHaveText(['1', '2', '3', '4', '5', '6', '7']);
-  await expect(stations(page).locator('.hg-dot svg')).toHaveCount(7);
-  await expect(stations(page).locator('.hg-stn-who')).toHaveText([', Karl', ', Karl', ', Karl', ', Dwight', ', Reid', ', Dwight', ', Karl']);
-  // one quiet count under each; and for Karl, the jobs whose next move is his
-  await expect(stations(page).locator('.hg-stn-count')).toHaveText(['2 jobs', '1 job', '3 jobs', '2 jobs', '1 job', '2 jobs', '6 jobs']);
-  await expect(station(page, 'Bid').locator('.hg-stn-you')).toHaveText('1 waiting on you');       // Trailside: the price to look over
-  await expect(station(page, 'Design').locator('.hg-stn-you')).toHaveText('2 waiting on you');    // Highland 3 to release, Modern Roots to frame
-  await expect(station(page, 'Billing').locator('.hg-stn-you')).toHaveText('1 waiting on you');   // Kids Haven to invoice
-  for (const name of ['Sold', 'Cut', 'Panel', 'Deliver']) await expect(station(page, name).locator('.hg-stn-you')).toHaveCount(0);
-  await expect(station(page, 'Design')).toHaveAccessibleName(/^Design\s*,\s*Karl\s*,\s*3 jobs\s*2 waiting on you$/);
-  // the guide panel is gone: no jobs, no checklists, no Claude words on Home
-  await expect(page.locator('#homeGuideBody .hg-panel, #homeGuideBody .hg-list, #homeGuideBody [data-copy]')).toHaveCount(0);
-  for (const name of ['Trailside Resort', 'Howard Lake', 'Kids Haven']) await expect(page.locator('#homeGuideBody')).not.toContainText(name);
-  // 1366: the track in one row with room, no sideways scroll; flat (no card around it)
-  const boxes = await stations(page).evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), r: Math.round(r.right) }; }));
-  expect(new Set(boxes.map((b) => b.y)).size).toBe(1);
-  for (let i = 1; i < boxes.length; i++) expect(boxes[i].x).toBeGreaterThanOrEqual(boxes[i - 1].r);
-  expect(boxes[6].r).toBeLessThanOrEqual(1366);
-  expect((await box(page.locator('#homeGuideBody .hg-dot').first())).w).toBeGreaterThanOrEqual(80);
-  expect(await page.locator('#homeGuideBody .hg-track').evaluate((e) => getComputedStyle(e).borderTopWidth + getComputedStyle(e).boxShadow)).toBe('0pxnone');
-  const lead = await box(page.locator('#homeGuideBody .hg-lead'));
-  expect(lead.y).toBeGreaterThan(160);   // the track sits in the middle of the page, not jammed at the top
-  expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
+  const home = page.locator('#homeGuideBody');
+  await expect(home.locator('.stop b')).toHaveText(['Bid', 'Sold', 'Design', 'Cut', 'Panel', 'Deliver', 'Billing']);
+  await expect(home.locator('.stop i')).toHaveText(['1','2','3','4','5','6','7']);
+  await expect(home.locator('.by')).toHaveText('Run by Karl');
+  await expect(home.locator('.rows li').first()).toContainText('Plans in the Bidding folder');
+  await expect(home).not.toContainText(/waiting on you|jobs|Trailside Resort|Howard Lake|Kids Haven/);
+  await catchClipboard(page);
+  await home.getByText('Copy', { exact: true }).click();
+  expect(await copied(page)).toEqual(['New bid: [job name] for [customer]. The plans are in [where the plans are]. Bid this job and set it up.']);
+  await home.locator('.edge.r').click();
+  await expect(home.locator('h2')).toHaveText('Sold');
+  await stops(page).nth(4).click();
+  await expect(home.locator('h2')).toHaveText('Panel');
+  await page.keyboard.press('ArrowLeft');
+  await expect(home.locator('h2')).toHaveText('Cut');
+  await page.keyboard.press('ArrowRight');
+  await expect(home.locator('h2')).toHaveText('Panel');
+  await stops(page).first().click();
   await bothThemes(page, '#homeGuideBody', 'home');
 });
 
-test('home: a station opens its step\'s home page: the area\'s first page for Design, Cut, Panel and Deliver, the step page for Bid, Sold and Billing', async ({ page }) => {
+test('home: missing APS steps keep the map, full APS uses custom labels and reuses its canvas', async ({ page }) => {
+  await setup(page, { mock: APS_MOCK });
+  await apsBoard(page, { columns: APS_COLUMNS.slice(0, 6) });
+  await expect(stations(page)).toHaveCount(6);
+  await expect(page.locator('#homeGuideBody canvas')).toHaveCount(0);
+  const columns = APS_COLUMNS.map(c => c.id === 'cut' ? { ...c, label: 'Cut lumber' } : c);
+  await apsBoard(page, { columns });
+  await stops(page).nth(3).click();
+  await expect(page.locator('#homeGuideBody h2')).toHaveText('Cut lumber');
+  const canvas = await page.locator('#homeGuideBody canvas').elementHandle();
+  await page.locator('#area-cut').click();
+  await page.locator('#brandHomeBtn').click();
+  await expect(page.locator('#homeGuideBody canvas')).toHaveCount(1);
+  expect(await canvas.evaluate(c => c === document.querySelector('#homeGuideBody canvas'))).toBe(true);
+});
+
+test('home: Open takes you to its step\'s home page: the area\'s first page for Design, Cut, Panel and Deliver, the step page for Bid, Sold and Billing', async ({ page }) => {
   await setup(page, { mock: APS_MOCK, bunks: true });
   await apsBoard(page);
   for (const [name, panel, area] of [['Design', 'dtoday', 'design'], ['Cut', 'ctoday', 'cut'], ['Panel', 'ptoday', 'panel'], ['Deliver', 'pdeliver', 'deliver']]) {
     await page.locator('#brandHomeBtn').click();
-    await station(page, name).click();
+    await openHomeStep(page, name);
     await expect(page.locator('#panel-' + panel)).toHaveClass(/active/);
     await expect(page.locator('#area-' + area)).toHaveClass(/active/);
     await expect(page.locator('#appNavPage')).toHaveText(name);
   }
   for (const [name, n] of [['Bid', '1'], ['Sold', '2'], ['Billing', '7']]) {
     await page.locator('#brandHomeBtn').click();
-    await station(page, name).click();
+    await openHomeStep(page, name);
     await expect(page.locator('#panel-step')).toHaveClass(/active/);
     await expect(page.locator('#appNavPage')).toHaveText(name);
     await expect(page.locator('#stepBody .sh-num')).toHaveText(n);
@@ -619,33 +632,31 @@ test('home: a station opens its step\'s home page: the area\'s first page for De
     await expect(page.locator('#jobRailToggleBtn')).toBeVisible();
     await expect(page.locator('#jobChatToggleBtn')).toBeVisible();
   }
+  await expect(page.locator('#homeGuideBody canvas')).toHaveCount(1);
   // the logo goes Home from a step page; an area button opens its area as always
   await page.locator('#brandHomeBtn').click();
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
-  await station(page, 'Sold').click();
+  await openHomeStep(page, 'Sold');
   await page.locator('#area-cut').click();
   await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
   // a step page is not brought back at sign-in: TeamSync opens on Home
   await page.locator('#brandHomeBtn').click();
-  await station(page, 'Bid').click();
+  await openHomeStep(page, 'Bid');
   expect(await page.evaluate(() => localStorage.getItem('teamsync_area_v1'))).toBe('home');
 });
 
-test("home: for Dwight, the steps waiting on him; Reid's and Dwight's moves read as theirs on the step pages", async ({ page }) => {
+test("home: Reid's and Dwight's moves read as theirs on the step pages", async ({ page }) => {
   await setup(page, { mock: APS_MOCK, user: 'dwight' });
   await apsBoard(page);
-  await expect(station(page, 'Cut').locator('.hg-stn-you')).toHaveText('2 waiting on you');
-  await expect(station(page, 'Deliver').locator('.hg-stn-you')).toHaveText('2 waiting on you');
-  await expect(station(page, 'Design').locator('.hg-stn-you')).toHaveCount(0);
-  await station(page, 'Cut').click();
+  await openHomeStep(page, 'Cut');
   await expect(shRow(page, 'ctoday', 'Highland').locator('.sh-who')).toHaveText('Your move');
   await expect(shRow(page, 'ctoday', 'Highland').locator('.sh-who')).toHaveClass(/sh-who-you/);
   await expect(shRow(page, 'ctoday', 'Highland').locator('.sh-do')).toHaveText('Check the lumber is on hand');
   await page.locator('#brandHomeBtn').click();
-  await station(page, 'Panel').click();
+  await openHomeStep(page, 'Panel');
   await expect(shRow(page, 'ptoday', 'Howard Lake').locator('.sh-who')).toHaveText("Reid's move");
   await page.locator('#brandHomeBtn').click();
-  await station(page, 'Design').click();
+  await openHomeStep(page, 'Design');
   await expect(shRow(page, 'dtoday', 'Highland 3').locator('.sh-who')).toHaveText("Karl's move");
   await expect(shRow(page, 'dtoday', 'Highland 3').locator('.sh-who')).not.toHaveClass(/sh-who-you/);
 });
@@ -654,7 +665,7 @@ test("step home: Design in look A: the number, name and line; each job's bars, h
   await setup(page, { mock: APS_MOCK, user: 'karl' });
   await apsBoard(page);
   await catchClipboard(page);
-  await station(page, 'Design').click();
+  await openHomeStep(page, 'Design');
   await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Design']);
   await expect(page.locator('#tab-dtoday')).toHaveAttribute('title', 'Design');
   // the head: a big number, the name, one line; no buttons for Design
@@ -720,7 +731,7 @@ test("step home: Design in look A: the number, name and line; each job's bars, h
 test('step home: the whole checklist opens under a row to tick any item; it stays open on a redraw; the name opens the card window and the page follows', async ({ page }) => {
   await setup(page, { mock: APS_MOCK, user: 'karl' });
   const ids = await apsBoard(page);
-  await station(page, 'Design').click();
+  await openHomeStep(page, 'Design');
   const mr = () => shRow(page, 'dtoday', 'Modern Roots');
   await expect(mr().locator('.sh-prog')).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#dtodayBody .sh-item')).toHaveCount(0);   // rows start closed
@@ -762,7 +773,7 @@ test('step home: the next move for every kind: someone else\'s, runs by itself, 
   await apsBoard(page);
   await catchClipboard(page);
   // Karl's items read as his for anyone else; no tick of their own is hidden from an editor
-  await station(page, 'Design').click();
+  await openHomeStep(page, 'Design');
   const hl = shRow(page, 'dtoday', 'Highland 3');
   await expect(hl.locator('.sh-who')).toHaveText("Karl's move");
   await expect(hl.locator('.sh-next .sh-tick input')).toBeEnabled();
@@ -803,7 +814,7 @@ test('step home: the next move for every kind: someone else\'s, runs by itself, 
   await expect(shRow(page, 'ctoday', 'Sawatzke').locator('.sh-meta .sh-late')).toHaveText(/^was due /);
   // Panel: the feet in one line; Mark panels built beside Reid's walls item, opening the Built page on that job
   await page.locator('#brandHomeBtn').click();
-  await station(page, 'Panel').click();
+  await openHomeStep(page, 'Panel');
   await expect(page.locator('#ptodayBody .sh-status')).toHaveText('412 ft built today1,151 ft this week');
   const hw = shRow(page, 'ptoday', 'Howard Lake');
   await expect(hw.locator('.sh-meta')).toContainText('41% built');
@@ -823,7 +834,7 @@ test('step home: a viewer sees the next move but its boxes are off', async ({ pa
   await apsBoard(page);
   await page.evaluate(() => { const c = boardCards.find((x) => x.title === 'Highland 3'); c.customFields = Object.assign({}, c.customFields, { members: ['testadmin'] }); });   // a viewer sees the jobs they are on
   await redraw(page);
-  await station(page, 'Design').click();
+  await openHomeStep(page, 'Design');
   await expect(shRow(page, 'dtoday', 'Highland 3').locator('.sh-next .sh-tick input')).toBeDisabled();
   await shRow(page, 'dtoday', 'Highland 3').locator('.sh-prog').click();
   await expect(shRow(page, 'dtoday', 'Highland 3').locator('.sh-item input').first()).toBeDisabled();
@@ -833,7 +844,7 @@ test("step page: Bid has no area, Bid a new job opens what to tell Claude: the f
   await setup(page, { mock: APS_MOCK, user: 'karl' });
   await apsBoard(page);
   await catchClipboard(page);
-  await station(page, 'Bid').click();
+  await openHomeStep(page, 'Bid');
   await expect(page.locator('#panel-step')).toHaveClass(/active/);
   await expect(page.locator('#appNavPage')).toHaveText('Bid');
   const head = page.locator('#stepBody .sh-head');
@@ -913,7 +924,7 @@ test('step page: Sold has Mark a job sold (the job picked from Bid), coming from
   await setup(page, { mock: APS_MOCK, user: 'karl' });
   await apsBoard(page);
   await catchClipboard(page);
-  await station(page, 'Sold').click();
+  await openHomeStep(page, 'Sold');
   await expect(page.locator('#appNavPage')).toHaveText('Sold');
   if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/sold.png' }); }
   await page.locator('#stepBody .sh-head .sh-btn', { hasText: 'Mark a job sold' }).click();
@@ -936,7 +947,7 @@ test('step page: Sold has Mark a job sold (the job picked from Bid), coming from
   if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/sold-walk.png' }); }
   // Billing: no head button; the hours words; Kids Haven waits on Karl's invoice
   await page.locator('#brandHomeBtn').click();
-  await station(page, 'Billing').click();
+  await openHomeStep(page, 'Billing');
   await expect(page.locator('#sh-walk')).toHaveCount(0);
   await expect(page.locator('#stepBody .sh-head .sh-btn')).toHaveCount(0);
   await expect(page.locator('#stepBody .sh-num')).toHaveText('7');
@@ -958,7 +969,7 @@ test('step page: Sold has Mark a job sold (the job picked from Bid), coming from
   await expect(page.locator('#stepBody .sh-how')).toHaveAttribute('open', '');
   // the Sold walkthrough is closed after going to another step; the job picked is kept
   await page.locator('#brandHomeBtn').click();
-  await station(page, 'Sold').click();
+  await openHomeStep(page, 'Sold');
   await expect(page.locator('#sh-walk')).toHaveCount(0);
   await page.locator('#stepBody .sh-head .sh-btn').click();
   await expect(page.locator('#sh-f-sold-job')).toHaveValue('Trailside Resort');
@@ -973,7 +984,7 @@ test('step homes: each step at 1366 and the Design home and Home on a phone: no 
   await apsBoard(page);
   for (const name of ['Cut', 'Panel', 'Deliver']) {
     await page.locator('#brandHomeBtn').click();
-    await station(page, name).click();
+    await openHomeStep(page, name);
     await expect(page.locator('.tab-panel.active .sh-num')).toBeVisible();
     expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
     if (SHOTS) { await page.waitForTimeout(500); await page.screenshot({ path: SHOTS + '/' + name.toLowerCase() + '.png' }); }
@@ -997,19 +1008,19 @@ test('step homes: each step at 1366 and the Design home and Home on a phone: no 
     expect(b.right).toBeLessThanOrEqual(390);
   }
   if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/design-phone.png' }); await page.screenshot({ path: SHOTS + '/design-phone-full.png', fullPage: true }); }
-  // Home on a phone: the steps run down the page, one per row, easy to tap; a station opens its page
+  // Home on a phone: seven tap targets on a single track
   await page.evaluate(() => setMobileView('home'));
-  const ys = await stations(page).evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { y: Math.round(r.y), h: r.height, right: r.right }; }));
-  for (let i = 1; i < ys.length; i++) expect(ys[i].y).toBeGreaterThan(ys[i - 1].y);
+  const ys = await stops(page).evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { y: Math.round(r.y), h: r.height, right: r.right }; }));
+  for (let i = 1; i < ys.length; i++) expect(ys[i].y).toBe(ys[i - 1].y);
   for (const s of ys) { expect(s.h).toBeGreaterThanOrEqual(44); expect(s.right).toBeLessThanOrEqual(390); }
   expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
   if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/home-phone.png' }); }
-  await station(page, 'Billing').click();
+  await openHomeStep(page, 'Billing');
   await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'step');
   await expect(page.locator('#panel-step')).toHaveClass(/active/);
   expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
   await page.evaluate(() => setMobileView('home'));
-  await station(page, 'Panel').click();
+  await openHomeStep(page, 'Panel');
   await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'ptoday');
 });
 
