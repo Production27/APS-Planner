@@ -38,10 +38,10 @@ const CAMS = [
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
-  {tx:20, ty:32, tz:14, dist:615, az:-12, el:20},
-  {tx:178, ty:40,   tz:12,  dist:795, az:-12, el:22},
-  {tx:-15,ty:62,tz:-690,dist:1430,az:-22,el:26},
-  {tx:0,ty:40.78,tz:-6.39,dist:41.5,az:0,el:2.57831}
+  {tx:114, ty:26, tz:18, dist:266, az:-18, el:29},
+  {tx:165, ty:38, tz:10, dist:236, az:-21, el:41},
+  {tx:-235,ty:18,tz:-648,dist:646,az:-21,el:40},
+  {tx:1,ty:40.78,tz:-6.39,dist:31,az:0,el:2.57831}
 ];
 const LIGHTS = [[0,20,0,42],[0,20,0,42],[0,25,-4,44],[40,30,0,270],[175,24,10,290],[0,55,-690,780],[0,25,-4,44]];
 const lightAt = k=>H3.light(...LIGHTS[k]);
@@ -149,6 +149,10 @@ const BUILD = {
   office(){
     // Reuse the drawing, takeoff overlay and proposal textures in the monitor workspace.
     const cv=kit.canvas(1600,900,()=>{}), g=cv.getContext('2d'), tex=kit.tex(cv);
+    // The display faces the camera. Avoid regenerating a mip chain per pen stroke.
+    tex.generateMipmaps=false;
+    tex.minFilter=T.LinearFilter;
+    tex.anisotropy=1;
     const text=(s,x,y,size,ink,weight=600)=>{
       g.fillStyle=ink;g.font=weight+' '+size+'px "Public Sans",Arial,sans-serif';g.fillText(s,x,y,1570-x);
     };
@@ -560,7 +564,9 @@ TR[0]=()=>[
   cue(40,()=>mark(0)),cue(280,()=>mark(1)),cue(1250,()=>mark(4))
 ];
 TR[1]=()=>[
-  tr(0,1820,u=>O.drawOffice(1,1,u),E.lin),
+  // The proposal finishes stamping at .62. Use the whole track for the
+  // signature and stamp instead of holding a still for the last third.
+  tr(0,1820,u=>O.drawOffice(1,1,.65*u),E.lin),
   cue(820,()=>mark(0)),cue(1360,()=>mark(3))
 ];
 TR[2]=function(full){
@@ -617,7 +623,7 @@ TR[3] = function(full){
         else {mo.hide();H3.fade(cab,1);cabGrow(1,0);}
       },E.lin),
       cue(540,()=>mark(0)),
-      tr(1160,1860,u=>{
+      tr(940,2080,u=>{
         const pose=camAt(A,B,u);
         pose.tx=lerp(A.tx,B.tx,u*(.3+.7*u));
         Object.assign(H3.cam,pose);
@@ -634,7 +640,7 @@ TR[3] = function(full){
     out.push(camFlow(0,790,CAMS[3],close));
   }
   out.push(
-    camFlow(a0+2310,1280,close,CAMS[3]),
+    camFlow(a0+2170,1730,close,CAMS[3]),
     cue(a0, ()=>{ c.fresh.quaternion.identity(); O.cab.drawScreen(0); mark(1); }),
     mv(a0, 700, u=>feed(u), E.inOut),
     mv(a0 + 810, 1640, u=>{ if(sawM && sawM.animate) sawM.animate(seg(u,0,.5,E.sine)-seg(u,.59,1,E.sine)); }, E.lin),
@@ -644,7 +650,7 @@ TR[3] = function(full){
       p.copy(c.freshFrom);
       p.x=lerp(c.freshFrom.x,c.freshTo.x,seg(u,0,.46,E.sine));
       p.z=lerp(c.freshFrom.z,c.freshTo.z,seg(u,.38,.77,E.sine));
-      p.y=lerp(c.freshFrom.y,c.freshTo.y,seg(u,.65,1,E.soft));
+      p.y=lerp(c.freshFrom.y,c.freshTo.y,seg(u,.69,1,E.soft));
     },E.lin)
   );
   return out;
@@ -666,11 +672,11 @@ TR[4] = function(full){
     const tIn = O.sawSet.start(O.saw.parts.infeed, -1, 0, 500);
     out.push(
       tr(0, 1, ()=>{ O.frameSet.show(0); startWall(); }),
-      camFlow(0, 3600, CAMS[3], CAMS[4]),
+      camFlow(0, 2680, CAMS[3], CAMS[4]),
       ...O.sawSet.tracks(-1, 0, 500, 600),
       mv(0, 600, u=>{ riseFade(O.cab.group, 0, 30, 1 - u); }, E.in2),
       mv(tIn, 600, u=>riseFade(c.rest, 36.75, 30, 1 - u), E.in2),
-      ...O.frameSet.tracks(1, 350, 900, 600),
+      ...O.frameSet.tracks(1, 1100, 560, 540),
 
       cue(650, ()=>mark(0))
     );
@@ -684,7 +690,9 @@ TR[4] = function(full){
       const turn=seg(u,.42,.78,E.sine);
       const q=b.quaternion.identity().slerp(target.q,turn);
       const p=b.position.copy(from).add(half).lerp(target.p,seg(u,.22,.81,E.sine));
-      const h=lerp(from.y,53+i*9,seg(u,0,.32,E.sine));
+      // On replay the framing bed is already solid. Bring the pair in
+      // above its rollers, never up through the bed from the floor.
+      const h=lerp(full?from.y:45+i*6,53+i*9,seg(u,0,.32,E.sine));
       p.y=lerp(h,target.p.y,seg(u,.70,1,E.sine));
       p.sub(half.clone().applyQuaternion(q));
     });
@@ -696,9 +704,10 @@ TR[4] = function(full){
 };
 
 /* Loading bay, moving truck and job-site unloading. */
-const yardCam={tx:262,ty:56,tz:-50,dist:820,az:-16,el:17};
+const yardCam={tx:242,ty:60,tz:10,dist:464,az:-28,el:24};
+const truckCam={tx:330,ty:82,tz:-640,dist:460,az:-40,el:28};
 const homeLot=V3(-235,47,-670);
-const lotCam={tx:homeLot.x,ty:47,tz:homeLot.z,dist:1000,az:-24,el:32};
+const lotCam={tx:homeLot.x,ty:47,tz:homeLot.z,dist:740,az:-24,el:32};
 const haul=650, stopZ=L.bunkZ-haul, hoistTime=2880, touchdown=.74, unloadTime=hoistTime;
 function loads(){
   const [a,b,c]=O.site.extra;
@@ -823,7 +832,7 @@ function onScreen(u){
   // Keep the house in the same camera-relative orientation throughout the move.
   // Scale with camera distance so the change of scene units never changes its apparent size.
   const {dock,rot,bill}=O.site, a=CAMS[6], head=O.desk.parts.screen;
-  const move=seg(u,0,.68,E.soft),view=camAt(lotCam,a,move);
+  const move=seg(u,0,.68,E.sine),view=camAt(lotCam,a,move);
   Object.assign(H3.cam,view);
   const orientation=c=>new T.Quaternion().setFromEuler(new T.Euler(-c.el*PI/180,c.az*PI/180,0,'YXZ'));
   const face=head.getWorldQuaternion(new T.Quaternion());
@@ -886,18 +895,19 @@ function driveAndUnload(out,start,full){
       }
     }),
     mv(full?rollTime+650:0,full?850:1,u=>{
-      for(const j of s.extra)j.pack.position.y=j.y-(full?40*(1-E.out(u)):0);
-      H3.fade(s.freight,full?E.out(u):1);
+      for(const j of s.extra)j.pack.position.y=j.y-(full?40*(1-E.sine(u)):0);
+      H3.fade(s.freight,full?E.sine(u):1);
     },E.lin),
+    tr(start,355,u=>H3.fade(O.fork.group,1-u)),
+    tr(start+37,411,u=>H3.fade(s.road,u)),
+    tr(start+748,916,u=>H3.fade(s.dock,u)),
     mv(start,1870,u=>{
       if(!u)return;
-      const drive=seg(u,.04,.96,E.sine),travel=haul*drive;
+      const drive=E.sine(u),travel=haul*drive;
       moveTruck(travel);
       for(const j of loads())j.pack.position.set(L.XT,j.y,L.bunkZ+j.z-travel);
       place(O.wallM,bunkFrame());
-      H3.fade(O.fork.group,1-seg(u,0,.19));
-      H3.fade(s.road,seg(u,.02,.24)); H3.fade(s.dock,seg(u,.4,.89));s.house.animate(0);
-      const view=camAt(yardCam,CAMS[5],drive);
+      const view=camAt(yardCam,truckCam,drive);
       view.az-=Math.sin(PI*drive)*13;view.el+=Math.sin(PI*drive)*4;
       Object.assign(H3.cam,view);H3.light(0,55,view.tz,780);
     },E.lin),
@@ -906,6 +916,15 @@ function driveAndUnload(out,start,full){
       if(!u)return;
       s.crane.visible=true;
       s.hoist(L.XT,hookDrop(740*u),stopZ+loads()[0].z,false);
+    },E.lin),
+    // Follow the load across the site, widening as it clears the trailer.
+    tr(start+1870,740+unloadTime,v=>{
+      const u=(v*(740+unloadTime)-740)/unloadTime;
+      const across=seg(u,.26,.61,E.sine);
+      const view=camAt(truckCam,CAMS[5],across);
+      view.ty+=84*seg(u,-.25,.32,E.sine)*(1-seg(u,.54,.81,E.sine));
+      view.dist+=260*seg(u,-.25,.38,E.sine)*(1-seg(u,.49,1,E.sine));
+      Object.assign(H3.cam,view);
     },E.lin),
     mv(start+2610,unloadTime,u=>{if(u)setCargo(u*unloadTime);},E.lin),
     mv(start+2610+hoistTime*touchdown,390,u=>{if(u)unpack(s,u);},E.sine),
@@ -923,7 +942,7 @@ TR[5] = function(full){
   const L0 = liftFor(9 + 1.4 + 1.75), L1 = liftFor(GAP_TOP + DY + 6), L2 = liftFor(GAP_TOP + DY), L3 = L2 - .014;
   // the forklift's whole path as one function of time (ms): approach (forks low, in the gap), lift, drive, lower, back out
   const path = (t, P)=>{
-    let x = lerp(P.xStart, fx0, seg(t, P.in0, P.in1, E.out));
+    let x = lerp(P.xStart, fx0, seg(t, P.in0, P.in1, E.sine));
     x = lerp(x, XT - FO, seg(t, P.dr0, P.dr1, E.inOut));
     x = lerp(x, XT - FO - 190, seg(t, P.bk0, P.bk1, E.inOut));
     let l = lerp(L0, L1, seg(t, P.up0, P.up1, E.inOut));
@@ -944,7 +963,7 @@ TR[5] = function(full){
         Object.assign(H3.cam,view);
       },E.lin),
       ...O.frameSet.tracks(-1, 0, 300, 420),
-      mv(650, 850, u=>riseFade(O.rigH, 0, 40, u), E.out),
+      mv(650, 850, u=>riseFade(O.rigH, 0, 40, u), E.sine),
       mv(0, 4000, u=>{ const t = u*4000;
         // the bunk comes up where the framing line was, as the framing line sinks away
         const r = seg(t, 650, 1200, E.out); if(t < P.up0){ b.group.position.set(X0, -(1 - r)*20, Z); } H3.fade(b.group, r);
@@ -1004,7 +1023,7 @@ TR[6]=function(full){
   const s=O.site,d=O.desk;
   if(!full)return [tr(0,800,u=>invoiceAt(u),E.sine),cue(420,()=>mark(1))];
   const last=s.panels[s.panels.length-1],finish=last.delay+last.duration+220;
-  const liftingView={...lotCam,ty:104,dist:1160,el:26};
+  const liftingView={...lotCam,ty:104,dist:745,el:31};
   return [
     tr(0,1,()=>{
       s.dock.visible=true;H3.fade(s.house.group,1);raiseWalls(s,0);
@@ -1016,8 +1035,8 @@ TR[6]=function(full){
       d.parts.monitor.position.y=d.parts.monitor.userData.y0;d.parts.screen.parent.visible=true;
       O.scr.emissiveMap=O.texA;O.scr.needsUpdate=true; O.scr.emissiveIntensity=.9; O.scrOver.visible=false;
     }),
-    camFlow(0,1250,CAMS[5],liftingView),
-    camFlow(finish-250,470,liftingView,lotCam),
+    camFlow(0,1560,CAMS[5],liftingView),
+    camFlow(1560,finish+220-1560,liftingView,lotCam),
     mv(0,1160,u=>{moveTruck(haul+920*u*u);H3.fade(O.rigH,1-seg(u,.42,.99));H3.fade(s.road,1-seg(u,.45,1));},E.lin),
     mv(0,finish,u=>erect(s,u*finish),E.lin),
     cue(finish-220,()=>mark(0)),
@@ -1034,26 +1053,28 @@ TR[6]=function(full){
 };
 
 /* ---------------- public ---------------- */
+let transition;
 function clearJump(){
-  if(fadeRaf)cancelAnimationFrame(fadeRaf);
-  fadeRaf=0;
-
+  transition?.cancel();
+  transition=null;
 }
-function forward(k, done){ ensure(k); rest(k - 1); lightBoth(k - 1, k); const tracks = TR[k](true); H3.play(tracks, ()=>{ rest(k); if(done) done(); }); }
-function replay(k, done){ ensure(k); rest(k); const tracks = TR[k](false); H3.play(tracks, ()=>{ rest(k); if(done) done(); }); }
+function crossFade(){
+  const gl=H3.renderer.domElement, still=document.createElement('canvas');
+  still.width=gl.width; still.height=gl.height;
+  still.setAttribute('aria-hidden','true');
+  // Capture before yielding because the renderer discards its drawing buffer.
+  H3.render();
+  still.getContext('2d').drawImage(gl,0,0,still.width,still.height);
+  gl.after(still);
+  const fade=transition=still.animate({opacity:[1,0]}, {duration:300,easing:'ease-in-out'});
+  fade.onfinish=fade.oncancel=()=>{ still.remove(); if(transition===fade)transition=null; };
+}
+function forward(k, done){ if(lastRest!==k-1) crossFade(); ensure(k); rest(k - 1); lightBoth(k - 1, k); const tracks = TR[k](true); H3.play(tracks, ()=>{ rest(k); if(done) done(); }); }
+function replay(k, done){ if(lastRest!==k || k===5) crossFade(); ensure(k); rest(k); const tracks = TR[k](false); H3.play(tracks, ()=>{ rest(k); if(done) done(); }); }
 
-/* going back or jumping: a quick cross-fade (0.36 s) between two still pictures */
-let fadeRaf = 0;
-function jump(k, overlay, done){
-  H3.stop(); ensure(k);
-  if(fadeRaf){ cancelAnimationFrame(fadeRaf); fadeRaf = 0; }
-  const gl = H3.renderer.domElement;
-  if(overlay){ H3.render(false); overlay.width = gl.width; overlay.height = gl.height; overlay.getContext('2d').drawImage(gl, 0, 0); overlay.style.opacity = '1'; overlay.hidden = false; }
-  rest(k); H3.render(true);
-  if(!overlay){ if(done) done(); return; }
-  const t0 = performance.now();
-  const step = now=>{ const u = clamp((now - t0)/360, 0, 1); overlay.style.opacity = String(1 - E.sine(u)); if(u < 1) fadeRaf = requestAnimationFrame(step); else { fadeRaf = 0; overlay.hidden = true; if(done) done(); } };
-  fadeRaf = requestAnimationFrame(step);
+function jump(k, done){
+  H3.stop(); rest(k); H3.render(true);
+  if(done) done();
 }
 
 /* triangles and draw calls at a step's rest pose (main pass; shadow pass counted separately) */
@@ -1069,7 +1090,13 @@ function prewarmStep(k){
   const roots = ROOTS(k).filter(Boolean); if(!roots.length) return;
   const r = H3.renderer, saved = [];
   const target=r.getRenderTarget(), shadow=r.shadowMap.needsUpdate;
-  if(!O.warmTarget)O.warmTarget=new T.WebGLRenderTarget(32,18);
+  if(!O.warmTarget){
+    // Three compiles different tone mapping and output conversions for ordinary
+    // render textures. Use its display-target path to warm the canvas programs.
+    O.warmTarget=new T.WebGLRenderTarget(32,18);
+    O.warmTarget.isXRRenderTarget=true;
+    O.warmTarget.texture.colorSpace=r.outputColorSpace;
+  }
   r.setRenderTarget(O.warmTarget);
   // compile shaders, upload textures and geometry: draw the step's objects once into a tiny off-screen target
   // (shadow casting as the object has it when shown, so the shadow pass's shaders are made too)
@@ -1081,29 +1108,37 @@ function prewarmStep(k){
   try{ H3.applyCamera(); H3.updateMatrices();
     // once as they look when solid (objects built ahead of time are faded out, so put their own opacity back for this draw)
     st.forEach(([m])=>{ if(m.userData.o0 != null){ m.opacity = m.userData.o0; m.transparent = !!m.userData.t0; } });
-    r.shadowMap.needsUpdate = false; r.render(H3.scene, H3.camera);
+    r.shadowMap.needsUpdate = true; r.render(H3.scene, H3.camera); H3.shadowDirty=true;
     // and once more half see-through, as they are while fading in and out (the see-through draw is a different shader)
     st.forEach(([m])=>{ m.transparent = true; m.opacity = .5; });
-    r.render(H3.scene, H3.camera); st.forEach(([m, t, o])=>{ m.transparent = t; m.opacity = o; });
+    r.render(H3.scene, H3.camera);
     }
   catch(e){ console.error(e); }
-  finally{ r.setRenderTarget(target); r.shadowMap.needsUpdate=shadow; others.forEach(c=>{ c.visible = true; }); saved.forEach(([x, v, f, c])=>{ x.visible = v; x.frustumCulled = f; x.castShadow = c; }); }
+  finally{ st.forEach(([m, t, o])=>{ m.transparent = t; m.opacity = o; });
+    r.setRenderTarget(target); r.shadowMap.needsUpdate=shadow; others.forEach(c=>{ c.visible = true; }); saved.forEach(([x, v, f, c])=>{ x.visible = v; x.frustumCulled = f; x.castShadow = c; }); }
   if(k === 2 && O.texA) r.initTexture(O.texA);
   if(k <= 1 && O.planTex) O.planTex.forEach(t=>r.initTexture(t));
-  if(k === 2 && O.mini){ try{ const bf = O.mini.bf; r.setRenderTarget(O.mini.rt); bf.animate(1); bf.setHighlight('3E-1', .62); r.render(O.mini.scene, O.mini.cam); bf.setHighlight(null); r.render(O.mini.scene, O.mini.cam); r.setRenderTarget(null); }catch(e){} }
+  if(k === 2 && O.mini && lastRest<2){
+    for(const dim of [0,.62]){
+      miniState(1,dim,0,MTHREE);
+      O.mini.once=true;
+      H3.beforeRender();
+    }
+    miniState(0,0,0,MTOP);
+  }
 }
 function isReady(k){ return !!ready[k] && (k === 0 || !!ready[k - 1]); }
 function makeReady(k){ for(const j of [k - 1, k]){ if(j < 0 || ready[j]) continue; ensure(j); prewarmStep(j); ready[j] = true; } }
 function warm(onEach){
   ready[0] = ready[1] = true; if(O.planTex) O.planTex.forEach(t=>H3.renderer.initTexture(t));
-  const order = [2,3,4,5,6]; let i = 0;
+  const order = [2,3,4,5]; let i = 0;
   let timer, ticket;
   const idle = f=>{ if(window.requestIdleCallback) ticket=requestIdleCallback(f,{timeout:600}); else timer=setTimeout(f,60); };
-  const next = ()=>{ if(i >= order.length) return; if(H3.isPlaying()){ timer=setTimeout(()=>idle(next), 300); return; }
+  const next = ()=>{ if(i >= order.length) return; if(H3.isPlaying()){ timer=setTimeout(()=>idle(next), 55); return; }
     const k = order[i++]; try{ makeReady(k); }catch(e){ console.error(e); } if(onEach) onEach(k);
 
     idle(next); };
-  timer=setTimeout(()=>idle(next), 250);
+  timer=setTimeout(()=>idle(next),250);
   return ()=>{ clearTimeout(timer); if(ticket) cancelIdleCallback(ticket); };
 }
 window.H3S = {clearJump, boot, rest, forward, replay, jump, ensure, ensureAll, info, warm, isReady, makeReady, CAMS, L, O, setMark:f=>{ mark = f; }};

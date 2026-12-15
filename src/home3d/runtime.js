@@ -4,6 +4,7 @@ let scene, cancelWarm, renderer;
 function stop() {
   cancelWarm?.();
   cancelWarm = null;
+  scene?.H3S.clearJump();
   scene?.H3.finishNow();
   scene?.H3.stop();
 }
@@ -52,9 +53,10 @@ function start(canvas, index, mark) {
 function change(index, mode) {
   const { H3, H3S } = scene;
   H3.finishNow();
+  H3S.clearJump();
   const done = () => markRow(-1);
   if (mode === 'forward') H3S.forward(index, done);
   else if (mode === 'replay') H3S.replay(index, done);
-  else H3S.jump(index, null, done);
+  else H3S.jump(index, done);
 }
 window.teamSyncPicture = { start, change, stop };

@@ -130,12 +130,23 @@ H3.play = function(tracks, done){
   H3.shadowDirty = true;
   const total = tracks.reduce((m,t)=>Math.max(m, t.s + t.d), 0);
   if(pending){ cancelAnimationFrame(pending); pending = 0; }
-  const p = playing = {tracks, total, done, t:0, last:0};
+  const p = playing = {tracks, total, done, t:0, last:0, lag:0};
   const log = p.log = {frames:0, maxMs:0, sumMs:0, maxGap:0, total, programs0:H3.renderer.info.programs.length}; H3.playLog = [log];
   const frame = (now)=>{
     if(playing !== p) return;
-    // Smooth a single stall. With sustained slow rendering keep time with the user, not the GPU.
-    if(p.last) p.t += Math.min(now-p.last,p.slow?500:100); if(p.last){ const gap = now - p.last; if(gap > log.maxGap) log.maxGap = gap; (log.gaps = log.gaps || []).push(Math.round(gap)); } p.last = now;
+    if(p.last){
+      const gap = now - p.last;
+      log.maxGap = Math.max(log.maxGap, gap);
+      (log.gaps ||= []).push(Math.round(gap));
+      // Keep the load, camera and cues together after a missed frame.
+      // Recover a short delay gradually. Don't fast-forward through a
+      // whole lift after a long pause, or slow down sustained low fps.
+      const elapsed = gap + p.lag;
+      const advance = p.slow ? Math.min(gap,500) : Math.min(34, elapsed, gap*1.12);
+      p.lag = p.slow ? 0 : Math.min(100,elapsed-advance);
+      p.t += advance;
+    }
+    p.last = now;
     // Drop motion resolution once if several frames miss 30 fps. Rest is always full resolution.
     if(!p.slow && log.gaps?.length>=3 && log.gaps.slice(-3).every(ms=>ms>35))p.slow=true;
     const c0 = performance.now();
