@@ -16,6 +16,7 @@ let root: HTMLElement, canvas: HTMLCanvasElement;
 let steps: Step[], open: (step: Step) => void;
 let current = 0, active = false, ready = false, failed = false;
 let frame = 0, loading = false;
+let pending: Mode | undefined;
 let resize: ResizeObserver, theme: MutationObserver;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const find = (selector: string) => root.querySelector<HTMLElement>(selector)!;
@@ -40,7 +41,11 @@ function start() {
     return;
   }
   try {
-    window.teamSyncPicture.start(canvas, current, mark);
+    // Start at the hand-off's first pose if navigation beat the script download.
+    const mode = reduced() ? undefined : pending;
+    pending = undefined;
+    window.teamSyncPicture.start(canvas, mode === 'forward' ? current - 1 : current, mark);
+    if (mode) window.teamSyncPicture.change(current, mode);
     ready = true;
     root.classList.add('ready');
   } catch {
@@ -50,6 +55,7 @@ function start() {
 }
 
 function leavePicture() {
+  pending = undefined;
   window.teamSyncPicture?.stop();
   ready = false;
   root.classList.remove('ready');
@@ -97,8 +103,8 @@ function paint() {
 }
 
 function go(index: number, mode: Mode = 'jump') {
-  if (!steps[index] || (index === current && mode !== 'replay')) return;
-  if (mode !== 'replay') {
+  if (!steps[index]) return;
+  if (index !== current) {
     const focus = document.activeElement;
     const edge = focus?.matches('.edge') && focus.classList.contains('r') ? '.r' : '.l';
     const nav = find('.stops').contains(focus);
@@ -106,7 +112,11 @@ function go(index: number, mode: Mode = 'jump') {
     paint();
     if (nav) (focus?.matches('.edge') && !find(edge).matches(':disabled') ? find(edge) : find('.on')).focus({ preventScroll: true });
   }
-  if (ready) window.teamSyncPicture!.change(current, reduced() ? 'jump' : mode);
+  // Step 1 has no step before it to change from: it plays its own picture instead.
+  if (reduced()) mode = 'jump';
+  else if (mode === 'forward' && current === 0) mode = 'replay';
+  if (ready) window.teamSyncPicture!.change(current, mode);
+  else pending = mode === 'jump' ? undefined : mode;
 }
 
 function keys(e: KeyboardEvent) {
@@ -117,7 +127,7 @@ function keys(e: KeyboardEvent) {
       Array.from(document.querySelectorAll('dialog[open],.modal-overlay.show,[role="dialog"]')).some(d => d.getClientRects().length)) return;
   if (e.key === 'ArrowRight') go(current + 1, 'forward');
   else if (e.key === 'ArrowLeft') go(current - 1);
-  else if (/^[1-7]$/.test(e.key)) go(Number(e.key) - 1);
+  else if (/^[1-7]$/.test(e.key)) go(Number(e.key) - 1, 'forward');
   else return;
   e.preventDefault();
 }
@@ -132,7 +142,8 @@ function create() {
   root.addEventListener('click', e => {
     const button = (e.target as HTMLElement).closest('button');
     if (!button) return;
-    if (button.matches('.stop')) go(Number(button.dataset.index));
+    // A numbered step plays the job changing into that step (Karl 2026-12-15: a plain switch read as "the animations dont exist").
+    if (button.matches('.stop')) go(Number(button.dataset.index), 'forward');
     else if (button.matches('.r')) go(current + 1, 'forward');
     else if (button.matches('.l')) go(current - 1);
     else if (button.matches('.open')) open(steps[current]);

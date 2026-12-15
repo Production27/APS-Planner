@@ -38,8 +38,8 @@ const CAMS = [
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
-  {tx:108, ty:32, tz:14, dist:347, az:-12, el:20},
-  {tx:178, ty:40,   tz:12,  dist:440, az:-12, el:22},
+  {tx:20, ty:32, tz:14, dist:615, az:-12, el:20},
+  {tx:178, ty:40,   tz:12,  dist:795, az:-12, el:22},
   {tx:-15,ty:62,tz:-690,dist:1430,az:-22,el:26},
   {tx:0,ty:40.78,tz:-6.39,dist:41.5,az:0,el:2.57831}
 ];

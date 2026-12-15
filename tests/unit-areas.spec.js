@@ -570,6 +570,56 @@ async function openHomeStep(page, name) {
   await page.getByRole('button', { name: 'Open ' + name, exact: true }).click();
 }
 
+for (const [width, height] of [[1920, 945], [1536, 730], [1366, 650]]) {
+  test(`home: APS steps and actions fit at ${width}x${height}`, async ({ page }) => {
+    await setup(page, { width, height, mock: APS_MOCK, user: 'karl' });
+    await apsBoard(page);
+    const home = page.locator('#homeGuideBody');
+    for (const [index, count] of [7, 6, 8].entries()) {
+      await stops(page).nth(index).click();
+      await expect(home.locator('.rows li')).toHaveCount(count);
+      await expect(home.locator('.stops')).toBeInViewport({ ratio: 1 });
+      await expect(home.locator('.open')).toBeInViewport({ ratio: 1 });
+      expect(await home.evaluate(el => [el, document.scrollingElement, el.querySelector('.rows')]
+        .map(node => node.scrollHeight - node.clientHeight))).toEqual([0, 0, 0]);
+    }
+  });
+}
+
+test('home: APS numbers animate into a step and Back jumps immediately', async ({ page }) => {
+  await setup(page, { before: () => {
+    window.changes = [];
+    window.teamSyncPicture = { start() {}, stop() {}, change: (...args) => window.changes.push(args) };
+  } });
+  await apsBoard(page);
+  await expect(page.locator('.h3d.ready')).toBeVisible();
+  await stops(page).nth(4).click();
+  await page.locator('.h3d .edge.l').click();
+  await page.keyboard.press('3');
+  await page.keyboard.press('1');
+  expect(await page.evaluate(() => window.changes)).toEqual([[4, 'forward'], [3, 'jump'], [2, 'forward'], [0, 'replay']]);
+});
+
+test('home: APS plays the latest selection when the picture finishes loading', async ({ page }) => {
+  await setup(page);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/dist/home3d.js*', async route => {
+    await gate;
+    await route.fulfill({ contentType: 'application/javascript', body: `
+      window.changes = [];
+      window.teamSyncPicture = {
+        start() {}, stop() {}, change: (...args) => window.changes.push(args)
+      };` });
+  });
+  await apsBoard(page);
+  await stops(page).nth(2).click();
+  await stops(page).nth(4).click();
+  release();
+  await expect(page.locator('.h3d.ready')).toBeVisible();
+  expect(await page.evaluate(() => window.changes)).toEqual([[4, 'forward']]);
+});
+
 test('home: APS guidance uses Board labels, real lines, Copy and keyboard navigation without WebGL', async ({ page }) => {
   await setup(page, { mock: APS_MOCK, user: 'karl' });
   await apsBoard(page);

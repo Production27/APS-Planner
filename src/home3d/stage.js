@@ -84,8 +84,10 @@ H3.resize = function(pr){
 H3.applyCamera = function(w, h, shift){
   w = w || H3.size.w; h = h || H3.size.h; shift = shift == null ? H3.shift : shift;
   const c = H3.cam, cam = H3.camera, asp = w/h;
-  // keep the framing on narrow screens: the poses are made for a 2.3 : 1 picture
-  const k = shift===0 ? Math.max(1,1.53/asp) : asp < 2.3 ? Math.pow(2.3/asp, .78) : 1, d = c.dist*k;
+  // Fit the 2.3:1 composition beside the guide. Leave room below the monitor
+  // and preserve the horizontal field of view when the jobs rail opens.
+  const k = shift===0 ? Math.max(1,1.53/asp) : Math.max(1,2.3/asp), d = c.dist*k;
+  cam.zoom = shift===0 ? 1 : .86;
   const az = c.az*D2R, el = c.el*D2R;
   cam.position.set(c.tx + d*Math.sin(az)*Math.cos(el), c.ty + d*Math.sin(el), c.tz + d*Math.cos(az)*Math.cos(el));
   cam.up.set(0,1,0); cam.lookAt(c.tx, c.ty, c.tz);

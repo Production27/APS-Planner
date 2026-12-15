@@ -39,7 +39,7 @@ function start(canvas, index, mark) {
     scene = fresh;
   }
   const { H3, H3S } = scene;
-  H3.shift = root.clientWidth <= 860 ? 0 : .15;
+  H3.shift = root.clientWidth <= 860 ? 0 : .18;
   H3.theme();
   if (!cancelWarm) {
     // Navigation can outrun the script load. Initialize the office textures first.

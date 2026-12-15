@@ -2325,9 +2325,9 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     --hg-tint: color-mix(in srgb, var(--primary-light) 26%, var(--card));
   }
   /* APS Home, v12 */
-  #homeGuideBody:has(> .h3d) { padding:0; background:var(--stage); --stage:#eceef1; --floor:#dcdee3; --red:var(--primary-light); --on-red:white; --ink:#20242f; --soft:#555d70; --line:#d3d6de; --k:#232733; --k2:#586074; }
+  #homeGuideBody:has(> .h3d) { container-type:size; padding:0; background:var(--stage); --stage:#eceef1; --floor:#dcdee3; --red:var(--primary-light); --on-red:white; --ink:#20242f; --soft:#555d70; --line:#d3d6de; --k:#232733; --k2:#586074; }
   body.dark-mode #homeGuideBody:has(> .h3d) { --hg-accent:color-mix(in srgb,var(--red) 50%,white); --stage:#181b22; --floor:#23262e; --ink:#e7e9f1; --soft:#abb2c3; --line:#343948; --k:#e3e6ef; --k2:#abb2c3; }
-  #homeGuideBody .h3d { max-width:1600px; margin:auto; color:var(--ink); line-height:1.45; overflow-wrap:anywhere; }
+  #homeGuideBody .h3d { color:var(--ink); line-height:1.45; overflow-wrap:anywhere; }
   #homeGuideBody .h3d button { font:inherit; }
   #homeGuideBody .h3d .stop { min-height:44px; }
   #homeGuideBody .h3d .pic { background:linear-gradient(var(--stage) 40%,var(--floor)); }
@@ -2338,8 +2338,8 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   #homeGuideBody .h3d:not(.ready) .again { display:none; }
   @media (prefers-reduced-motion:reduce) { #homeGuideBody .h3d .again { display:none; } }
   body.dark-mode #homeGuideBody .h3d :is(.n,.edge .ar) { color:var(--hg-accent); }
-  #homeGuideBody .h3d .home{display:grid;grid-template-columns:37% 1fr;grid-template-rows:auto 1fr auto;--u:clamp(.86px,100cqw / 1200,1.25px);position:relative}
-  #homeGuideBody .h3d .pic{grid-column:1/-1;grid-row:1/3;position:relative;min-height:45cqw}
+  #homeGuideBody .h3d .home{display:grid;grid-template-columns:37% minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;--u:clamp(.92px,min(100cqw / 1200,100cqh / 625),1.25px);position:relative}
+  #homeGuideBody .h3d .pic{grid-column:1/-1;grid-row:1/3;position:relative}
   #homeGuideBody .h3d .pic canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
 
   #homeGuideBody .h3d .pic::after{content:"";position:absolute;inset:0 auto 0 0;width:46%;pointer-events:none;background:linear-gradient(90deg,var(--stage) 0%,color-mix(in srgb,var(--stage) 96%,transparent) 74%,transparent 100%)}
@@ -2391,6 +2391,29 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   #homeGuideBody .h3d .edge:hover strong{color:var(--red)}
   #homeGuideBody .h3d .edge[disabled]{visibility:hidden}
 
+  /* Desktop reserves the steps row and lets only the checklist shrink. */
+  @container hg (width > 860px) {
+    #homeGuideBody .h3d, #homeGuideBody .h3d .home { height:100%; }
+    #homeGuideBody .h3d .gbody { align-self:stretch; min-height:0; display:flex; flex-direction:column; }
+    #homeGuideBody .h3d ol.rows { overflow-y:auto; }
+    #homeGuideBody .h3d :is(ol.rows li em,.tell small,.cap) { font-size:max(12px,calc(var(--u)*12)); }
+    #homeGuideBody .h3d .track { min-width:0; }
+    #homeGuideBody .h3d .stop { min-width:0; }
+  }
+  @container hg (width > 860px) and (height < 590px) {
+    #homeGuideBody .h3d .ghead { padding-top:14px; }
+    #homeGuideBody .h3d .ghead .n { font-size:94px; }
+    #homeGuideBody .h3d .ghead h2 { font-size:40px; }
+    #homeGuideBody .h3d .ghead :is(p,.by) { margin-top:4px; }
+    #homeGuideBody .h3d .gbody { padding-block:6px; }
+    #homeGuideBody .h3d ol.rows li { padding-block:1.5px; }
+    #homeGuideBody .h3d :is(.acts,.tell) { margin-top:5px; }
+    #homeGuideBody .h3d .stops { padding-block:6px; }
+  }
+  /* Keep the floating sync status clear of On to. */
+  @media (min-width:941px) {
+    body:has(#panel-home.active .h3d) .sync-pill { top:68px; bottom:auto; }
+  }
   /* phone: guidance head, picture, steps, then the list */
   @container hg (max-width:860px){
 
