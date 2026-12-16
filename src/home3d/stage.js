@@ -43,6 +43,7 @@ const PR_REST = ()=>Math.min(DPR(), 2), PR_ANIM = ()=>Math.min(DPR(),1.5,Math.sq
 H3.init = function(canvas, renderer){
   const kit = H3.kit = APS3D.createKit(T);
   const r = H3.renderer = renderer || kit.setupRenderer(canvas, {exposure:1.02});
+  r.info.autoReset = false;
   r.setPixelRatio(PR_REST());
   r.shadowMap.autoUpdate = false; r.shadowMap.needsUpdate = true;
   const scene = H3.scene = new T.Scene();
@@ -104,6 +105,7 @@ let pending = 0;
 H3.beforeRender = null;            // hook: render the computer screen's 3D picture first when it is live
 H3.render = function(rest){
   cancelAnimationFrame(pending); pending = 0; H3.resize(rest === false ? PR_ANIM() : PR_REST()); H3.applyCamera(); H3.updateMatrices();
+  H3.renderer.info.reset();
   if(H3.beforeRender) H3.beforeRender();
   const r = H3.renderer;
   const sh = H3.shadowDirty && !H3.debugNoShadow; if(sh){ r.shadowMap.needsUpdate = true; H3.shadowDirty = false; H3.stats.shadowUpdates++; }

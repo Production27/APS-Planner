@@ -11,7 +11,7 @@
      Deliver    forklift loading, truck travel, four crane lifts
      Billing    erect the building, fold it into the desktop view and reveal the invoice
 
-   window.H3S = { boot(), rest(k), forward(k), replay(k), jump(k), ensure(k), info(k), warm(), isReady(k), makeReady(k) } */
+   window.H3S = { boot(), rest(k), forward(k), replay(k), jump(k), ensure(k), info(k), warm(), isReady(k), request(k) } */
 (function(){
 'use strict';
 const T = window.THREE, H3 = window.H3, E = H3.ease, tr = H3.tr, mv = H3.mv, cue = H3.cue, lerp = H3.lerp, clamp = H3.clamp;
@@ -136,8 +136,6 @@ const BUILD = {
     p.setState({caption:'BUILD PLAN', po:APS3D.plan.po}); const cB = document.createElement('canvas'); cB.width = p.canvas.width; cB.height = p.canvas.height; cB.getContext('2d').drawImage(p.canvas, 0, 0);
     O.planBuildCanvas = cB; p.setState({caption:'BID PLAN', po:''});
     H3.prepFade(p.group);
-    const sm = p.parts.sheet.material; O.planTex = [sm.map, kit.tex(cB)]; O.planTex[1].anisotropy = 16;
-    O.planState = v=>{ const t = O.planTex[v ? 1 : 0]; if(sm.map !== t){ sm.map = t; } };
     O.plan = p; O.takeoff = {mesh:ov, draw, prog:-1, set(v){ if(v !== this.prog){ this.prog = v; draw(v); } }};
     O.planRest = {p:p.group.position.clone(), q:p.group.quaternion.clone()};
   },
@@ -382,7 +380,9 @@ const BUILD = {
     O.wallTable = {p:L.wallTable.clone(), q:new T.Quaternion().setFromEuler(new T.Euler(PI/2, 0, 0))};
   },
   bunk(){
-    const b = M['bunk'](T, kit, {layers:4, bunk:2, sheathing:false}); b.group.rotation.y = -PI/2; b.group.position.copy(L.bunk0); scene.add(b.group); optimize('bunk', b.group, ()=>H3.mergeStatic(b.group, new Set([b.parts.layers[2], b.parts.layers[3], b.parts.straps, b.parts.tag].filter(Boolean)))); H3.prepFade(b.group); O.bunk = b;
+    const b = M['bunk'](T, kit, {layers:4, bunk:2, sheathing:false}); b.group.rotation.y = -PI/2; b.group.position.copy(L.bunk0); scene.add(b.group); optimize('bunk', b.group, ()=>H3.mergeStatic(b.group, new Set([b.parts.layers[2], b.parts.layers[3], b.parts.straps, b.parts.tag].filter(Boolean))));
+    if(!RAW) H3.mergeStatic(b.parts.straps);
+    H3.prepFade(b.group); O.bunk = b;
     O.bunkHolder = b.parts.layers[2].children[0];
   },
   fork(){ const f = H3.shop('forklift',{}); scene.add(f.group);
@@ -410,8 +410,9 @@ const BUILD = {
     for(const dx of [-40, 0, 40]) for(const dz of [-70, -30, 0, 30, 70]){ ray.set(V3(L.XT + dx, 400, L.bunkZ + dz), V3(0, -1, 0)); const hit = ray.intersectObject(r.group, true)[0]; if(hit) top = Math.max(top, hit.point.y); }
     O.deckY = top > 0 ? top : p.y; O.deckNominal = p.y;
   },
-  site(){
-    const root=new T.Group();scene.add(root);
+  *site(){
+    // Assemble off scene so navigation can interrupt between loads.
+    const root=new T.Group();
     const group=parent=>kit.group(parent,0,0,0);
     const paint=hex=>kit.paint(hex,{roughness:.59,metalness:.08});
     const iron=paint('#383e47'),steel=paint('#757e89'),white=paint('#f7f7f5');
@@ -437,6 +438,7 @@ const BUILD = {
       partition('3I-2',120),
       {id:'3E-11',length:108,openings:[windowAt(18,60.25,36.25)],endStuds:[2,1]}
     ]);
+    yield;
     load(3,151,40,[
       {id:'3E-3',length:138,openings:[windowAt(32,72.25,60.25)]},
       {id:'3E-6',length:132,openings:[windowAt(48,48.25)]},
@@ -444,6 +446,7 @@ const BUILD = {
       partition('3I-5',118),
       {id:'3E-7',length:114.5,openings:[windowAt(48,36.25)]}
     ]);
+    yield;
     load(4,-288,60,[
       {id:'3E-4',length:110,openings:[windowAt(34,36.25)]},
       partition('3I-4',106,52),
@@ -451,6 +454,7 @@ const BUILD = {
     ]);
     // Only the four falls and lower block enter the shot. Place the load
     // eye inside the forged bend, independent of the block height.
+    yield;
     const crane=group(root), loops=group(crane);
     const {group:blockGroup,parts:{hook,falls},units,seat}=M['hup-40-30'](T,kit,{hookOnly:true});
     crane.add(blockGroup);
@@ -496,8 +500,10 @@ const BUILD = {
     block(road,167,.45,2120,330,.125,-415,paint('#adb2b8'));
     for(const s of [-1,1])for(let j=0;j<21;j++)block(road,2,.1,48,330+s*75,.46,535-98*j,white);
     H3.mergeStatic(road);
+    yield;
     const house=M['building-frame'](T,kit,{base:'deck'});
     const dock=group(root),rot=group(dock);rot.add(house.group);house.group.position.y=-47;
+    yield;
     const invoice=M['job-site'](T,kit,{homeView:true}).parts.invoice;
     let paper;
     invoice.traverse(o=>{if(o.geometry?.type==='PlaneGeometry'&&o.material.map)paper=o.material.map;});
@@ -509,6 +515,7 @@ const BUILD = {
     });
     const bill=new T.Mesh(new T.PlaneGeometry(9.17,11.37),new T.MeshBasicMaterial({map:kit.tex(inv),transparent:true,toneMapped:false,depthWrite:false}));
     bill.renderOrder=12;root.add(bill);
+    scene.add(root);
     H3.prepFade(root);
     O.site={group:root,extra,freight,crane,hook,loops,road,hoist,wallHook,sling,house,dock,rot,bill};
     O.site.panels=planStacks(O.site);
@@ -521,9 +528,19 @@ const BUILD = {
 
 };
 const NEED = [['desk','plan','proposal','office'], ['desk','plan','proposal','office'], ['desk','plan','proposal','mini','screenA'], ['saw','morph'], ['frame','wall'], ['bunk','fork','rig','wall','site'], ['site','wall']];
-function ensure(k){ if(k===3||k===6)ensure(2); (NEED[k] || []).forEach(n=>{ if(!O['_'+n]){ O['_'+n] = true; const before = new Set(scene.children); BUILD[n]();
+function* build(n){
+  if(O['_'+n]) return;
+  const before = new Set(scene.children);
+  const parts=BUILD[n]();
+  if(parts) yield* parts;
   // anything built ahead of time stays hidden until its step shows it (rest() decides what is seen)
-  scene.children.forEach(c=>{ if(!before.has(c) && !c.isLight) H3.fade(c, 0); }); } }); }
+  scene.children.forEach(c=>{ if(!before.has(c) && !c.isLight) H3.fade(c, 0); });
+  O['_'+n] = true;
+}
+function ensure(k){
+  if(k===3||k===6) ensure(2);
+  for(const n of NEED[k]) for(const _ of build(n)) { /* synchronous rest */ }
+}
 function ensureAll(){ for(let k=0;k<7;k++) ensure(k); }
 const ROOTS = k=>[[O.desk&&O.desk.group, O.plan&&O.plan.group, O.prop&&O.prop.group], [O.desk&&O.desk.group, O.plan&&O.plan.group, O.prop&&O.prop.group], [O.desk&&O.desk.group],
   [O.saw&&O.saw.group, O.cab&&O.cab.group, O.cut&&O.cut.group, O.morph&&O.morph.group], [O.frame&&O.frame.group, O.wall&&O.wall.group], [O.bunk&&O.bunk.group, O.fork&&O.fork.group, O.rigH, O.wallM,O.site&&O.site.group], [O.site&&O.site.group,O.wallM]][k] || [];
@@ -587,7 +604,7 @@ function rest(k){
       });
     } }
   if(O.rig){ const on = k === 5; show(O.rigH, on); O.rigH.position.copy(O.rigH.userData.p0); }
-  if(O.bunk){ const on = k === 5; show(O.bunk.group, on); O.bunk.group.position.set(L.XT, O.deckY, L.bunkZ); bunkSet(1); }
+  if(O.bunk && O.rig){ const on = k === 5; show(O.bunk.group, on); O.bunk.group.position.set(L.XT, O.deckY, L.bunkZ); bunkSet(1); }
   if(O.fork){ const on = k === 5; show(O.fork.group, on); O.fork.group.position.set(L.XT - O.FO - 190, 0, L.bunkZ); O.fork.pose({lift:0,roll:0}); }
   if(O.site)siteRest(k);
   Object.assign(H3.cam, CAMS[k]); lightAt(k);
@@ -618,12 +635,13 @@ TR[1]=()=>{
 };
 TR[2]=function(full){
   const m=O.mini;
+  let preview=false;
   return [
     tr(0,820,u=>{
       O.drawOffice(1,1,1,u);
       O.scrOver.visible=u>.9;
       O.scrOver.material.opacity=seg(u,.90,1);
-      miniState(0,0,0,MTOP);m.once=true;
+      if(O.scrOver.visible && !preview){ miniState(0,0,0,MTOP); m.once=preview=true; }
       if(u===1)O.scr.emissiveMap=O.texA;
     },E.sine),
     tr(820,2400,u=>{
@@ -1158,9 +1176,9 @@ function info(k){ rest(k); H3.shadowDirty = false; H3.render(true); const r = H3
 
 function boot(onMark){ kit = H3.kit; M = APS3D.models; scene = H3.scene; if(onMark) mark = onMark; }
 
-/* build, compile and upload each step ahead of time, a step per idle slice after the first picture is up */
-const ready = {0:false};
-function prewarmStep(k){
+/* Pause between assemblies, uploads and passes after the first picture. */
+const ready = {0:true,1:true};
+function prewarmStep(k, faded, compileOnly=false){
   const roots = ROOTS(k).filter(Boolean); if(!roots.length) return;
   const r = H3.renderer, saved = [];
   const target=r.getRenderTarget(), shadow=r.shadowMap.needsUpdate;
@@ -1180,19 +1198,61 @@ function prewarmStep(k){
   const mats = new Set(); roots.forEach(o=>o.traverse(x=>{ if(x.material) (Array.isArray(x.material) ? x.material : [x.material]).forEach(m=>mats.add(m)); }));
   const st = [...mats].map(m=>[m, m.transparent, m.opacity]);
   try{ H3.applyCamera(); H3.updateMatrices();
-    // once as they look when solid (objects built ahead of time are faded out, so put their own opacity back for this draw)
-    st.forEach(([m])=>{ if(m.userData.o0 != null){ m.opacity = m.userData.o0; m.transparent = !!m.userData.t0; } });
-    r.shadowMap.needsUpdate = true; r.render(H3.scene, H3.camera); H3.shadowDirty=true;
-    // and once more half see-through, as they are while fading in and out (the see-through draw is a different shader)
-    st.forEach(([m])=>{ m.transparent = true; m.opacity = .5; });
-    r.render(H3.scene, H3.camera);
+    for(const [m] of st){
+      if(faded){ m.transparent=true; m.opacity=.5; }
+      else if(m.userData.o0!=null){ m.opacity=m.userData.o0; m.transparent=!!m.userData.t0; }
     }
-  catch(e){ console.error(e); }
+    if(compileOnly){
+      // Compile only these models, using the real scene's lights and fog.
+      // The temporary group traverses them without changing their parents.
+      const batch=new T.Group();
+      batch.children=roots;
+      r.compile(batch,H3.camera,H3.scene);
+      return;
+    }
+    r.shadowMap.needsUpdate=!faded;
+    H3.shadowDirty=true;
+    r.render(H3.scene,H3.camera);
+  }
   finally{ st.forEach(([m, t, o])=>{ m.transparent = t; m.opacity = o; });
     r.setRenderTarget(target); r.shadowMap.needsUpdate=shadow; others.forEach(c=>{ c.visible = true; }); saved.forEach(([x, v, f, c])=>{ x.visible = v; x.frustumCulled = f; x.castShadow = c; }); }
-  if(k === 2 && O.texA) r.initTexture(O.texA);
-  if(k <= 1 && O.planTex) O.planTex.forEach(t=>r.initTexture(t));
-  if(k === 2 && O.mini && lastRest<2){
+}
+const jobs = new Map();
+function* prepare(j){
+  // A forward jump poses the previous step too. Panel still uses Cut's
+  // boards, and Cut's monitor needs Design. Keep one iterator per step.
+  for(let i=Math.max(2,j-1);i<=j;i++){
+    if(i===3) for(const n of NEED[2]) if(!O['_'+n]){ yield* build(n); yield; }
+    for(const n of NEED[i]) if(!O['_'+n]){ yield* build(n); yield; }
+  }
+  // Upload large maps outside the first draw. Never yield with a modified
+  // scene, render target or shadow state.
+  const maps=new Set();
+  for(const root of ROOTS(j)) root?.traverse(o=>{
+    for(const m of [o.material].flat()) if(m) for(const t of Object.values(m)){
+      if(t?.isTexture && !t.isRenderTargetTexture && t.image?.width>=256) maps.add(t);
+    }
+  });
+  if(j===2) maps.add(O.texA);
+  let start=performance.now();
+  for(const t of maps){
+    H3.renderer.initTexture(t);
+    if(performance.now()-start>6){ yield; start=performance.now(); }
+  }
+  const r=H3.renderer;
+  for(const faded of [false,true]){
+    // Keep the transparent draw on the ordinary render path. Compiling it
+    // separately changes the shader Three retains for later fades.
+    if(!faded && r.extensions.has('KHR_parallel_shader_compile')){
+      prewarmStep(j,faded,true);
+      // r160 compileAsync polls the same programs with uncancellable timers.
+      // Keep polling in this job so leaving Home suspends it safely.
+      while(r.info.programs.some(p=>!p.isReady())) yield;
+    }
+    prewarmStep(j,faded);
+    yield;
+  }
+  if(j===2 && lastRest<2){
     for(const dim of [0,.62]){
       miniState(1,dim,0,MTHREE);
       O.mini.once=true;
@@ -1200,20 +1260,57 @@ function prewarmStep(k){
     }
     miniState(0,0,0,MTOP);
   }
+  // Submission can run seconds ahead of software rendering. Poll without
+  // blocking input or starting the timeline behind queued GPU work.
+  const gl=H3.renderer.getContext();
+  if(gl.fenceSync){
+    const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+    if(sync){
+      gl.flush();
+      try{
+        while(gl.clientWaitSync(sync,0,0)===gl.TIMEOUT_EXPIRED) yield;
+      } finally { gl.deleteSync(sync); }
+    }
+  }
+  ready[j]=true;
 }
-function isReady(k){ return !!ready[k] && (k === 0 || !!ready[k - 1]); }
-function makeReady(k){ for(const j of [k - 1, k]){ if(j < 0 || ready[j]) continue; ensure(j); prewarmStep(j); ready[j] = true; } }
-function warm(onEach){
-  ready[0] = ready[1] = true; if(O.planTex) O.planTex.forEach(t=>H3.renderer.initTexture(t));
-  const order = [2,3,4,5]; let i = 0;
-  let timer, ticket;
-  const idle = f=>{ if(window.requestIdleCallback) ticket=requestIdleCallback(f,{timeout:600}); else timer=setTimeout(f,60); };
-  const next = ()=>{ if(i >= order.length) return; if(H3.isPlaying()){ timer=setTimeout(()=>idle(next), 55); return; }
-    const k = order[i++]; try{ makeReady(k); }catch(e){ console.error(e); } if(onEach) onEach(k);
-
-    idle(next); };
-  timer=setTimeout(()=>idle(next),250);
-  return ()=>{ clearTimeout(timer); if(ticket) cancelIdleCallback(ticket); };
+// Billing shares Deliver's site and Design's monitor.
+function pendingStep(k){
+  const last=Math.min(k,5);
+  return [last-1,last].find(j=>j>=0 && !ready[j]);
 }
-window.H3S = {clearJump, boot, rest, forward, replay, jump, ensure, ensureAll, info, warm, isReady, makeReady, CAMS, L, O, setMark:f=>{ mark = f; }};
+function isReady(k){ return pendingStep(k)==null; }
+function disposeJobs(){ for(const job of jobs.values()) job.return(); jobs.clear(); }
+let requested, wake;
+function request(k,run){
+  requested=null;
+  if(isReady(k)) run();
+  else { requested={k,run}; wake(); }
+}
+function warm(){
+  let timer,ticket;
+  function cancel(){ clearTimeout(timer); if(ticket) cancelIdleCallback(ticket); ticket=0; }
+  wake=()=>{ cancel(); timer=setTimeout(next,0); };
+  function next(deadline){
+    ticket=0;
+    const k=requested ? pendingStep(requested.k) : [2,3,4,5].find(j=>!ready[j]);
+    if(k==null) return;
+    if(H3.isPlaying()){ timer=setTimeout(next,60); return; }
+    if(!requested && deadline && !deadline.didTimeout && deadline.timeRemaining()<5){
+      timer=setTimeout(next,30); return;
+    }
+    if(!jobs.has(k)) jobs.set(k,prepare(k));
+    if(jobs.get(k).next().done) jobs.delete(k);
+    if(requested && isReady(requested.k)){
+      const {run}=requested;
+      requested=null;
+      run();
+    }
+    if(requested || !window.requestIdleCallback) timer=setTimeout(next,0);
+    else ticket=requestIdleCallback(next,{timeout:600});
+  }
+  timer=setTimeout(next,250);
+  return ()=>{ cancel(); requested=null; };
+}
+window.H3S = {clearJump, boot, rest, forward, replay, jump, ensure, ensureAll, info, warm, disposeJobs, isReady, request, CAMS, L, O, setMark:f=>{ mark = f; }};
 })();

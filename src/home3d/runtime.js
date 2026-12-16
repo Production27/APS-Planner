@@ -9,6 +9,7 @@ function stop() {
   scene?.H3.stop();
 }
 function discard({ H3, H3S }) {
+  H3S.disposeJobs();
   const resources = new Set([H3.kit.environment, H3S.O.warmTarget, H3S.O.mini?.rt]);
   for (const root of [H3.scene, H3S.O.mini?.scene]) root?.traverse(o => {
     resources.add(o.geometry);
@@ -45,9 +46,10 @@ function start(canvas, index, mark) {
   if (!cancelWarm) {
     // Navigation can outrun the script load. Initialize the office textures first.
     H3S.ensure(0);
-    H3S.rest(index);
+    H3S.rest(H3S.isReady(index) ? index : 0);
     H3.render();
     cancelWarm = H3S.warm();
+    if (!H3S.isReady(index)) change(index, 'jump');
   }
 }
 function change(index, mode) {
@@ -55,8 +57,10 @@ function change(index, mode) {
   H3.finishNow();
   H3S.clearJump();
   const done = () => markRow(-1);
-  if (mode === 'forward') H3S.forward(index, done);
-  else if (mode === 'replay') H3S.replay(index, done);
-  else H3S.jump(index, done);
+  H3S.request(index, () => {
+    if (mode === 'forward') H3S.forward(index, done);
+    else if (mode === 'replay') H3S.replay(index, done);
+    else H3S.jump(index, done);
+  });
 }
 window.teamSyncPicture = { start, change, stop };

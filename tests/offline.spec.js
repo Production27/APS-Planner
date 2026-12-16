@@ -65,3 +65,31 @@ test('offline: after one visit the app opens with no connection and shows the sa
   if (process.env.OFFLINE_SHOT) await page.screenshot({ path: process.env.OFFLINE_SHOT });
   await context.setOffline(false);
 });
+
+test('offline: a saved Home hash skips refresh and replaces only older Home entries', async ({ page }) => {
+  await page.goto(base + 'sw.js');
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+    }
+  });
+  const hash = require('crypto').createHash('sha256').update(fs.readFileSync('dist/home3d.js')).digest('hex').slice(0, 20);
+  expect(fs.readFileSync('dist/app.bundle.js', 'utf8').includes('home3d.js?v=' + hash)).toBe(true);
+  const result = await page.evaluate(async hash => {
+    const cache = await caches.open('teamsync-app-v1');
+    const home = '/dist/home3d.js?v=';
+    const app = '/dist/app.bundle.js?v=old';
+    for (const url of [home + 'one', home + 'two', app]) await cache.put(url, new Response('old'));
+    await (await fetch(home + hash)).text();
+    await cache.put(home + hash, new Response('saved'));
+    const hit = await (await fetch(home + hash)).text();
+    const keys = (await cache.keys()).map(k => new URL(k.url));
+    return {
+      hit, home: keys.filter(k => k.pathname === '/dist/home3d.js').map(k => k.search),
+      app: !!(await cache.match(app))
+    };
+  }, hash);
+  expect(result).toEqual({ hit: 'saved', home: ['?v=' + hash], app: true });
+});

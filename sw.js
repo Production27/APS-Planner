@@ -49,17 +49,20 @@ async function pageFirstFromNetwork(request) {
 async function savedFirst(request, url) {
   const cache = await caches.open(CACHE);
   const saved = await cache.match(request);
+  const home = url.pathname.endsWith('/dist/home3d.js');
+  // Home's build hash stays the same across unrelated app deployments.
+  if (saved && home && /^\?v=[a-f0-9]{20}$/.test(url.search)) return saved;
   const refresh = fetch(request).then(async (res) => {
     if (res.ok || res.type === 'opaque') {
-      // Keep only the newest app bundle: drop the other ?v= copies.
-      if (url.pathname.endsWith('/dist/app.bundle.js')) {
+      // A failed write must leave the last offline copy intact.
+      await cache.put(request, res.clone());
+      if (home || url.pathname.endsWith('/dist/app.bundle.js')) {
         const keys = await cache.keys();
         await Promise.all(keys.filter((k) => {
           const u = new URL(k.url);
-          return u.pathname === url.pathname && u.search !== url.search;
+          return u.origin === url.origin && u.pathname === url.pathname && u.search !== url.search;
         }).map((k) => cache.delete(k)));
       }
-      await cache.put(request, res.clone());
     }
     return res;
   });

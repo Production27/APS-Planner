@@ -97,17 +97,28 @@ H3.mergeStatic = function(root, keep){
   function add(o){
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     if(mats.some(m=>!m || m.isShaderMaterial || m.onBeforeCompile !== T.Material.prototype.onBeforeCompile)) return;
-    let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    // Preserve shared vertices for whole, single-material meshes. Keep the
+    // expanded path for material ranges and per-face normal generation.
+    const indexed = o.geometry.index && o.geometry.attributes.normal && !Array.isArray(o.material);
+    const g = o.geometry.index && !indexed ? o.geometry.toNonIndexed() : o.geometry.clone();
     m4.multiplyMatrices(inv, o.matrixWorld); g.applyMatrix4(m4);
     if(!g.attributes.normal) g.computeVertexNormals();
     const n = g.attributes.position.count, flip = m4.determinant() < 0;
     const groups = Array.isArray(o.material) && g.groups.length ? g.groups : [{start:0, count:n, materialIndex:0}];
     groups.forEach(gr=>{ const mat = mats[gr.materialIndex || 0]; if(!mat) return;
       const col = !!mat.vertexColors, key = sig(mat)+'|'+o.castShadow+'|'+o.receiveShadow+'|'+o.renderOrder+'|'+col;
-      let b = buckets.get(key); if(!b){ b = {mat, cast:o.castShadow, recv:o.receiveShadow, ro:o.renderOrder, col, pos:[], nor:[], uv:[], c:[]}; buckets.set(key, b); }
+      let b = buckets.get(key); if(!b){ b = {mat, cast:o.castShadow, recv:o.receiveShadow, ro:o.renderOrder, col, vertices:0, indices:[], indexed:false, pos:[], nor:[], uv:[], c:[]}; buckets.set(key, b); }
       const P = g.attributes.position.array, N = attr(g, 'normal', n, 3), U = attr(g, 'uv', n, 2, 0), C = col ? attr(g, 'color', n, 3, 1) : null;
       const s = gr.start, e = Math.min(n, gr.start + gr.count);
-      const take = (arr, size)=>{ const out = arr.slice(s*size, e*size); if(flip){ for(let t=0;t<out.length;t+=3*size){ for(let k=0;k<size;k++){ const a = out[t+size+k]; out[t+size+k] = out[t+2*size+k]; out[t+2*size+k] = a; } } } return out; };
+      const offset = b.vertices;
+      b.vertices += e-s;
+      const count = indexed ? g.index.count : e-s;
+      b.indexed ||= !!indexed || flip;
+      for(let i=0;i<count;i++){
+        const j = flip && i%3 ? i + (i%3===1 ? 1 : -1) : i;
+        b.indices.push(offset + (indexed ? g.index.getX(j) : j));
+      }
+      const take = (arr,size)=>arr.slice(s*size,e*size);
       b.pos.push(take(P,3)); b.nor.push(take(N,3)); b.uv.push(take(U,2)); if(C) b.c.push(take(C,3)); });
     g.dispose(); gone.push(o);
   }
@@ -116,6 +127,7 @@ H3.mergeStatic = function(root, keep){
   const cat = a=>{ let n = 0; a.forEach(x=>n += x.length); const out = new Float32Array(n); let i = 0; a.forEach(x=>{ out.set(x, i); i += x.length; }); return out; };
   buckets.forEach(b=>{ const q = new T.BufferGeometry(); q.setAttribute('position', new T.BufferAttribute(cat(b.pos), 3)); q.setAttribute('normal', new T.BufferAttribute(cat(b.nor), 3)); q.setAttribute('uv', new T.BufferAttribute(cat(b.uv), 2));
     if(b.col) q.setAttribute('color', new T.BufferAttribute(cat(b.c), 3));
+    if(b.indexed) q.setIndex(b.indices);
     q.computeBoundingSphere(); q.computeBoundingBox();
     const m = new T.Mesh(q, b.mat); m.castShadow = b.cast; m.receiveShadow = b.recv; m.renderOrder = b.ro; m.matrixAutoUpdate = false; m.updateMatrix(); root.add(m); });
   // groups that only hold merged (static) things no longer need their matrices recomputed every frame

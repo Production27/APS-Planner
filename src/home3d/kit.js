@@ -137,7 +137,9 @@ APS3D.createKit = function(T){
       generateSideWallUV:(g,v,a,b,c,d)=>[a,b,c,d].map(i=>{ const x=v[i*3], y=v[i*3+1], z=v[i*3+2]; return new T.Vector2((x+BW/2)/BW*.92+(y>0?0:.04)+.02, z/TEXL); }) };
     const g=new T.ExtrudeGeometry(kit.rshape(BW,BT,.22),{depth:len,bevelEnabled:false,curveSegments:3,UVGenerator:uvg}); g.rotateY(Math.PI/2);
     const t=kit.woodTex(); t.offset.y=opts.vOffset==null?rnd():opts.vOffset; const m=new T.MeshStandardMaterial({map:t,roughness:.78,metalness:0});
-    const o=new T.Mesh(g,[kit.mat.woodEnd,m]); o.castShadow=o.receiveShadow=true; o.userData={len:len,w:BW,t:BT,tex:t}; return o; };
+    // Object3D.clone JSON-serializes userData. Keep the canvas texture on
+    // the material only, so cloning a wall never encodes a PNG per board.
+    const o=new T.Mesh(g,[kit.mat.woodEnd,m]); o.castShadow=o.receiveShadow=true; o.userData={len:len,w:BW,t:BT}; return o; };
 
   /* ---------- room pieces ---------- */
   kit.ribbedWall = (width,height)=>{ const pitch=9, half=width/2, H=height, pts=[]; for(let x=-half;x<half;x+=pitch){ pts.push([x,0],[x+6.6,0],[x+7.2,.8],[x+8.4,.8],[x+9,0]); }
@@ -152,7 +154,10 @@ APS3D.createKit = function(T){
   kit.envMap = (renderer)=>{ const es=new T.Scene(); es.add(new T.Mesh(new T.BoxGeometry(400,240,400),new T.MeshBasicMaterial({color:0xc4c7cc,side:T.BackSide})));
     const pan=(w,h,c,x,y,z,rx,ry)=>{ const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:new T.Color(c,c,c),side:T.DoubleSide})); m.position.set(x,y,z); m.rotation.set(rx,ry,0); es.add(m); };
     pan(260,160,7,0,118,0,Math.PI/2,0); pan(120,160,5,-198,20,40,0,Math.PI/2); pan(160,90,2.2,198,30,0,0,Math.PI/2); pan(380,80,1.6,0,-60,198,0,0); pan(400,400,.9,0,-118,0,Math.PI/2,0);
-    const pm=new T.PMREMGenerator(renderer); kit.environment=pm.fromScene(es,.03); pm.dispose(); return kit.environment.texture; };
+    const pm=new T.PMREMGenerator(renderer); kit.environment=pm.fromScene(es,.03); pm.dispose();
+    // Only the filtered reflection target survives the studio bake.
+    es.children.forEach(mesh=>{ mesh.geometry.dispose(); mesh.material.dispose(); });
+    return kit.environment.texture; };
   kit.lightRig = (scene,opts)=>{ opts=opts||{};
     const hemi=new T.HemisphereLight(0xffffff,0x9a9ca4,.55); const key=new T.DirectionalLight(0xfff6ea,2.7); const fill=new T.DirectionalLight(0xdfe6f2,.5);
     key.castShadow=true; key.shadow.mapSize.set(2048,2048); key.shadow.bias=-.0004; key.shadow.normalBias=.35; key.shadow.radius=5;

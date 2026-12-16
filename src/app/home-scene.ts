@@ -2,6 +2,8 @@ import { escapeHtml as html } from '../utils/html';
 import { KINDS, firstName, ownerOf, linesOf, type Step } from './steps';
 import { wordsOf, copy } from './step-home';
 
+declare const HOME3D_HASH: string;
+
 type Mode = 'jump' | 'forward' | 'replay';
 interface Picture {
   start(canvas: HTMLCanvasElement, index: number, mark: (row: number) => void): void;
@@ -27,10 +29,10 @@ function mark(row: number) {
 }
 
 function start() {
-  if (!visible() || failed || loading) return;
+  if (!visible() || failed || loading || !canvas.clientWidth || !canvas.clientHeight) return;
   if (!window.teamSyncPicture) {
     const script = document.createElement('script');
-    script.src = 'dist/home3d.js?v=' + encodeURIComponent(APP_VERSION);
+    script.src = 'dist/home3d.js?v=' + HOME3D_HASH;
     loading = true;
     script.onload = script.onerror = () => {
       loading = false;
