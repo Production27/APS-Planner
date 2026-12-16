@@ -105,6 +105,16 @@ F.instanced = function(T, kit, list, o){ o = o || {}; const g = new T.Group();
     for(let i=0;i<uv.count;i++){ const f = Math.floor(i/4), x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i); const along = axis==='x'?x:axis==='y'?y:z; let across;
       if(axis==='x') across = (f===2||f===3) ? z : y; else if(axis==='y') across = (f===0||f===1) ? z : x; else across = (f===0||f===1) ? y : x;
       const endFace = (axis==='x'&&f<2) || (axis==='y'&&(f===2||f===3)) || (axis==='z'&&f>=4); if(!endFace) uv.setXY(i, (across+.5)*.5+.25, (along+.5)); }
+    if(o.groupFaces){
+      // BoxGeometry stores opposing faces in pairs. Draw both ends together,
+      // then all four long faces, keeping their original grain coordinates.
+      const indices = Array.from(geo.index.array);
+      const ends = indices.splice(['x','y','z'].indexOf(axis)*12,12);
+      geo.setIndex(ends.concat(indices));
+      geo.clearGroups();
+      geo.addGroup(0,12,0);
+      geo.addGroup(12,24,1);
+    }
     return geo; };
   const side = new T.MeshStandardMaterial({map:wtex, roughness:.8, metalness:0, color:o.color||'#ffffff', transparent:o.opacity!=null&&o.opacity<1, opacity:o.opacity==null?1:o.opacity});
   // grain at real scale on every instance: stretch v by the board's own length (its longest side), shift per board
@@ -116,7 +126,7 @@ F.instanced = function(T, kit, list, o){ o = o || {}; const g = new T.Group();
   const end = kit.mat.woodEnd.clone(); if(o.color) end.color.set(o.color); if(o.opacity!=null&&o.opacity<1){ end.transparent = true; end.opacity = o.opacity; }
   const mats = {x:[end,end,side,side,side,side], y:[side,side,end,end,side,side], z:[side,side,side,side,end,end]};
   const m4 = new T.Matrix4(), col = new T.Color(), base = new T.Color(1,1,1), red = new T.Color(o.redColor || kit.red);
-  ['x','y','z'].forEach(ax=>{ const ps = list.filter(p=>(p.axis||'x')===ax); if(!ps.length) return; const im = new T.InstancedMesh(mk(ax), mats[ax], ps.length);
+  ['x','y','z'].forEach(ax=>{ const ps = list.filter(p=>(p.axis||'x')===ax); if(!ps.length) return; const im = new T.InstancedMesh(mk(ax), o.groupFaces ? [end,side] : mats[ax], ps.length);
     ps.forEach((p,i)=>{ m4.makeScale(p.x1-p.x0, p.y1-p.y0, p.z1-p.z0); m4.setPosition((p.x0+p.x1)/2, (p.y0+p.y1)/2, (p.z0+p.z1)/2); im.setMatrixAt(i, m4);
       const v = .86 + ((i*37)%15)/107; const isRed = p.red && o.red!==false; col.copy(isRed ? red : base).multiplyScalar(isRed ? 1 : v); if(p.color) col.set(p.color); im.setColorAt(i, col); });
     const bb = new T.Box3(); ps.forEach(p=>{ bb.expandByPoint(new T.Vector3(p.x0,p.y0,p.z0)); bb.expandByPoint(new T.Vector3(p.x1,p.y1,p.z1)); }); im.geometry.computeBoundingBox = function(){ this.boundingBox = bb.clone(); }; im.geometry.boundingBox = bb.clone(); im.frustumCulled = false;

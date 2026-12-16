@@ -398,29 +398,33 @@ const BUILD = {
     const freight=group(root);
     const extra=[];
     // The lower deck has 453 level inches. Leave room for the 156-inch centre package.
-    for(const [i,len,z,y] of [[1,140,-151,40],[3,140,151,40],[4,110,-288,60]]){
-      const pack=group(freight); extra.push({pack,z,y});
-      const wood=paint('#dabb89');
-      for(const dz of [-len*.32,len*.32]){
-        block(pack,97,3.5,3.5,0,1.75,dz,wood);
-        block(pack,97,6,5.5,0,12,dz,wood);
-      }
-      for(let j=0;j<4;j++){
-        const h=3.5+5.5*j+(j?6:0);
-        for(const sign of [-1,1]){
-          block(pack,1.5,5.5,len,sign*47.8,h+2.75,0,wood);
-          block(pack,94,5.5,1.5,0,h+2.75,sign*(len/2-.75),wood);
-        }
-        for(let z0=16;z0<len-2;z0+=16)block(pack,94,5.5,1.5,0,h+2.75,z0-len/2,wood);
-      }
-      for(const dz of [-len*.32,len*.32]){
-        block(pack,97.6,.31,1.35,0,31.65,dz,iron);
-        for(const side of [-1,1])block(pack,.34,31.5,1.35,side*48.72,15.75,dz,iron);
-      }
-      const tag=kit.label('APS 2656   /   0'+i,{w:23,h:7,bg:'#ffffff',color:'#252932'});
-      tag.position.set(-49,24,9);tag.rotation.y=-PI/2;pack.add(tag);
+    const windowAt=(x,w,h=48.25)=>({x,w,h,header:'2x10',plies:2,jacks:w>50?2:1,sill:2});
+    const partition=(id,length,x)=>({id,length,stud:'2x4',
+      openings:x==null?[]:[{x,w:38.5,h:82.5,door:true,flat:true}]});
+    function load(bunk,z,y,walls){
+      const pack=M.bunk(T,kit,{bunk,walls,sheathing:false,staticLoad:true}).group;
+      pack.rotation.y=-PI/2;
       H3.mergeStatic(pack);
+      freight.add(pack); extra.push({pack,z,y});
     }
+    load(1,-151,40,[
+      {id:'3E-10',length:140,openings:[windowAt(78,36.25)]},
+      partition('3I-1',132,24),
+      partition('3I-2',120),
+      {id:'3E-11',length:108,openings:[windowAt(18,60.25,36.25)],endStuds:[2,1]}
+    ]);
+    load(3,151,40,[
+      {id:'3E-3',length:138,openings:[windowAt(32,72.25,60.25)]},
+      {id:'3E-6',length:132,openings:[windowAt(48,48.25)]},
+      partition('3I-3',124,68),
+      partition('3I-5',118),
+      {id:'3E-7',length:114.5,openings:[windowAt(48,36.25)]}
+    ]);
+    load(4,-288,60,[
+      {id:'3E-4',length:110,openings:[windowAt(34,36.25)]},
+      partition('3I-4',106,52),
+      {id:'3E-5',length:102.5,openings:[windowAt(30,36.25)]}
+    ]);
     // Tower crane trolley is above the frame. Only its falls and hook block enter view.
     const crane=group(root),hook=group(crane),loops=group(hook);
     block(hook,25,23,14,0,0,0,accent,2);
