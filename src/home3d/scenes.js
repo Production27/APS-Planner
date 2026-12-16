@@ -538,7 +538,11 @@ function rest(k){
   // shop: saw line
   if(O.saw){ const on = k === 3; O.sawSet.show(on ? 1 : 0); show(O.cab.group, on); O.cab.group.position.copy(L.cab); O.cab.group.scale.set(1,1,1); O.cab.drawScreen(0); cabGrow(1);
     if(O.saw.saw && O.saw.saw.animate) O.saw.saw.animate(0); O.saw.animate(O.pushT1);
-    const c = O.cut; show(c.group, on); c.group.position.set(0,0,0); if(on){ H3.fade(c.stock, 0); H3.fade(c.rest, 1); H3.fade(c.fresh, 1); c.fresh.quaternion.identity(); c.fresh.position.copy(c.freshTo); H3.fade(c.stack, 1); c.stack.position.set(0,0,0); c.rest.position.y = 36.75; } }
+    const c = O.cut; show(c.group, on); c.group.position.set(0,0,0);
+    // Panel sinks the remnant with the infeed. Forward Cut starts from Design,
+    // so restore the height even when the saw is hidden.
+    c.rest.position.y = c.freshFrom.y;
+    if(on){ H3.fade(c.stock, 0); H3.fade(c.rest, 1); H3.fade(c.fresh, 1); c.fresh.quaternion.identity(); c.fresh.position.copy(c.freshTo); H3.fade(c.stack, 1); c.stack.position.set(0,0,0); } }
   if(O.frame){ O.frameSet.show(k === 4 ? 1 : 0); O.frame.group.position.copy(L.frame);O.frame.animate(.909); }
   // the wall 3E-1
   if(O.wall){ const w = O.wall; show(w.group, k === 4); show(O.wallM, k >= 5); w.parts.boards.forEach(b=>{ b.position.copy(b.userData.home); H3.fade(b, 1); }); if(w.parts.sheathing){ w.parts.sheathing.position.z = 0; H3.fade(w.parts.sheathing, 1); }
