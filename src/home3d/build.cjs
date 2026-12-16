@@ -53,6 +53,7 @@ function createScene(homeRoot) {
 }
 ${read('runtime')}`;
 const result = require('esbuild').transformSync(source, {format:'iife', treeShaking:true, minify:true, legalComments:'inline'});
+fs.mkdirSync('dist', { recursive: true });   // a clean checkout has no dist yet
 fs.writeFileSync('dist/home3d.js', result.code);
 
 const hash = require('node:crypto').createHash('sha256').update(result.code).digest('hex').slice(0, 20);
