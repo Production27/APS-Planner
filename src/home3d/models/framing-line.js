@@ -305,7 +305,7 @@ APS3D.models['panel-screen'] = function(T, kit, opts){
     const stud = 10, n = 9, ox0 = X+PW*.36, ox1 = X+PW*.68, hTop = Y+2*pl, hBot = hTop+64, sill = Y+PH-pl-112;
     for(let i=0;i<=n;i++){ const sx = X + (PW-stud)*i/n; if(sx>ox0-stud*2 && sx<ox1+stud) continue; g.strokeRect(sx, Y+2*pl, stud, PH-3*pl); }
     [ox0-2*stud, ox0-stud, ox1, ox1+stud].forEach(sx=>g.strokeRect(sx, Y+2*pl, stud, PH-3*pl));
-    g.fillStyle = kit.red; g.globalAlpha = .8; g.fillRect(ox0, hTop, ox1-ox0, hBot-hTop); g.globalAlpha = 1; g.strokeRect(ox0, hTop, ox1-ox0, hBot-hTop);
+    g.fillStyle = '#ecd9ae'; g.globalAlpha = .8; g.fillRect(ox0, hTop, ox1-ox0, hBot-hTop); g.globalAlpha = 1; g.strokeRect(ox0, hTop, ox1-ox0, hBot-hTop);
     g.strokeRect(ox0, sill, ox1-ox0, pl); for(let i=1;i<4;i++){ g.strokeRect(ox0+(ox1-ox0-stud)*i/4, sill+pl, stud, Y+PH-pl-sill-pl); }
     g.strokeStyle = faint; g.lineWidth = 1.2; g.beginPath(); g.moveTo(X,Y+PH+24); g.lineTo(X+PW,Y+PH+24); g.moveTo(X,Y+PH+16); g.lineTo(X,Y+PH+32); g.moveTo(X+PW,Y+PH+16); g.lineTo(X+PW,Y+PH+32); g.stroke();
     g.fillStyle = ink; g.font = '600 15px Arial'; g.textAlign = 'center'; g.fillText('12 - 0', X+PW/2, Y+PH+44); g.textAlign = 'left'; });

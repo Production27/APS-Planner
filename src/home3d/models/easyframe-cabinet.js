@@ -54,7 +54,7 @@ APS3D.models['easyframe-cabinet'] = function(T, kit, opts){
   // Draw the wide, open E and chevron A directly, independent of browser fonts.
   const LW=20.65,LH=4.59;
   const logoC=kit.canvas(2120,504,(c,w,h)=>{
-    const ink='#1e2024',scarlet=opts.screen==='cutlist'?red:'#a52227';
+    const ink='#1e2024',scarlet='#a52227';
     function line(points,color,width){
       c.strokeStyle=color;c.lineWidth=width;c.beginPath();
       points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.stroke();
@@ -142,15 +142,15 @@ APS3D.models['easyframe-cabinet'] = function(T, kit, opts){
     if(opts.screen!=='cutlist')return jobs(row);
     const F = (wt, px)=>wt+' '+px+'px "Segoe UI", Barlow, Arial, sans-serif';
     c.fillStyle = '#ffffff'; c.fillRect(0,0,w,h);
-    c.fillStyle = '#f3f3f3'; c.fillRect(0,0,w,34); c.fillStyle = '#333'; c.font = F(400,17); c.fillText('EasyFrame  -  APS2656 3rd floor.ezf', 40, 17); c.fillStyle = red; c.fillRect(12,10,16,14);
+    c.fillStyle = '#f3f3f3'; c.fillRect(0,0,w,34); c.fillStyle = '#333'; c.font = F(600,22); c.fillText('EasyFrame  -  APS2656 3rd floor.ezf', 40, 17); c.fillStyle = red; c.fillRect(12,10,16,14);
     c.strokeStyle = '#444'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(w-128,17); c.lineTo(w-114,17); c.rect(w-82,10,13,13); c.moveTo(w-36,10); c.lineTo(w-23,23); c.moveTo(w-23,10); c.lineTo(w-36,23); c.stroke();
     c.fillStyle = '#fafafa'; c.fillRect(0,34,w,52); c.fillStyle = '#dcdcdc'; c.fillRect(0,85,w,1);
-    ['Open','Run','Pause','Stop','Labels','Setup'].forEach((t,i)=>{ const x = 14+i*92; c.fillStyle = i===1?'#2e8b57':i===3?red:'#6b7280'; c.fillRect(x+30,42,22,22); c.fillStyle = '#444'; c.font = F(400,13); c.textAlign = 'center'; c.fillText(t, x+41, 75); c.textAlign = 'left'; });
+    ['Open','Run','Pause','Stop','Labels','Setup'].forEach((t,i)=>{ const x = 14+i*92; c.fillStyle = i===1?'#2e8b57':i===3?red:'#6b7280'; c.fillRect(x+30,42,22,22); c.fillStyle = '#444'; c.font = F(600,18); c.textAlign = 'center'; c.fillText(t, x+41, 75); c.textAlign = 'left'; });
     const tx = 14, ty = 100, cw = [120,90,150,80,140], RH = 44, TW = 600;
-    c.fillStyle = '#eef0f3'; c.fillRect(tx,ty,TW,36); c.fillStyle = '#333'; c.font = F(600,17); let x = tx+10; ['Panel','Stock','Length','Qty','Part'].forEach((t,i)=>{ c.fillText(t,x,ty+18); x += cw[i]; });
+    c.fillStyle = '#eef0f3'; c.fillRect(tx,ty,TW,36); c.fillStyle = '#333'; c.font = F(700,22); let x = tx+10; ['Panel','Stock','Length','Qty','Part'].forEach((t,i)=>{ c.fillText(t,x,ty+18); x += cw[i]; });
     ROWS.forEach((r,i)=>{ const y = ty+36+i*RH, now = i===row%ROWS.length, done = i<row%ROWS.length; if(y+RH > h-60) return;
       if(now){ c.fillStyle = red; c.fillRect(tx,y,TW,RH); } c.fillStyle = '#e1e3e7'; c.fillRect(tx,y+RH-1,TW,1);
-      c.fillStyle = now?'#fff':done?'#9aa0aa':'#222'; c.font = F(now?600:400,19); let xx = tx+10; r.forEach((t,k)=>{ c.fillText(t,xx,y+RH/2); xx += cw[k]; }); });
+      c.fillStyle = now?'#fff':done?'#9aa0aa':'#222'; c.font = F(now?700:600,24); let xx = tx+10; r.forEach((t,k)=>{ c.fillText(t,xx,y+RH/2); xx += cw[k]; }); });
     c.strokeStyle = '#cfd2d8'; c.lineWidth = 1; c.strokeRect(tx+.5,ty+.5,TW,h-46-ty-14);
     const cur = ROWS[row%ROWS.length], px = 640;
     c.fillStyle = '#f6f7f9'; c.fillRect(px,ty,w-px-14,h-46-ty-14); c.strokeRect(px+.5,ty+.5,w-px-14,h-46-ty-14);

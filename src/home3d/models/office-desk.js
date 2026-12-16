@@ -49,7 +49,7 @@ APS3D.models['office-desk'] = function(T, kit, opts){
       g.fillStyle = '#6a707c'; g.font = '500 17px Barlow,Arial'; g.fillText('3E-1   2x6   12\'-0" x 8\'-1 1/8"   SPF #2   1 opening', 80, h-14);
       // the panel elevation, from the real framing if it is loaded
       const F = APS3D.framing; const ox = 250, oy = 780, s = 7.2; g.lineWidth = 2; const P = F ? F.pieces(F.defaultSpec()) : [];
-      P.forEach(p=>{ const x = ox + p.x0*s, y = oy - p.y1*s, ww = (p.x1-p.x0)*s, hh = (p.y1-p.y0)*s; g.fillStyle = p.red ? kit.red : '#ecd9ae'; g.strokeStyle = p.red ? '#7d1414' : '#3f4652'; g.fillRect(x,y,ww,hh); g.strokeRect(x,y,ww,hh); });
+      P.forEach(p=>{ const x = ox + p.x0*s, y = oy - p.y1*s, ww = (p.x1-p.x0)*s, hh = (p.y1-p.y0)*s; g.fillStyle = '#ecd9ae'; g.strokeStyle = '#3f4652'; g.fillRect(x,y,ww,hh); g.strokeRect(x,y,ww,hh); });
       g.strokeStyle = '#8a909c'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(ox, oy+34); g.lineTo(ox+144*s, oy+34); g.moveTo(ox, oy+24); g.lineTo(ox, oy+44); g.moveTo(ox+144*s, oy+24); g.lineTo(ox+144*s, oy+44); g.stroke(); g.fillStyle = '#57606e'; g.textAlign = 'center'; g.font = '600 20px Barlow,Arial'; g.fillText('12\'-0"', ox+72*s, oy+52); g.textAlign = 'left'; }); }
   function setScreen(c){ if(c === 'off' || !c){ scrMat.emissiveMap = null; scrMat.color.set('#0e1014'); scrMat.emissive.set(0x000000); scrMat.needsUpdate = true; return; }
     const t = kit.tex(c); t.anisotropy = 16; scrMat.emissiveMap = t; scrMat.color.set('#000000'); scrMat.emissive.set(0xffffff); scrMat.needsUpdate = true; }

@@ -5,7 +5,7 @@
      base       'deck' (default: OSB subfloor on a rim) | 'sheet' (the plan sheet itself lying flat at full size
                 under the walls, so the walls stand on their own plan lines) | 'none'
      style      sheet style for base 'sheet' ('blueprint' | 'white')
-     highlight  panel id to pick out, e.g. '3E-1': its header turns the theme red and the other walls fade (default none)
+     highlight  panel id to pick out, e.g. '3E-1': the other walls fade (default none)
      redHeaders true = every header in the theme red (default false: natural lumber)
      dim        0..1 how far the other walls fade when a wall is highlighted (default .65)
      interior   false = exterior walls only (default true)
@@ -77,7 +77,7 @@ APS3D.models['building-frame'] = function(T, kit, opts){
   function setHighlight(id, dim){ dim = dim==null ? .65 : dim; order.forEach(g=>{ const me = g.userData.panel.id === id; g.userData.mats.forEach(m=>{ if(!m.userData.base) m.userData.base = m.color.clone();
       if(!id){ m.color.copy(m.userData.base); m.opacity = 1; m.transparent = false; } else if(me){ m.color.copy(m.userData.base); m.opacity = 1; m.transparent = false; }
       else { m.color.copy(m.userData.base).lerp(dimCol, dim); m.opacity = 1 - dim*.55; m.transparent = dim > 0; } m.needsUpdate = true; });
-      g.traverse(o=>{ if(o.isInstancedMesh){ o.castShadow = !id || me || dim < .5; const ps = o.userData.pieces, c = new T.Color(); ps.forEach((p,i)=>{ const v = .9 + ((i*37)%11)/110; if(p.red && (id ? me : !!opts.redHeaders)) c.copy(red); else c.setRGB(v,v,v); o.setColorAt(i, c); }); o.instanceColor.needsUpdate = true; } }); }); }
+      g.traverse(o=>{ if(o.isInstancedMesh){ o.castShadow = !id || me || dim < .5; const ps = o.userData.pieces, c = new T.Color(); ps.forEach((p,i)=>{ const v = .9 + ((i*37)%11)/110; if(p.red && opts.redHeaders && (!id || me)) c.copy(red); else c.setRGB(v,v,v); o.setColorAt(i, c); }); o.instanceColor.needsUpdate = true; } }); }); }
   if(opts.highlight) setHighlight(opts.highlight, opts.dim);
   const ease = x=>x<=0?0:x>=1?1:x*x*(3-2*x);
   function animate(t){ t = Math.max(0, Math.min(1, t)); const n = order.length; order.forEach((g,i)=>{ const u = ease((t - i/n*.88)/.12), pv = g.parent; g.visible = u > .001; pv.quaternion.setFromAxisAngle(pv.userData.axis, pv.userData.sign*(Math.PI/2)*(1-u)); }); }

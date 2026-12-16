@@ -12,7 +12,7 @@
      cabinetFeed   include service leads to the cabinet glands when installed
      barReach how far the pusher bar reaches past the saw end at t=1 (default 14; saw-line sets it to 3.4 in short of the blade)
      stopShort optional reduction in travel (inches), keeps bar length fixed
-     rollers  [d,...] roller positions from the saw end (infeed 59.4 to 221.8 at 23.2 pitch, outfeed far pair)
+     rollers  [d,...] roller positions from the saw end (infeed 59.4 to 221.8 at 23.2 pitch, 156 outfeed 26/49/73/97/124/148)
      legs     [x,...] leg positions measured from the saw end (default: six infeed, four outfeed)
    Layout: runs along X, centred. Fence face z=-10 (track face z=-7 on the infeed), deck front z=+7.2, deck top y=36.
    Static geometry is merged per part and material (batched draw calls). See saw-line.notes.md. */
@@ -82,11 +82,11 @@ APS3D.models['easyframe-table'] = function(T, kit, opts){
   if(outfeed && len>110)seams.push(sawEnd+dir*102);
   if(!outfeed)for(const d of bays)if(d<len-12)seams.push(sawEnd+dir*d);
   for(let d=outfeed?146:284;d<len-12;d+=48)seams.push(sawEnd+dir*d);
-  const pitch=outfeed?[70,100]:Array.from({length:8},(_,i)=>59.4+i*23.2);
-  for(let d=outfeed?124:247;d<len-(outfeed?4:24);d+=24) pitch.push(d);
-  // The outfeed is smooth by the coil. Two roller bodies are visible at the open end.
-  const layout=outfeed?pitch.filter(d=>d>len-47):pitch.filter(d=>d<len-4);
-  (opts.rollers || layout).forEach(d=>{
+  // Estimated near bays follow the infeed pitch, clear of the leg and seam
+  // centres at 52/54 and 102. Keep the visible far pair at 124 and 148.
+  const layout=outfeed?[26,49,73,97]:Array.from({length:8},(_,i)=>59.4+i*23.2);
+  for(let d=outfeed?124:247;d<len-(outfeed?4:24);d+=24) layout.push(d);
+  (opts.rollers || layout.filter(d=>d<len-4)).forEach(d=>{
     if(d>SLOT_W/2 && d<len-SLOT_W/2) rollers.push(sawEnd+dir*d);
   });
   const cuts = [];                                                                // x intervals of plain deck

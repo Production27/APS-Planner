@@ -89,7 +89,7 @@ function drawSheet(g, W, Hc, st){
   plan.grids.x.forEach(q=>bubble(X(q[0]), Y(336)-ppi*2.2-br, q[1])); plan.grids.y.forEach(q=>bubble(X(0)-ppi*2.2-br, Y(q[0]), q[1]));
   // walls: poche fill + outline, openings cut out
   const P = (pt)=>[X(pt[0]), Y(pt[1])];
-  plan.panels.forEach(p=>{ const r = plan.rect(p).map(P); g.fillStyle = poche; g.strokeStyle = ink; g.lineWidth = p.type==='E' ? 3.2 : 2.4; g.beginPath(); r.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1])); g.closePath(); g.fill(); g.stroke(); });
+  plan.panels.forEach(p=>{ const r = plan.rect(p).map(P); g.fillStyle = poche; g.strokeStyle = ink; g.lineWidth = st.homeView ? 5 : p.type==='E' ? 3.2 : 2.4; g.beginPath(); r.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1])); g.closePath(); g.fill(); g.stroke(); });
   plan.panels.forEach(p=>{ const d = plan.dir(p), n = plan.inside(p), D = plan.depth(p), o = p.type==='E' ? 0 : -D/2;
     const at = (x,z)=>P([p.a[0]+d[0]*x+n[0]*(o+z), p.a[1]+d[1]*x+n[1]*(o+z)]);
     (p.openings||[]).forEach(op=>{ const c = [at(op.x,-.6), at(op.x+op.w,-.6), at(op.x+op.w,D+.6), at(op.x,D+.6)];
@@ -97,7 +97,7 @@ function drawSheet(g, W, Hc, st){
       g.strokeStyle = ink; g.lineWidth = 2.4; const seg = (a,b)=>{ g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(b[0],b[1]); g.stroke(); };
       seg(at(op.x,0), at(op.x,D)); seg(at(op.x+op.w,0), at(op.x+op.w,D));
       if(op.door){ // leaf swung 90 degrees into the room, with its arc
-        const hinge = at(op.x, D), tip = at(op.x, D+op.w), strike = at(op.x+op.w, D); g.lineWidth = 3; seg(hinge, tip); g.lineWidth = 1.6; g.strokeStyle = mid;
+        const hinge = at(op.x, D), tip = at(op.x, D+op.w), strike = at(op.x+op.w, D); g.lineWidth = 3; seg(hinge, tip); g.lineWidth = st.homeView ? 4 : 1.6; g.strokeStyle = mid;
         const a0 = Math.atan2(tip[1]-hinge[1], tip[0]-hinge[0]), a1 = Math.atan2(strike[1]-hinge[1], strike[0]-hinge[0]); let da = a1-a0; while(da>Math.PI) da-=2*Math.PI; while(da<-Math.PI) da+=2*Math.PI;
         g.beginPath(); g.arc(hinge[0],hinge[1], op.w*s, a0, a1, da<0); g.stroke(); if(p.type==='E'){ g.strokeStyle = ink; g.lineWidth = 2; seg(at(op.x,0), at(op.x+op.w,0)); }
       } else { g.lineWidth = 1.8; seg(at(op.x,0), at(op.x+op.w,0)); seg(at(op.x,D), at(op.x+op.w,D)); g.lineWidth = 2.6; seg(at(op.x,D*.5), at(op.x+op.w,D*.5)); }
@@ -106,8 +106,16 @@ function drawSheet(g, W, Hc, st){
       font(ppi*.3,700); const tw = g.measureText(p.id).width+16; g.fillStyle = bg; g.fillRect(-tw/2,-ppi*.2,tw,ppi*.4); g.fillStyle = p.id==='3E-1' ? red : ink; g.fillText(p.id,0,2); g.restore(); }
   });
   // room names
-  g.fillStyle = ink; plan.rooms.forEach(r=>{ font(ppi*.36,700); g.fillText(r[0], X(r[1]), Y(r[2])); });
-  g.fillStyle = mid; font(ppi*.24,500); plan.rooms.forEach(r=>g.fillText('8\'-1 1/8" CLG.', X(r[1]), Y(r[2])+ppi*.38));
+  g.fillStyle = ink;
+  font(ppi*(st.homeView ? .73 : .36),700);
+  plan.rooms.forEach(([name,x,y])=>{
+    // Clear the door swings with the larger monitor lettering.
+    g.fillText(name, X(x), Y(st.homeView && name==='KITCHEN' ? 141 : y));
+  });
+  if(!st.homeView){
+    g.fillStyle = mid; font(ppi*.24,500);
+    plan.rooms.forEach(r=>g.fillText("8'-1 1/8\" CLG.", X(r[1]), Y(r[2])+ppi*.38));
+  }
   // dimension strings
   const dim = (x0,y0,x1,y1,off,txt,col)=>{ const horiz = Math.abs(y1-y0) < 1; g.strokeStyle = col||ink; g.fillStyle = col||ink; g.lineWidth = 1.8;
     const a = horiz ? [X(x0), Y(y0)+off] : [X(x0)+off, Y(y0)], b = horiz ? [X(x1), Y(y1)+off] : [X(x1)+off, Y(y1)];
@@ -160,7 +168,7 @@ function drawSheet(g, W, Hc, st){
 }
 
 APS3D.models['plan-sheet'] = function(T, kit, opts){
-  opts = opts || {}; const SW = 36, SH = 24, group = new T.Group(), parts = {}; const st = {style:opts.style||'blueprint', caption:opts.caption||'BID PLAN', po:opts.po||'', panels:!!opts.panels, red:kit.red, redLight:'#'+new T.Color(kit.red).lerp(new T.Color('#ffffff'),.42).getHexString()};
+  opts = opts || {}; const SW = 36, SH = 24, group = new T.Group(), parts = {}; const st = {homeView:opts.homeView, style:opts.style||'blueprint', caption:opts.caption||'BID PLAN', po:opts.po||'', panels:!!opts.panels, red:kit.red, redLight:'#'+new T.Color(kit.red).lerp(new T.Color('#ffffff'),.42).getHexString()};
   const cv = kit.canvas(3072, 2048, (g,w,h)=>drawSheet(g,w,h,st)); const tex = kit.tex(cv); tex.anisotropy = 16;
   const curl = opts.curl==null ? 1 : opts.curl; const geo = new T.PlaneGeometry(SW, SH, 48, 32), pos = geo.attributes.position;
   for(let i=0;i<pos.count;i++){ const u = pos.getX(i)/SW+.5, v = pos.getY(i)/SH+.5; const c1 = Math.max(0,(u-.72)/.28)*Math.max(0,(.34-v)/.34), c2 = Math.max(0,(.2-u)/.2)*Math.max(0,(v-.78)/.22), c3 = Math.max(0,(u-.85)/.15)*Math.max(0,(v-.85)/.15);

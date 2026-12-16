@@ -47,7 +47,7 @@ H3.shop = function(name,opts){
   // The bridge's warning labels and small inventory stickers would each
   // need their own texture and draw call even when only a few pixels wide.
   const labels=[];
-  const materials=new Map(), accent=new T.Color(k.red);
+  const materials=new Map();
   model.group.traverse(o=>{
     const m=o.material;
     if(!saw && m?.map && o.geometry?.type==='PlaneGeometry'){
@@ -58,14 +58,7 @@ H3.shop = function(name,opts){
     if(!materials.has(m)){
       const simple=new T.MeshStandardMaterial().copy(m);
       simple.normalMap=simple.bumpMap=simple.roughnessMap=simple.metalnessMap=null;
-      const c=simple.color,hsl=c.getHSL({});
-      if(hsl.s>.12 && !c.equals(accent)){
-        // Keep factory accent panels in the project colour and neutralize
-        // other paint without recolouring shared kit materials.
-        if(hsl.h<.035 || hsl.h>.96 || (saw && hsl.h<.16 && hsl.s>.75))c.copy(accent);
-        else c.setHSL(0,0,hsl.l);
-        simple.emissive.set(0);
-      }
+      // Keep factory paint and indicator lights when simplifying the finish.
       materials.set(m,simple);
     }
     o.material=materials.get(m);

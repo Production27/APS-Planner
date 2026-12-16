@@ -77,30 +77,50 @@ APS3D.models['proposal'] = function(T, kit, opts){
     g.save(); g.fillStyle = red; g.font = '900 34px "Arial Black","Arial",sans-serif'; g.textAlign = 'center'; g.translate(256, 205); const aw = g.measureText('ADVANCED').width; g.scale(243/aw, 1); g.fillText('ADVANCED', 0, 0); g.restore();
     g.fillStyle = '#55585e'; g.font = '400 10.5px '+AF; g.textAlign = 'center'; g.fillText('P R E C U T   S Y S T E M S', 256, 219); g.textAlign = 'left';
     // ---- title, top right
-    T('Wall Panel', 668, 127, 40, 'center', BF, '600'); T('Proposal', 668, 177, 40, 'center', BF, '600');
-    // ---- sender block
-    ['Advanced Precut Systems','PO Box 129','Dassel, MN 55325','production@aps-cut.com','320-221-6880'].forEach((t,i)=>T(t, 55, 242+i*21, 17));
-    // ---- dates box: six rows, labels right-aligned, values centred
-    box(504,223,833,353); for(let i=1;i<6;i++) R(504, 223+i*21.6-1.2, 833, 0, 2.2); g.fillStyle = ink; g.fillRect(683,223,2.6,130);
-    [['Date','11/24/2026'],['Due Date','12/4/2026'],['Balance Due',null],['Remaining Balance',null],['Terms','Net 30'],['Customer PO#','']].forEach((r,i)=>{ const y = 240 + i*21.6; T(r[0], 680, y, 15.5, 'right');
-      if(r[1]===null) B(708, y-1, 102, 12); else T(r[1], 760, y, 15.5, 'center', AF); });
-    // ---- bill to (blank), contact (blank)
-    T('Bill To:', 55, 369, 15.5); ['Company:','Street:','City, State:','Zip:'].forEach((t,i)=>{ const y = 388 + i*21; T(t, 159, y, 16.5, 'right'); R(162, y+5, 407, 0, 2.4); if(i===1||i===2) B(168, y, i===1?120:170, 11); });
-    ['Contact:','Email:','Phone:','Fax:'].forEach((t,i)=>{ const y = 388 + i*21; T(t, 573, y, 16.5, 'right'); R(576, y+5, 833, 0, 2.4); if(i<2) B(582, y, i?180:110, 11); else if(i===2) T('(___) ___-____', 581, y, 15.5, 'left', AF); });
-    T('Project Name / Address:', 55, 493, 16.5); R(262, 497, 833, 0, 2.4); B(430, 491, 230, 12);
-    // ---- item table: grey heading row, Item / Price / Total columns, tax row
-    g.fillStyle = '#7f7f7f'; g.fillRect(51, 519, 782, 20); g.fillStyle = '#fff'; g.font = '400 16px '+BF; g.textAlign = 'center'; g.fillText('Item', 315, 535); g.fillText('Price', 631, 535); g.fillText('Total', 758, 535); g.textAlign = 'left';
-    box(51,519,833,921); g.fillStyle = ink; g.fillRect(576,539,2.6,382); g.fillRect(684,539,2.6,382); R(51, 897, 833, 0, 2.6);
-    g.font = '400 17px '+AF; g.fillStyle = ink; g.fillText('1 Labor', 55, 559); const lw = g.measureText('1 Labor ').width; g.font = '400 14px '+AF; g.fillText('to design and build wall panels per plan dated 11/20/2026', 55+lw, 559);
-    ['Panel designs include a wall by wall detailed parts list.','PDF of wall panel layout with labels provided for easy identification.','Location of framing members printed on Top/Bottom plates including','window/door/other openings.','Structural headers nailed together.','All materials, lumber to be supplied by others.','Client responsible for delivery & cost of materials/fasteners to APS.','Very top plates are cut onsite by framer.','Delivery of wall panels to Jobsite. Lift onsite required to unload.'].forEach((t,i)=>T(t, 55, 578+i*19, 14, 'left', AF));
-    B(592, 559, 80, 13); T('$', 698, 559, 16, 'left', BF, '600'); B(732, 559, 92, 13);
-    g.font = 'italic 400 15.5px '+BF; g.fillStyle = ink; g.textAlign = 'right'; g.fillText('Tax 6.875%', 680, 916); g.textAlign = 'left'; T('$', 698, 916, 16, 'left', BF, '600'); B(752, 915, 72, 12);
-    box(504,942,833,963); g.fillStyle = ink; g.fillRect(684,942,2.6,21); T('Subtotal', 595, 959, 16.5, 'center'); T('$', 698, 959, 16, 'left', BF, '600'); B(742, 958, 82, 12);
-    g.font = '400 11.3px '+AF; g.fillStyle = ink; g.fillText('precut members ', 54, 977); let ex = 54 + g.measureText('precut members ').width; g.font = '700 11.3px '+AF; g.fillText('excludes', ex, 977); ex += g.measureText('excludes').width; g.font = '400 11.3px '+AF; g.fillText(': Non-structural blocking, stair stringer/landings, sheathing, very top plate, and anything not shown in panel designs', ex, 977);
-    // ---- acceptance
-    T('Acceptance:', 55, 1022, 16.5); g.font = 'italic 400 16px '+BF; g.fillStyle = ink; g.fillText('Prices valid thru', 411, 1022); g.fillText('12/24/2026', 580, 1022);
-    R(51, 1062, 577, 0, 3); R(685, 1062, 833, 0, 3); T('Print Name', 55, 1090, 16.5); T('Date', 687, 1090, 16.5);
-    R(51, 1140, 577, 0, 3); T('Signature', 55, 1168, 16.5);
+    const titleSize = opts.homeView ? 65 : 40, titleWeight = opts.homeView ? '700' : '600';
+    T('Wall Panel', 668, 127, titleSize, 'center', BF, titleWeight);
+    T('Proposal', 668, opts.homeView ? 197 : 177, titleSize, 'center', BF, titleWeight);
+    // At monitor scale the page is only about 210 pixels wide. Keep the
+    // printed form's landmarks and the original pen coordinates.
+    if(opts.homeView){
+      g.fillStyle = bar; g.fillRect(51,260,832,6);
+      T('Bill to',55,340,44,'left',BF,'600'); B(310,340,545,32);
+      T('Project',55,438,44,'left',BF,'600'); B(310,438,545,32);
+      g.fillStyle = '#35404e'; g.fillRect(51,505,832,82);
+      g.fillStyle = 'white'; g.font = '700 45px '+BF;
+      g.fillText('Item',75,562); g.fillText('Total',742,562);
+      box(51,505,883,912,5);
+      ['Wall panel design','Panel assembly','Shop drawings','Delivery'].forEach((item,i)=>{
+        const y=653+i*74;
+        T(item,75,y,46,'left',BF,'600'); B(717,y,133,32);
+      });
+      T('Acceptance',55,1010,48,'left',BF,'700');
+      R(51,1140,577,0,5); T('Signature',55,1191,39);
+    } else {
+      // ---- sender block
+      ['Advanced Precut Systems','PO Box 129','Dassel, MN 55325','production@aps-cut.com','320-221-6880'].forEach((t,i)=>T(t, 55, 242+i*21, 17));
+      // ---- dates box: six rows, labels right-aligned, values centred
+      box(504,223,833,353); for(let i=1;i<6;i++) R(504, 223+i*21.6-1.2, 833, 0, 2.2); g.fillStyle = ink; g.fillRect(683,223,2.6,130);
+      [['Date','11/24/2026'],['Due Date','12/4/2026'],['Balance Due',null],['Remaining Balance',null],['Terms','Net 30'],['Customer PO#','']].forEach((r,i)=>{ const y = 240 + i*21.6; T(r[0], 680, y, 15.5, 'right');
+        if(r[1]===null) B(708, y-1, 102, 12); else T(r[1], 760, y, 15.5, 'center', AF); });
+      // ---- bill to (blank), contact (blank)
+      T('Bill To:', 55, 369, 15.5); ['Company:','Street:','City, State:','Zip:'].forEach((t,i)=>{ const y = 388 + i*21; T(t, 159, y, 16.5, 'right'); R(162, y+5, 407, 0, 2.4); if(i===1||i===2) B(168, y, i===1?120:170, 11); });
+      ['Contact:','Email:','Phone:','Fax:'].forEach((t,i)=>{ const y = 388 + i*21; T(t, 573, y, 16.5, 'right'); R(576, y+5, 833, 0, 2.4); if(i<2) B(582, y, i?180:110, 11); else if(i===2) T('(___) ___-____', 581, y, 15.5, 'left', AF); });
+      T('Project Name / Address:', 55, 493, 16.5); R(262, 497, 833, 0, 2.4); B(430, 491, 230, 12);
+      // ---- item table: grey heading row, Item / Price / Total columns, tax row
+      g.fillStyle = '#7f7f7f'; g.fillRect(51, 519, 782, 20); g.fillStyle = '#fff'; g.font = '400 16px '+BF; g.textAlign = 'center'; g.fillText('Item', 315, 535); g.fillText('Price', 631, 535); g.fillText('Total', 758, 535); g.textAlign = 'left';
+      box(51,519,833,921); g.fillStyle = ink; g.fillRect(576,539,2.6,382); g.fillRect(684,539,2.6,382); R(51, 897, 833, 0, 2.6);
+      g.font = '400 17px '+AF; g.fillStyle = ink; g.fillText('1 Labor', 55, 559); const lw = g.measureText('1 Labor ').width; g.font = '400 14px '+AF; g.fillText('to design and build wall panels per plan dated 11/20/2026', 55+lw, 559);
+      ['Panel designs include a wall by wall detailed parts list.','PDF of wall panel layout with labels provided for easy identification.','Location of framing members printed on Top/Bottom plates including','window/door/other openings.','Structural headers nailed together.','All materials, lumber to be supplied by others.','Client responsible for delivery & cost of materials/fasteners to APS.','Very top plates are cut onsite by framer.','Delivery of wall panels to Jobsite. Lift onsite required to unload.'].forEach((t,i)=>T(t, 55, 578+i*19, 14, 'left', AF));
+      B(592, 559, 80, 13); T('$', 698, 559, 16, 'left', BF, '600'); B(732, 559, 92, 13);
+      g.font = 'italic 400 15.5px '+BF; g.fillStyle = ink; g.textAlign = 'right'; g.fillText('Tax 6.875%', 680, 916); g.textAlign = 'left'; T('$', 698, 916, 16, 'left', BF, '600'); B(752, 915, 72, 12);
+      box(504,942,833,963); g.fillStyle = ink; g.fillRect(684,942,2.6,21); T('Subtotal', 595, 959, 16.5, 'center'); T('$', 698, 959, 16, 'left', BF, '600'); B(742, 958, 82, 12);
+      g.font = '400 11.3px '+AF; g.fillStyle = ink; g.fillText('precut members ', 54, 977); let ex = 54 + g.measureText('precut members ').width; g.font = '700 11.3px '+AF; g.fillText('excludes', ex, 977); ex += g.measureText('excludes').width; g.font = '400 11.3px '+AF; g.fillText(': Non-structural blocking, stair stringer/landings, sheathing, very top plate, and anything not shown in panel designs', ex, 977);
+      // ---- acceptance
+      T('Acceptance:', 55, 1022, 16.5); g.font = 'italic 400 16px '+BF; g.fillStyle = ink; g.fillText('Prices valid thru', 411, 1022); g.fillText('12/24/2026', 580, 1022);
+      R(51, 1062, 577, 0, 3); R(685, 1062, 833, 0, 3); T('Print Name', 55, 1090, 16.5); T('Date', 687, 1090, 16.5);
+      R(51, 1140, 577, 0, 3); T('Signature', 55, 1168, 16.5);
+    }
     // ---- signature: one pen path on the Signature line, drawn up to st.signed
     if(st.signed > 0){
       g.save(); g.strokeStyle = penInk;

@@ -113,7 +113,7 @@ const BUILD = {
     O.desk = d;
   },
   plan(){
-    const p = M['plan-sheet'](T, kit, {flat:true}); p.group.position.set(L.plan.x, 29, L.plan.z); p.group.rotation.y = L.plan.yaw; scene.add(p.group);
+    const p = M['plan-sheet'](T, kit, {flat:true,homeView:true}); p.group.position.set(L.plan.x, 29, L.plan.z); p.group.rotation.y = L.plan.yaw; scene.add(p.group);
     // the takeoff: the wall lines traced in red on the bid plan (exterior first, then interior)
     const map = APS3D.plan.map, CW = 1536, CH = 1024, plan = APS3D.plan;
     const cv = kit.canvas(CW, CH, ()=>{}), g = cv.getContext('2d'), tex = kit.tex(cv);
@@ -149,8 +149,12 @@ const BUILD = {
   },
   office(){
     // Reuse the drawing, takeoff overlay and proposal textures in the monitor workspace.
-    const cv=kit.canvas(1600,900,()=>{}), g=cv.getContext('2d'), tex=kit.tex(cv);
-    // The display faces the camera. Avoid regenerating a mip chain per pen stroke.
+    // Filter the source documents into a texture just above the monitor's
+    // projected size. Avoid rebuilding a mip chain on every pen stroke.
+    const scale=window.devicePixelRatio>1 || H3.renderer.domElement.clientHeight>850 ? 1 : .5;
+    const cv=kit.canvas(1600*scale,900*scale,()=>{}), g=cv.getContext('2d'), tex=kit.tex(cv);
+    g.scale(scale,scale);
+    g.imageSmoothingQuality='high';
     tex.generateMipmaps=false;
     tex.minFilter=T.LinearFilter;
     tex.anisotropy=1;
@@ -171,11 +175,9 @@ const BUILD = {
       const a=share*(1-expand);
       // Only Design expands the sheet. Bid slides the page over its right margin.
       const x=lerp(25,244,expand),y=lerp(133,86,expand),w=lerp(985,1176,expand);
-      g.drawImage(O.plan.canvas,x,y,w,w*2/3);
-      if(sold>.29){
-        g.globalAlpha=seg(sold,.29,.65,E.sine);
-        g.drawImage(O.planBuildCanvas,x,y,w,w*2/3);g.globalAlpha=1;
-      }
+      // Swap captions with the workspace title. Blending the two sheets
+      // double-prints BID PLAN and BUILD PLAN during the signature.
+      g.drawImage(job?O.planBuildCanvas:O.plan.canvas,x,y,w,w*2/3);
       g.globalAlpha=1-seg(sold,.25,.6);g.drawImage(O.takeoff.mesh.material.map.image,x,y,w,w*2/3);g.globalAlpha=1;
       if(a>0){
         const left=lerp(1600,986,a);
@@ -219,9 +221,9 @@ const BUILD = {
   screenA(){
     // the app frame around the live 3D picture (title bar, tool bars); the drawing area itself is the 3D picture
     const c = kit.canvas(1600, 900, (g,w,h)=>{ g.drawImage(O.elevTex.image, 0, 0, w, h);
-      g.fillStyle = '#2f3640'; g.fillRect(0,0,w,46); g.fillStyle = '#fff'; g.font = '700 24px "Barlow Condensed","Arial Narrow",Arial'; g.textBaseline = 'middle'; g.fillText('Vertex BD · APS 2656 · 3rd floor', 18, 24);
+      g.fillStyle = '#2f3640'; g.fillRect(0,0,w,46); g.fillStyle = '#fff'; g.font = '700 30px "Barlow Condensed","Arial Narrow",Arial'; g.textBaseline = 'middle'; g.fillText('Vertex BD · APS 2656 · 3rd floor', 18, 24);
       g.fillStyle = '#fbfbfc'; g.fillRect(64, 86, w-64, 784);
-      g.fillStyle = '#dfe2e6'; g.fillRect(0, h-30, w, 30); g.fillStyle = '#6a707c'; g.font = '500 17px Barlow,Arial'; g.fillText('APS 2656   3RD FLOOR   BUILD PLAN   3E-1  2x6  12\'-0" x 8\'-1 1/8"', 80, h-14); });
+      g.fillStyle = '#dfe2e6'; g.fillRect(0, h-30, w, 30); g.fillStyle = '#343c49'; g.font = '600 24px Barlow,Arial'; g.fillText('APS 2656   3RD FLOOR   BUILD PLAN   3E-1  2x6  12\'-0" x 8\'-1 1/8"', 80, h-14); });
     O.texA = kit.tex(c); O.texA.anisotropy = 16;
   },
   morph(){
@@ -316,15 +318,15 @@ const BUILD = {
       if(row===last)return;last=row;paint(row);
       const ctx=map.image.getContext('2d');
       ctx.fillStyle=kit.red;ctx.fillRect(15,136,598,43);
-      ctx.fillStyle='#fff';ctx.font='600 19px Segoe UI';
+      ctx.fillStyle='#fff';ctx.font='700 25px Segoe UI';
       ['3E-1','2x6','144"','2','Plate'].forEach((v,i)=>ctx.fillText(v,[24,144,234,384,464][i],158));
       ctx.fillStyle='#f7f8fa';ctx.fillRect(641,101,624,638);
-      ctx.fillStyle='#303843';ctx.font='bold 21px Segoe UI';ctx.fillText('3E-1     /     PANEL ELEVATION',662,125);
+      ctx.fillStyle='#303843';ctx.font='bold 28px Segoe UI';ctx.fillText('3E-1     /     PANEL ELEVATION',662,125);
       ctx.fillStyle='white';ctx.fillRect(667,142,573,220);
       ctx.fillStyle='#dde1e6';ctx.fillRect(660,391,588,2);
-      ctx.fillStyle='#49505b';ctx.font='600 25px Segoe UI';ctx.fillText('NOW CUTTING    /    2x6    PLATE',672,438);
+      ctx.fillStyle='#49505b';ctx.font='600 30px Segoe UI';ctx.fillText('NOW CUTTING    /    2x6    PLATE',672,438);
       ctx.fillStyle='#191e27';ctx.font='bold 93px Segoe UI';ctx.fillText('144"',674,532);
-      ctx.fillStyle=kit.red;ctx.font='bold 28px Segoe UI';ctx.fillText('3E-1     •     TOP PLATE',674,631);
+      ctx.fillStyle=kit.red;ctx.font='bold 36px Segoe UI';ctx.fillText('3E-1     •     TOP PLATE',674,631);
       ctx.fillStyle='#dfe3e9';ctx.fillRect(674,677,528,14);
       ctx.fillStyle=kit.red;ctx.fillRect(674,677,row===2?254:213,14);
       map.needsUpdate=true;
@@ -362,7 +364,7 @@ const BUILD = {
     H3.prepFade(f.group); O.frame = f; O.frameSet = makeSet(f.group, 36);
   },
   wall(){
-    const w = M['wall-panel'](T, kit, {sheathing:false}); scene.add(w.group); H3.prepFade(w.group); O.wall = w;
+    const w = M['wall-panel'](T, kit, {sheathing:false,redHeader:false}); scene.add(w.group); H3.prepFade(w.group); O.wall = w;
     w.parts.boards.forEach(b=>{ b.userData.home = b.position.clone(); });
     // once it is built the wall no longer changes shape: from Deliver on, a merged copy of it is moved instead (a few draw calls, not 60)
     const wm = w.group.clone(true); wm.traverse(o=>{ delete o.userData.fadeOwn; delete o.userData.fadeList; });
@@ -490,16 +492,16 @@ const BUILD = {
     block(road,167,.45,2120,330,.125,-415,paint('#adb2b8'));
     for(const s of [-1,1])for(let j=0;j<21;j++)block(road,2,.1,48,330+s*75,.46,535-98*j,white);
     H3.mergeStatic(road);
-    const house=M['building-frame'](T,kit,{base:'deck',redHeaders:true});
+    const house=M['building-frame'](T,kit,{base:'deck'});
     const dock=group(root),rot=group(dock);rot.add(house.group);house.group.position.y=-47;
     const invoice=M['job-site'](T,kit,{homeView:true}).parts.invoice;
     let paper;
     invoice.traverse(o=>{if(o.geometry?.type==='PlaneGeometry'&&o.material.map)paper=o.material.map;});
     if(!paper)throw Error('Invoice texture missing');
-    const inv=kit.canvas(760,942,(g,w,h)=>{
-      g.fillStyle='rgba(29,37,48,.19)';g.fillRect(16,14,738,927);
-      g.fillStyle='white';g.fillRect(0,0,738,927);g.drawImage(paper.image,0,0,738,927);
-      g.fillStyle=kit.red;g.fillRect(0,0,738,9);
+    const inv=kit.canvas(1050,1342,g=>{
+      g.fillStyle='rgba(29,37,48,.19)';g.fillRect(22,20,1020,1320);
+      g.drawImage(paper.image,0,0);
+      g.fillStyle=kit.red;g.fillRect(0,0,1020,13);
     });
     const bill=new T.Mesh(new T.PlaneGeometry(9.17,11.37),new T.MeshBasicMaterial({map:kit.tex(inv),transparent:true,toneMapped:false,depthWrite:false}));
     bill.renderOrder=12;root.add(bill);
@@ -1135,7 +1137,7 @@ function playStep(k, tracks, done){
     if(k<=1){ lastRest=k; lightAt(k); }
     else rest(k);
     if(done) done();
-  }, k<=1);
+  }, k<=3 || k===6);
 }
 function forward(k, done){ if(lastRest!==k-1) crossFade(); ensure(k); rest(k - 1); lightBoth(k - 1, k); const tracks = TR[k](true); playStep(k, tracks, done); }
 function replay(k, done){ if(lastRest!==k || k===5) crossFade(); ensure(k); rest(k); const tracks = TR[k](false); playStep(k, tracks, done); }
