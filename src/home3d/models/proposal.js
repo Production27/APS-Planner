@@ -42,6 +42,22 @@ APS3D.models['proposal'] = function(T, kit, opts){
   // ---- the page
   const cv = kit.canvas(1020, 1320, ()=>{}), g = cv.getContext('2d'); const tex = kit.tex(cv); tex.anisotropy = 16;
   const F = (px,wt,fam)=>{ g.font = (wt||600)+' '+px+'px '+(fam||'"Barlow","Arial",sans-serif'); };
+  // Measure the same cubic curves we stroke, once at model creation.
+  // The return sweep and underline are part of the uninterrupted pen path.
+  const pen = document.createElementNS('http://www.w3.org/2000/svg','path');
+  pen.setAttribute('d', [
+    'M72 1117 C119 1123 207 1040 167 1087 C145 1115 80 1148 104 1124',
+    'C138 1090 211 1067 181 1100 C150 1138 125 1139 155 1117',
+    'C190 1091 165 1138 193 1121 C216 1107 216 1093 201 1107',
+    'C181 1126 204 1142 247 1096 C273 1068 250 1067 232 1101',
+    'C203 1156 261 1094 262 1104 C263 1114 242 1133 269 1114',
+    'C302 1090 269 1133 299 1117 C337 1097 363 1054 335 1079',
+    'C315 1097 274 1156 321 1113 C353 1084 312 1136 350 1110',
+    'C374 1094 348 1124 376 1112 C398 1103 436 1087 425 1101',
+    'C411 1119 147 1144 169 1133 C198 1119 395 1135 519 1111'
+  ].join(' '));
+  const stroke = new Path2D(pen.getAttribute('d')), length = pen.getTotalLength();
+  const penInk = kit.css('--primary', red);
   // Layout traced from APS's real Proposal.xlsx printed to PDF (two 2026 proposals compared): positions below are
   // in the PDF's 110 dpi pixels (935 x 1210 page) and scaled to the canvas with K.
   function draw(){ const w = cv.width, h = cv.height, K = w/935, BF = '"Bahnschrift","DIN Alternate","Barlow","Arial",sans-serif', AF = 'Arial,"Helvetica",sans-serif';
@@ -86,11 +102,12 @@ APS3D.models['proposal'] = function(T, kit, opts){
     R(51, 1062, 577, 0, 3); R(685, 1062, 833, 0, 3); T('Print Name', 55, 1090, 16.5); T('Date', 687, 1090, 16.5);
     R(51, 1140, 577, 0, 3); T('Signature', 55, 1168, 16.5);
     // ---- signature: one pen path on the Signature line, drawn up to st.signed
-    if(st.signed > 0){ const b = 1134, x = 70, pts = [[x+12,b-4],[x+34,b-48],[x+44,b-1],[x+62,b-40],[x+76,b+1],[x+102,b-19],[x+120,b],[x+139,b-29],[x+158,b-1],[x+182,b-19],[x+204,b],[x+231,b-34],[x+242,b+1],[x+279,b-12],[x+320,b-22]];
-      const pth = new Path2D(); pth.moveTo(pts[0][0], pts[0][1]); for(let i=1;i<pts.length-1;i++){ const mx = (pts[i][0]+pts[i+1][0])/2, my = (pts[i][1]+pts[i+1][1])/2; pth.quadraticCurveTo(pts[i][0], pts[i][1], mx, my); }
-      g.save(); g.strokeStyle = '#1b2a6b'; if(opts.homeView){g.translate(70,1134);g.scale(1.42,1.68);g.translate(-70,-1134);}
-      g.lineWidth = opts.homeView ? 6.8 : 3.2; g.lineCap = 'round'; g.lineJoin = 'round'; const L = opts.homeView ? 382 : 1000; g.setLineDash([L*st.signed, L]); g.stroke(pth); g.restore();
-      if(st.signed > .96){ g.fillStyle = '#1b2a6b'; g.font = '500 22px "Segoe Script","Brush Script MT",cursive'; g.fillText('12/9/26', 706, 1056); } }
+    if(st.signed > 0){
+      g.save(); g.strokeStyle = penInk;
+      g.lineWidth = opts.homeView ? 5 : 3.2; g.lineCap = 'round'; g.lineJoin = 'round';
+      if(st.signed < 1) g.setLineDash([length*st.signed, length]);
+      g.stroke(stroke); g.restore();
+      if(st.signed > .96){ g.fillStyle = penInk; g.font = '500 22px "Segoe Script","Brush Script MT",cursive'; g.fillText('12/9/26', 706, 1056); } }
     // ---- SOLD stamp, over the open right side of the acceptance block
     if(st.stamp > 0){ const a = Math.min(1, st.stamp*1.4), sc = 1 + (1-st.stamp)*.35; g.save(); g.translate(opts.homeView?729:760, 1128); g.rotate(-.2); const size=sc*(opts.homeView?.88:.56); g.scale(size,size); g.globalAlpha = a*.88; g.strokeStyle = red; g.fillStyle = red; g.lineWidth = 9; g.strokeRect(-170,-74,340,148); g.lineWidth = 3; g.strokeRect(-154,-58,308,116);
       g.font = '800 120px "Barlow Condensed","Arial Narrow",Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SOLD', 0, 8); g.restore(); g.textBaseline = 'alphabetic'; g.textAlign = 'left'; }

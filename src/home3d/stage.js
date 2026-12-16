@@ -123,14 +123,16 @@ function applyAt(p, t){ let moved = false;
     if(k.mv && (u < 1 || !k.doneOnce)){ moved = true; if(u >= 1) k.doneOnce = true; }
     k.f(k.e(u)); if(u===1)k.finished=true; }
   if(moved) H3.shadowDirty = true; }
-H3.play = function(tracks, done){
+H3.play = function(tracks, done, keepResolution=false){
   H3.stop();
   tracks = tracks.filter(Boolean).sort((a,b)=>a.s - b.s);
   for(let i = tracks.length - 1; i >= 0; i--) if(!tracks[i].cue) tracks[i].f(0);   // starting values: the earliest track wins
   H3.shadowDirty = true;
   const total = tracks.reduce((m,t)=>Math.max(m, t.s + t.d), 0);
   if(pending){ cancelAnimationFrame(pending); pending = 0; }
-  const p = playing = {tracks, total, done, t:0, last:0, lag:0};
+  // Avoid reallocating the drawing buffer twice for a monitor-only update.
+  const native = keepResolution && H3.size.w*H3.size.h*PR_REST()**2 <= 1500000;
+  const p = playing = {tracks, total, done, native, t:0, last:0, lag:0};
   const log = p.log = {frames:0, maxMs:0, sumMs:0, maxGap:0, total, programs0:H3.renderer.info.programs.length}; H3.playLog = [log];
   const frame = (now)=>{
     if(playing !== p) return;
@@ -153,7 +155,7 @@ H3.play = function(tracks, done){
     applyAt(p, p.t);
     const end = p.t >= p.total;
     if(end){ playing = null; raf = 0; if(p.done) p.done(); H3.render(true); }
-    else H3.render(false);
+    else H3.render(p.native && !p.slow);
     if(!log.frames && H3.clickAt) log.firstFrameMs = performance.now() - H3.clickAt;
     const ms = performance.now() - c0; log.frames++; log.sumMs += ms; if(ms > log.maxMs){ log.maxMs = ms; log.maxAt = Math.round(p.t); } (log.ms = log.ms || []).push(Math.round(ms));
     { const pr = H3.renderer.info.programs; if(log.pc == null) log.pc = log.programs0; if(pr.length > log.pc){ (log.newProg = log.newProg || []).push(Math.round(p.t)+':'+pr.slice(log.pc).map(x=>x.name).join('+')); log.pc = pr.length; } log.programs = pr.length; }
@@ -167,7 +169,7 @@ H3.stop = function(){ cancelAnimationFrame(pending); pending = 0; if(raf) cancel
 H3.finishNow = function(){ const p = playing; if(!p) return; H3.stop(); applyAt(p, p.total); if(p.done) p.done(); };
 /* for the headless checks only: H3.manual = true, then H3.seek(ms) poses and renders a hand-off at a time; seek past the end finishes it */
 H3.seek = function(t){ const p = H3.held; if(!p) return false; applyAt(p, t);
-  if(t >= p.total){ playing = null; H3.held = null; if(p.done) p.done(); H3.render(true); return false; } H3.render(false); return true; };
+  if(t >= p.total){ playing = null; H3.held = null; if(p.done) p.done(); H3.render(true); return false; } H3.render(p.native); return true; };
 H3.total = ()=>H3.held ? H3.held.total : 0;
 
 /* ---------- fading ---------- */

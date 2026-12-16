@@ -144,6 +144,8 @@ const BUILD = {
   },
   proposal(){
     const p = M['proposal'](T, kit, {flat:true,homeView:true}); p.group.position.set(L.prop.x, 29, L.prop.z); p.group.rotation.y = L.prop.yaw; p.group.scale.setScalar(PS); scene.add(p.group);
+    // Prime the dashed pen stroke and handwritten date before the first hand-off.
+    p.animate(.44);
     H3.prepFade(p.group); O.prop = p; O.propRest = p.group.position.clone();
   },
   office(){
@@ -153,14 +155,14 @@ const BUILD = {
     tex.generateMipmaps=false;
     tex.minFilter=T.LinearFilter;
     tex.anisotropy=1;
-    const text=(s,x,y,size,ink,weight=600)=>{
-      g.fillStyle=ink;g.font=weight+' '+size+'px "Public Sans",Arial,sans-serif';g.fillText(s,x,y,1570-x);
+    const text=(s,x,y,size,ink,weight=600,maxWidth=1570-x)=>{
+      g.fillStyle=ink;g.font=weight+' '+size+'px "Public Sans",Arial,sans-serif';g.fillText(s,x,y,maxWidth);
     };
     const ink='#252c37', muted='#5e697b';
-    O.drawOffice=(trace,share,sold,expand=0)=>{
+    O.drawOffice=(trace,share,sold,expand=0,proposal=sold)=>{
       const job=sold>.47;
       O.takeoff.set(trace);
-      propAnim(sold);
+      propAnim(proposal);
       O.scr.emissiveMap=tex;
       g.fillStyle='#edf0f4';g.fillRect(0,0,1600,900);
       g.fillStyle=ink;g.fillRect(0,0,1600,68);
@@ -168,7 +170,8 @@ const BUILD = {
       text(expand>.5?'VERTEX BD     /     3RD FLOOR':job?'BUILD PLAN     /     SIGNED PROPOSAL':'TAKEOFF     /     WALL PANEL PROPOSAL',161,45,29,'white');
       if(job)text('APS 2656',1380,47,34,'white',800);
       const a=share*(1-expand);
-      const x=lerp(244,25,a),y=lerp(86,133,a),w=lerp(1176,985,a);
+      // Only Design expands the sheet. Bid slides the page over its right margin.
+      const x=lerp(25,244,expand),y=lerp(133,86,expand),w=lerp(985,1176,expand);
       g.drawImage(O.plan.canvas,x,y,w,w*2/3);
       if(sold>.29){
         g.globalAlpha=seg(sold,.29,.65,E.sine);
@@ -176,18 +179,16 @@ const BUILD = {
       }
       g.globalAlpha=1-seg(sold,.25,.6);g.drawImage(O.takeoff.mesh.material.map.image,x,y,w,w*2/3);g.globalAlpha=1;
       if(a>0){
-        const left=1598-a*547;
-        g.fillStyle='#ccd1d8';g.fillRect(left+6,104,509,663);
+        const left=lerp(1600,986,a);
+        g.fillStyle='rgba(20,30,45,.16)';g.fillRect(left-6,103,520,659);
         g.drawImage(O.prop.canvas,left,94,509,659);
-        const sign=seg(sold,.05,.48);
         g.fillStyle=job?kit.red:ink;g.fillRect(left,768,509,85);
-        text(job?'SOLD   /   P.O.  APS 2656':'PROPOSAL     /     REVIEW',left+28,824,34,'white',800);
-        if(sign>0){
-          g.save();g.globalAlpha=sign;g.fillStyle='white';g.fillRect(left+20,657,280,54);
-          g.drawImage(O.prop.canvas,68,1158,505,89,left+24,660,272,49);g.restore();
-        }
+        text(job?'SOLD   /   P.O.  APS 2656':'PROPOSAL     /     REVIEW',left+28,824,34,'white',800,453);
+      }
+      if(expand<1){
+        g.globalAlpha=1-expand;
         text(job?'BUILD PLAN   /   3E-1':'BID PLAN    /    WALL TAKEOFF',30,844,32,ink,700);
-        text('3RD FLOOR',784,844,31,muted);
+        text('3RD FLOOR',784,844,31,muted);g.globalAlpha=1;
       }
       tex.needsUpdate=true;
     };
@@ -570,12 +571,18 @@ TR[0]=()=>[
   tr(0,2050,u=>O.drawOffice(seg(u,0,.66,E.soft),seg(u,.56,1),0),E.lin),
   cue(40,()=>mark(0)),cue(280,()=>mark(1)),cue(1250,()=>mark(4))
 ];
-TR[1]=()=>[
-  // The proposal finishes stamping at .62. Use the whole track for the
-  // signature and stamp instead of holding a still for the last third.
-  tr(0,1820,u=>O.drawOffice(1,1,.65*u),E.lin),
-  cue(820,()=>mark(0)),cue(1360,()=>mark(3))
-];
+TR[1]=()=>{
+  // The pen reaches .45 in 900 ms. Shift the plan change, stamp and cues
+  // forward together by the 360 ms saved, keeping their original durations.
+  const write=900, saved=360, duration=1820-saved;
+  return [
+    tr(0,duration,u=>{
+      const ms=u*duration, sold=(ms+saved)/2800;
+      O.drawOffice(1,1,sold,0,ms<write ? .45*ms/write : sold);
+    },E.lin),
+    cue(820-saved,()=>mark(0)),cue(1360-saved,()=>mark(3))
+  ];
+};
 TR[2]=function(full){
   const m=O.mini;
   return [
@@ -1092,8 +1099,17 @@ function crossFade(){
   const fade=transition=still.animate({opacity:[1,0]}, {duration:300,easing:'ease-in-out'});
   fade.onfinish=fade.oncancel=()=>{ still.remove(); if(transition===fade)transition=null; };
 }
-function forward(k, done){ if(lastRest!==k-1) crossFade(); ensure(k); rest(k - 1); lightBoth(k - 1, k); const tracks = TR[k](true); H3.play(tracks, ()=>{ rest(k); if(done) done(); }); }
-function replay(k, done){ if(lastRest!==k || k===5) crossFade(); ensure(k); rest(k); const tracks = TR[k](false); H3.play(tracks, ()=>{ rest(k); if(done) done(); }); }
+// Bid and Sold animate only the monitor. Their last frame already has
+// the final picture, so leave the desk, camera and offstage models alone.
+function playStep(k, tracks, done){
+  H3.play(tracks, ()=>{
+    if(k<=1){ lastRest=k; lightAt(k); }
+    else rest(k);
+    if(done) done();
+  }, k<=1);
+}
+function forward(k, done){ if(lastRest!==k-1) crossFade(); ensure(k); rest(k - 1); lightBoth(k - 1, k); const tracks = TR[k](true); playStep(k, tracks, done); }
+function replay(k, done){ if(lastRest!==k || k===5) crossFade(); ensure(k); rest(k); const tracks = TR[k](false); playStep(k, tracks, done); }
 
 function jump(k, done){
   H3.stop(); rest(k); H3.render(true);
