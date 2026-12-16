@@ -287,8 +287,8 @@ const BUILD = {
     // The loose air hose normally draped across the outfeed is put away for the cut.
     // Centre the 12-inch tooth circle over the 5.5-inch stock. The bottom
     // corners are 5.88 inches from the arbor at full travel.
-    const s = H3.shop('saw-line',{screen:'cutlist', floor:false, lumber:false,
-      coil:false, merge:false, slide:-.86, arborHeight:5.2});
+    const s = H3.shop('saw-line',{screen:'cutlist', wall:false, boxes:false, outlets:false, freestanding:true,
+      floor:false, lumber:false, coil:false, merge:false, slide:-.86, arborHeight:5.2});
     s.group.position.copy(L.saw); scene.add(s.group);
     const c = O.cab = s.cabinet;
     scene.attach(c.group);
@@ -308,10 +308,14 @@ const BUILD = {
       const keep=new Set([pusher,head,lowerGuard,linkPivot,blade,hose]);
       for(const part of [...s.group.children,head,lowerGuard,linkPivot]) H3.mergeStatic(part,keep);
     });
+    // The overhead run would project a long, cut-off stripe onto the stage.
+    s.parts.duct.traverse(o=>{ if(o.isMesh) o.castShadow=false; });
+    s.saw.parts.hose.castShadow=false;
+    // Keep the overhead connection seated while the saw rises and sinks.
     // No stagger along the bearing surface. The stock bridges all three
     // sections during the feed, and the offcut spans the left joint.
     H3.prepFade(s.group); O.saw = s;
-    O.sawSet = makeSet(s.group,30,[s.parts.infeed,s.parts.saw,s.parts.outfeed,s.parts.shelf]);
+    O.sawSet = makeSet(s.group,30,[s.parts.infeed,s.parts.saw,s.parts.outfeed,s.parts.shelf,s.parts.duct]);
     const paint=c.drawScreen, map=c.parts.screen.material.map;
     let last=-1;
     c.drawScreen=row=>{

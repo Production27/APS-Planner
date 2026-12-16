@@ -8,6 +8,7 @@
      gap 43.25 with saw (45 fallback)                    clear space between the tables for the saw shelf
      wall true, floor true, boxes true, duct true, shelf true, saw true, cabinet true, pedal true (yellow two-pedal foot switch)
      lumber true               cut pieces on the outfeed (uses kit.board)
+     freestanding             overhead dust drop and floor-fed pedal, independent of the wall
      row, screen               passed to the cabinet
      coil true                 loose air hose across the outfeed
      slide, arborHeight, merge passed to the saw
@@ -117,8 +118,10 @@ APS3D.models['saw-line'] = function(T, kit, opts){
       mergePart(sg); }
     /* ---- dust collection: galvanized drop on the wall, tan flex hose to the saw ---- */
     if(opts.duct !== false){ const dg = kit.group(group); parts.duct = dg; const dx = DX, dz = DZ;
-      mesh(kit.cyl(2.2, 80, 'y', 24), zinc, dx, 130, dz, dg); for(let y = 110; y < 170; y += 30) mesh(kit.cyl(2.3, .5, 'y', 24), zinc, dx, y, dz, dg, false);   // seams
-      [112, 150].forEach(y=>{ mesh(formed(7, .9, .12, .05, .03), zinc, dx, y, dz-2.3, dg, false); mesh(kit.tube([[dx-2.4,y,dz-2.2],[dx-2.5,y,dz],[dx,y,dz+2.5],[dx+2.5,y,dz],[dx+2.4,y,dz-2.2]], .16, {segments:20, radial:6}), zinc, 0,0,0, dg, false); });
+      const length = opts.freestanding ? 180 : 80;
+      mesh(kit.cyl(2.2, length, 'y', 24), zinc, dx, 90 + length/2, dz, dg);
+      for(let y = 110; y < 170; y += 30) mesh(kit.cyl(2.3, .5, 'y', 24), zinc, dx, y, dz, dg, false);   // seams
+      if(!opts.freestanding) [112, 150].forEach(y=>{ mesh(formed(7, .9, .12, .05, .03), zinc, dx, y, dz-2.3, dg, false); mesh(kit.tube([[dx-2.4,y,dz-2.2],[dx-2.5,y,dz],[dx,y,dz+2.5],[dx+2.5,y,dz],[dx+2.4,y,dz-2.2]], .16, {segments:20, radial:6}), zinc, 0,0,0, dg, false); });
       for(const y of [89.31,89.76,90.38]){
         mesh(kit.cyl(2.27,.27,'y',28),zinc,dx,y,dz,dg);
         mesh(new T.BoxGeometry(.83,.31,.42),char,dx+.62,y,dz+2.16,dg);
@@ -238,7 +241,15 @@ APS3D.models['saw-line'] = function(T, kit, opts){
         mesh(kit.cyl(.076,.024,'y',10),char,x,.37,2.98,pg);
       }
       mesh(kit.cyl(.097,.022,'y',12),M.slot,0,4.18,-1.96,pg);
+      if(opts.freestanding){
+        // Short sweep into a floor flange, in pedal coordinates.
+        mesh(kit.cyl(.62,1.1,'z',12),zinc,0,.66,-2.66,pg);
+        mesh(kit.tube([[0,.66,-3],[0,.66,-7],[0,.59,-7.5],[0,.37,-7.78],[0,0,-7.82]],.45,{segments:16,radial:8}),zinc,0,0,0,pg);
+        mesh(kit.cyl(1.08,.25,'y',16),zinc,0,.13,-7.82,pg);
+      }
       mergePart(pg);
+    }
+    if(opts.pedal!==false && !opts.freestanding){
       // rigid conduit: straight back from the pedal along the floor to the wall, left along the wall base behind the saw,
       // then up the wall into the junction box under the outlet box (leg-foot-pedal.jpg, saw-3.jpg, saw-front.jpg)
       const ox = outletX, px = XO - 6.35, r = .45, run = kit.group(group); parts.pedalConduit = run;
