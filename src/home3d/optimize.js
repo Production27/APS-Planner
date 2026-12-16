@@ -9,6 +9,71 @@
 'use strict';
 const T = window.THREE, H3 = window.H3;
 
+// Home's closest machine view is still several feet away. Keep the same
+// profiles and datums, with fewer samples on curves and small hardware.
+H3.shop = function(name,opts){
+  const k=H3.kit, shop=Object.create(k);
+  const saw=name==='saw-line';
+  const limit=saw ? .75 : 1.25;
+  const geometry={...T,
+    ExtrudeGeometry:class extends T.ExtrudeGeometry {
+      constructor(shape,o={}){
+        super(shape,{...o,curveSegments:Math.min(o.curveSegments||12,saw?4:2),bevelSegments:1});
+      }
+    }
+  };
+  shop.cyl=(r,len,axis,n,top)=>k.cyl(r,len,axis,Math.min(n||24,r<1?6:16),top);
+  shop.rbox=(w,h,d)=>new T.BoxGeometry(w,h,d);
+  shop.extrude=(shape,d,o)=>k.extrude(shape,d,{...o,curveSegments:3,bevelSegments:1});
+  shop.tube=(pts,r,o)=>k.tube(pts,r,{...o,segments:Math.min(o?.segments||48,Math.max(8,pts.length*2)),radial:6});
+  // Do not upload print-resolution decals for parts a few pixels across.
+  shop.canvas=(w,h,draw)=>{
+    if(Math.max(w,h)<=256)return k.canvas(w,h,draw);
+    // Keep the wide cabinet logo sharp through the monitor close-up.
+    const scale=(saw && w>2000 && h>256 ? 1024 : 256)/Math.max(w,h);
+    return k.canvas(Math.ceil(w*scale),Math.ceil(h*scale),g=>{
+      g.scale(scale,scale);draw(g,w,h);
+    });
+  };
+  shop.mesh=(g,m,x,y,z,parent,cast,recv)=>{
+    const p=g.parameters;
+    const small=p && (g.type==='CylinderGeometry' ?
+      Math.max(p.radiusTop*2,p.radiusBottom*2,p.height)<limit :
+      g.type==='BoxGeometry' && Math.max(p.width,p.height,p.depth)<limit ||
+      g.type==='CircleGeometry' && p.radius*2<limit);
+    return k.mesh(g,m,x,y,z,small?null:parent,cast,recv);
+  };
+  const model=APS3D.models[name](geometry,shop,opts);
+  // The bridge's warning labels and small inventory stickers would each
+  // need their own texture and draw call even when only a few pixels wide.
+  const labels=[];
+  const materials=new Map(), accent=new T.Color(k.red);
+  model.group.traverse(o=>{
+    const m=o.material;
+    if(!saw && m?.map && o.geometry?.type==='PlaneGeometry'){
+      const {width,height}=o.geometry.parameters;
+      if(Math.max(width,height)<6) labels.push(o);
+    }
+    if(!m?.isMeshStandardMaterial || m===model.cabinet?.parts.screen.material)return;
+    if(!materials.has(m)){
+      const simple=new T.MeshStandardMaterial().copy(m);
+      simple.normalMap=simple.bumpMap=simple.roughnessMap=simple.metalnessMap=null;
+      const c=simple.color,hsl=c.getHSL({});
+      if(hsl.s>.12 && !c.equals(accent)){
+        // Keep factory accent panels in the project colour and neutralize
+        // other paint without recolouring shared kit materials.
+        if(hsl.h<.035 || hsl.h>.96 || (saw && hsl.h<.16 && hsl.s>.75))c.copy(accent);
+        else c.setHSL(0,0,hsl.l);
+        simple.emissive.set(0);
+      }
+      materials.set(m,simple);
+    }
+    o.material=materials.get(m);
+  });
+  labels.forEach(o=>o.removeFromParent());
+  return model;
+};
+
 H3.applyHide = function(root, list){
   if(!list || !list.length) return 0;
   const meshes = []; root.traverse(o=>{ if(o.isMesh) meshes.push(o); });

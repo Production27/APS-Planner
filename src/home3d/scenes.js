@@ -24,10 +24,9 @@ const PI = Math.PI;
 const L = {
   plan:{x:-8.5, z:1.8, yaw:.03},        // plan sheet lying on the desk
   prop:{x:19.7, z:1.7, yaw:-.08},       // proposal clipboard beside it
-  cab:V3(-0.4, 0, -11.94),              // EasyFrame cabinet: its screen lands exactly where the office monitor's screen was
-  saw:V3(56.1, 0, 12.66),               // saw-line origin (blade line)
+  saw:V3(53, 0, 5.06),                 // cabinet screen at (0,59.8,-6.4)
   frame:V3(175, 0, 10),                 // framing-line origin: 3E-1 lies centred at x 165 on the Triad table
-  wallTable:V3(165, 36.8, 10 - 97.125/2),
+  wallTable:V3(165, 36.75, 10 - 97.125/2),
   bunk0:V3(165, 0, 10),                 // where the bunk is made up, on the floor
   XT:330, bunkZ:10,                     // trailer centre line, and where the bunk sits along it
   job:V3(330, 0, 31)                    // job-site deck: 3E-1 lying on it lines up with the bunk on the trailer
@@ -38,7 +37,7 @@ const CAMS = [
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
-  {tx:114, ty:26, tz:18, dist:266, az:-18, el:29},
+  {tx:101, ty:26, tz:13, dist:260, az:-18, el:29},
   {tx:165, ty:38, tz:10, dist:236, az:-21, el:41},
   {tx:-235,ty:18,tz:-648,dist:646,az:-21,el:40},
   {tx:1,ty:40.78,tz:-6.39,dist:31,az:0,el:2.57831}
@@ -66,14 +65,14 @@ function optimize(name, root, merge){
 }
 
 /* ---------------- small helpers ---------------- */
-function makeSet(group, rise){
+function makeSet(group, rise, together=[]){
   group.updateMatrixWorld(true);
   const kids = group.children.map(c=>{ let x = c.position.x; try{ const b = new T.Box3().setFromObject(c); if(!b.isEmpty()){ const m = (b.min.x + b.max.x)/2; if(isFinite(m) && Math.abs(m) < 3000) x = m; } }catch(e){} return {c, x}; })
     .sort((a,b)=>a.x - b.x).map(o=>o.c);
   kids.forEach(c=>{ c.userData.y0 = c.position.y; });
   const set = { group, kids, rise,
     show(a){ group.visible = a > .003; kids.forEach(c=>{ c.position.y = c.userData.y0; H3.fade(c, a); }); },
-    start(c, dir, s, span){ const n = kids.length, i = kids.indexOf(c); return s + (n > 1 ? (dir > 0 ? i : n - 1 - i)/(n - 1) : 0)*span; },
+    start(c, dir, s, span){ const n = kids.length, i = kids.indexOf(together.includes(c)?together[0]:c); return s + (n > 1 ? (dir > 0 ? i : n - 1 - i)/(n - 1) : 0)*span; },
     // dir 1: pieces rise in one after another (left to right); -1: they sink away. Each rises/sinks AND fades.
     tracks(dir, s, span, dur){
       return kids.map(c=>mv(set.start(c, dir, s, span), dur, u=>{ const a = dir > 0 ? u : 1 - u; if(a > .003) group.visible = true; c.position.y = c.userData.y0 - (1 - a)*rise; H3.fade(c, a); }, dir > 0 ? E.out : E.in2)); } };
@@ -282,18 +281,35 @@ const BUILD = {
     };
   },
   saw(){
-    const s = M['saw-line'](T, kit, {cabinet:false, floor:false, lumber:false}); s.group.position.copy(L.saw); scene.add(s.group);
-    const keep = new Set([s.parts.saw, s.parts.infeed].filter(Boolean));
-    optimize('saw', s.group, ()=>{ s.group.children.forEach(k=>{ if(!keep.has(k)) H3.mergeStatic(k); });
-      // the miter saw: only its head swings down; the shelf, base, table and fences are merged
-      const sp = (s.saw && s.saw.parts) || {}, still = ['stand','bridge','estop','base','turntable','fenceL','fenceR','miter'];
-      const moving = new Set(Object.keys(sp).filter(n=>still.indexOf(n) < 0).map(n=>sp[n]).filter(o=>o && o.isObject3D));
-      if(s.parts.saw) H3.mergeStatic(s.parts.saw, moving); });
-    H3.prepFade(s.group); O.saw = s; O.sawSet = makeSet(s.group, 30);
-    // the pusher bar's end on the infeed (world x) for a pusher pose t: the board is fed with its end against it
-    const XI = s.dims.x0 + 252, sawEnd = L.saw.x + XI, REACH = Math.max(4, -XI - 2.5);
-    O.barEnd = t=>sawEnd - (252 - 14) + (252 - 14 - 58)*t + 58 + REACH;
-    const c = M['easyframe-cabinet'](T, kit, {row:2}); c.group.position.copy(L.cab); scene.add(c.group); H3.prepFade(c.group); O.cab = c;
+    // Use the installed cabinet (including its leads), but animate it separately.
+    // The loose air hose normally draped across the outfeed is put away for the cut.
+    // Centre the 12-inch tooth circle over the 5.5-inch stock. The bottom
+    // corners are 5.88 inches from the arbor at full travel.
+    const s = H3.shop('saw-line',{screen:'cutlist', floor:false, lumber:false,
+      coil:false, merge:false, slide:-.86, arborHeight:5.2});
+    s.group.position.copy(L.saw); scene.add(s.group);
+    const c = O.cab = s.cabinet;
+    scene.attach(c.group);
+    H3.prepFade(c.group);
+    // Register the roller crowns flush with the bed for a level cut.
+    for(const table of [s.table,s.outfeed])table.parts.rollers.position.y-=.03;
+    const pusher = s.table.parts.pusher;
+    const tip = t=>{
+      s.animate(t);
+      s.group.updateMatrixWorld(true);
+      return new T.Box3().setFromObject(pusher,true).max.x;
+    };
+    const x0=tip(0), stroke=tip(1)-x0;
+    s.animate(0);
+    optimize('saw',s.group,()=>{
+      const {head,lowerGuard,linkPivot,blade,hose}=s.saw.parts;
+      const keep=new Set([pusher,head,lowerGuard,linkPivot,blade,hose]);
+      for(const part of [...s.group.children,head,lowerGuard,linkPivot]) H3.mergeStatic(part,keep);
+    });
+    // No stagger along the bearing surface. The stock bridges all three
+    // sections during the feed, and the offcut spans the left joint.
+    H3.prepFade(s.group); O.saw = s;
+    O.sawSet = makeSet(s.group,30,[s.parts.infeed,s.parts.saw,s.parts.outfeed,s.parts.shelf]);
     const paint=c.drawScreen, map=c.parts.screen.material.map;
     let last=-1;
     c.drawScreen=row=>{
@@ -315,10 +331,10 @@ const BUILD = {
     };
     c.drawScreen(0);
     // the board fed into the saw, and the stack of 3E-1's pieces on the outfeed
-    const zIn = L.saw.z - 7 + 2.75, y = 36.75;
+    const zIn = L.saw.z + s.table.dims.fenceFaceZ + 2.75, y = s.dims.deckTop + .75;
     const label = (b, txt)=>{ const l = kit.label(txt, {w:9, h:2.25, align:'left', font:'600 76px "Courier New",monospace', color:'rgba(30,32,40,.84)'}); l.rotation.x = -PI/2; l.position.set(6.2, .762, -b.userData.w/2 + 1.55); b.add(l); return b; };
     const cut = O.cut = {group:new T.Group()}; scene.add(cut.group);
-    const x0 = O.barEnd(0), stockL = L.saw.x - .2 - x0; O.pushT1 = 144.4/(O.barEnd(1) - O.barEnd(0));
+    const stockL = L.saw.x - .2 - x0; O.pushT1 = 144.4/stroke;
     cut.stock = kit.board({size:'2x6', length:stockL}); cut.stock.position.set(x0, y, zIn); cut.group.add(cut.stock); cut.stockX = x0;
     cut.rest = kit.board({size:'2x6', length:stockL - 144.4}); cut.rest.position.set(x0 + 144.4, y, zIn); cut.group.add(cut.rest);
     cut.fresh=label(kit.board({size:'2x6',length:144}),'3E-1  T  144');cut.group.add(cut.fresh);
@@ -332,16 +348,17 @@ const BUILD = {
     H3.prepFade(cut.group);
   },
   frame(){
-    const f = M['framing-line'](T, kit, {wall:false, ceiling:false, floor:false, extras:false, lumber:false, crane:false});
-    // Park the carriage and stops above the 5.5-inch panel before merging.
-    const accessories=f.parts.bridge.children.filter(c=>c.isGroup);
-    const carriage=accessories.find(c=>c.position.x===-5.5&&c.position.y===47.5);
-    const stops=accessories.find(c=>c.position.x===30&&c.position.y===38);
-    if(carriage)carriage.position.y+=12.5;
-    if(stops)stops.position.y+=6.5;
+    const f = H3.shop('framing-line',{wall:false, ceiling:false, floor:false, extras:false,
+      lumber:false, crane:false, merge:false, release:true, distanceView:true, layout:{wall:97.125-2.25}});
+    // The plate centres straddle the roller lanes. Park the tool above the moving panel.
+    L.wallTable.y=f.dims.wheelTop+2.75;
+    const gantry=f.parts.gantry.userData.model;
+    gantry.parts.tool.position.y+=6;
     f.group.position.copy(L.frame); scene.add(f.group);
-    const keep = new Set([f.parts.bridge, f.parts.header].filter(Boolean));
-    optimize('frame', f.group, ()=>{ f.group.children.forEach(k=>H3.mergeStatic(k, keep)); if(f.parts.bridge) H3.mergeStatic(f.parts.bridge); });   // the bridge moves as one piece
+    optimize('frame', f.group, ()=>{
+      const keep=new Set([f.parts.bridge]);
+      for(const part of [...f.group.children,f.parts.bridge]) H3.mergeStatic(part,keep);
+    });
     H3.prepFade(f.group); O.frame = f; O.frameSet = makeSet(f.group, 36);
   },
   wall(){
@@ -362,18 +379,19 @@ const BUILD = {
     const b = M['bunk'](T, kit, {layers:4, bunk:2, sheathing:false}); b.group.rotation.y = -PI/2; b.group.position.copy(L.bunk0); scene.add(b.group); optimize('bunk', b.group, ()=>H3.mergeStatic(b.group, new Set([b.parts.layers[2], b.parts.layers[3], b.parts.straps, b.parts.tag].filter(Boolean)))); H3.prepFade(b.group); O.bunk = b;
     O.bunkHolder = b.parts.layers[2].children[0];
   },
-  fork(){ const f = M['forklift'](T, kit, {}); scene.add(f.group);
+  fork(){ const f = H3.shop('forklift',{}); scene.add(f.group);
     // measured on the model (facing +Z before it is turned): how far in front of its origin the carriage/mast reach
     // (that face must stop at the bunk) and where the fork tips are
     f.group.updateMatrixWorld(true); const fb = new T.Box3(), tb = new T.Box3(), forks = f.parts.forks;
     const under = (o, root)=>{ for(let p=o; p; p=p.parent) if(p === root) return true; return false; };
     f.group.traverse(o=>{ if(!o.isMesh || under(o, forks)) return; if(under(o, f.parts.carriage) || under(o, f.parts.mast)){ o.geometry.computeBoundingBox(); tb.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); fb.union(tb); } });
     const kb = new T.Box3(); forks.traverse(o=>{ if(o.isMesh){ o.geometry.computeBoundingBox(); tb.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); kb.union(tb); } });
-    O.forkFront = fb.max.z; O.forkTip = kb.max.z; O.forkHeel = kb.min.z;
+    // Clear the curved heel before the flat bearing surface starts.
+    O.forkFront = Math.max(fb.max.z, kb.min.z + 3.6); O.forkTip = kb.max.z; O.forkHeel = kb.min.z;
     O.FO = 97.125/2 + .15 + .6 + O.forkFront;                // forklift origin to bunk centre when the carriage is 0.6 in off the bunk's face
     f.group.rotation.y = PI/2;
-    const keep = new Set([f.parts.wheelFL,f.parts.wheelFR,f.parts.steerL,f.parts.steerR,f.parts.mastMid, f.parts.mastInner, f.parts.carriage].filter(Boolean));
-    optimize('fork', f.group, ()=>{ H3.mergeStatic(f.group, keep); [f.parts.mastMid, f.parts.mastInner, f.parts.carriage].forEach(p=>p && H3.mergeStatic(p, keep)); });   // each lifting stage merged on its own
+    // The model batches its own static geometry. Its chains, hoses and mast
+    // stages must remain independent when the carriage travels.
     H3.prepFade(f.group); O.fork = f; },
   rig(){
     const r = M['truck-rig'](T, kit, {}); const h = new T.Group(); h.rotation.y = -PI/2; h.add(r.group); scene.add(h);
@@ -390,7 +408,7 @@ const BUILD = {
     const root=new T.Group();scene.add(root);
     const group=parent=>kit.group(parent,0,0,0);
     const paint=hex=>kit.paint(hex,{roughness:.59,metalness:.08});
-    const iron=paint('#383e47'),steel=paint('#757e89'),white=paint('#f7f7f5'),accent=paint(kit.red);
+    const iron=paint('#383e47'),steel=paint('#757e89'),white=paint('#f7f7f5');
     function block(parent,w,h,d,x,y,z,mat,r=0){
       return kit.mesh(r?kit.rbox(w,h,d,r,.16):new T.BoxGeometry(w,h,d),mat,x,y,z,parent);
     }
@@ -425,21 +443,15 @@ const BUILD = {
       partition('3I-4',106,52),
       {id:'3E-5',length:102.5,openings:[windowAt(30,36.25)]}
     ]);
-    // Tower crane trolley is above the frame. Only its falls and hook block enter view.
-    const crane=group(root),hook=group(crane),loops=group(hook);
-    block(hook,25,23,14,0,0,0,accent,2);
-    for(const x of [-8,0,8])block(hook,4,21,14.5,x,0,0,iron).rotation.z=-.24;
-    for(const z of [-8,8]){
-      cyl(hook,6,2,'z',0,4,z,steel);
-      cyl(hook,3,3,'z',0,4,z,iron);
-    }
-    cyl(hook,4,7,'y',0,-14,0,steel);
-    kit.mesh(kit.tube([[0,-16,0],[-1,-20,0],[-6,-25,0],[-5,-31,0],[1,-33,0],[7,-30,0],[8,-24,0]],2.3),iron,0,0,0,hook);
-    const ropes=[-9,9].map(x=>cyl(crane,1.15,1,'y',x,0,0,iron));
-    // The cables continue far outside the shadow camera.
-    ropes.forEach(r=>r.castShadow=false);
-    loops.position.y=-32;
-    for(const z of [-47,47]){
+    // Only the four falls and lower block enter the shot. Place the load
+    // eye inside the forged bend, independent of the block height.
+    const crane=group(root), loops=group(crane);
+    const {group:blockGroup,parts:{hook,falls},units,seat}=M['hup-40-30'](T,kit,{hookOnly:true});
+    crane.add(blockGroup);
+    H3.mergeStatic(hook);
+    H3.mergeStatic(falls);
+    falls.traverse(o=>o.castShadow=false);
+    for(const z of [-42,42]){
       block(loops,105,4,4,0,-34,z,steel);
       for(const sign of [-1,1]){
         const line=cyl(loops,1,1,'y',0,0,0,iron);
@@ -447,17 +459,24 @@ const BUILD = {
         line.quaternion.setFromUnitVectors(V3(0,1,0),v.clone().normalize());
         block(loops,2,36,2,sign*51,-52,z,iron);
       }
-      block(loops,104,1.25,2.3,0,-70,z,iron);
+      block(loops,104,1.25,2.3,0,-69.125,z,iron);
     }
+    H3.mergeStatic(loops);
     const sling=group(crane);
     const lines=[-1,1].map(()=>cyl(sling,1.1,1,'y',0,0,0,iron));
+    function suspend(x,y,z){
+      blockGroup.position.set(x,y+seat,z);
+      falls.scale.y=(1500-y-seat)/units;
+      loops.position.set(x,y,z);
+    }
     function hoist(x,y,z,attached){
       sling.visible=false;
-      hook.position.set(x,y+104,z);loops.visible=attached;
-      ropes.forEach((r,i)=>{r.position.set(x+(i?9:-9),(1500+y+104)/2,z);r.scale.y=1500-y-104;});
+      loops.visible=attached;
+      suspend(x,y+72,z);
     }
     function wallHook(eye,tips){
-      hoist(eye.x,eye.y+32-104,eye.z,false);
+      loops.visible=false;
+      suspend(eye.x,eye.y,eye.z);
       sling.visible=!!tips;
       if(!tips)return;
       lines.forEach((line,i)=>{
@@ -485,7 +504,7 @@ const BUILD = {
     const bill=new T.Mesh(new T.PlaneGeometry(9.17,11.37),new T.MeshBasicMaterial({map:kit.tex(inv),transparent:true,toneMapped:false,depthWrite:false}));
     bill.renderOrder=12;root.add(bill);
     H3.prepFade(root);
-    O.site={group:root,extra,freight,crane,road,hoist,wallHook,sling,house,dock,rot,bill};
+    O.site={group:root,extra,freight,crane,hook,loops,road,hoist,wallHook,sling,house,dock,rot,bill};
     O.site.panels=planStacks(O.site);
     // Blend out only the floor shadow as the house becomes a screen drawing.
     const cover=O.site.cover=new T.Mesh(H3.floor.geometry,H3.floor.material.clone());
@@ -504,7 +523,7 @@ const ROOTS = k=>[[O.desk&&O.desk.group, O.plan&&O.plan.group, O.prop&&O.prop.gr
   [O.saw&&O.saw.group, O.cab&&O.cab.group, O.cut&&O.cut.group, O.morph&&O.morph.group], [O.frame&&O.frame.group, O.wall&&O.wall.group], [O.bunk&&O.bunk.group, O.fork&&O.fork.group, O.rigH, O.wallM,O.site&&O.site.group], [O.site&&O.site.group,O.wallM]][k] || [];
 
 /* forklift fork blade top (world y) for a lift value, and back */
-const forkTop = v=>.3 + 1.75 + 189*v, liftFor = y=>(y - 2.05)/189;
+const forkTop = v=>2.29 + 184.71*v, liftFor = y=>(y - 2.29)/184.71;
 const GAP_TOP = 15;                   // underside of the bunk's second wall (top of the 6 in forklift gap), above the bunk's base
 function bunkSet(v){
   O.bunk.animate(v);
@@ -540,7 +559,7 @@ function rest(k){
   // Return every board to the saw stack before any new traversal.
   if(O.cut)O.cut.pieces.forEach((b,i)=>{b.position.copy(O.cut.origins[i]);b.quaternion.identity();});
   // shop: saw line
-  if(O.saw){ const on = k === 3; O.sawSet.show(on ? 1 : 0); show(O.cab.group, on); O.cab.group.position.copy(L.cab); O.cab.group.scale.set(1,1,1); O.cab.drawScreen(0); cabGrow(1);
+  if(O.saw){ const on = k === 3; O.sawSet.show(on ? 1 : 0); show(O.cab.group, on); O.cab.group.position.y=0; O.cab.group.scale.set(1,1,1); O.cab.drawScreen(0); cabGrow(1);
     if(O.saw.saw && O.saw.saw.animate) O.saw.saw.animate(0); O.saw.animate(O.pushT1);
     const c = O.cut; show(c.group, on); c.group.position.set(0,0,0);
     // Panel sinks the remnant with the infeed. Forward Cut starts from Design,
@@ -616,7 +635,7 @@ function cabGrow(u, rags){ const p = O.cab && O.cab.parts; if(!p) return; if(rag
   [[p.logo, u], [p.stop, u], [p.rags, rags]].forEach(([o, v])=>{ if(o){ o.scale.setScalar(Math.max(.001, v)); o.visible = v > .002; } }); }
 TR[3] = function(full){
   const out = [], c = O.cut, cab = O.cab.group, sawM = O.saw.saw, set = O.sawSet, parts = O.saw.parts;
-  const close={...CAMS[3],tx:57,ty:42,dist:119,az:-19,el:17};
+  const close={...CAMS[3],tx:L.saw.x,ty:42,tz:L.saw.z,dist:119,az:-19,el:17};
   const feed = t=>{ O.saw.animate(t*O.pushT1); c.stock.position.x = c.stockX + 144.4*t; };
   let a0;
   if(full){
@@ -652,12 +671,12 @@ TR[3] = function(full){
       },E.sine),
       tr(2050,470,u=>cabGrow(1,u),E.out),
       ...set.tracks(1,1440,1160,620),
-      mv(tIn,620,u=>riseFade(c.stock,36.75,30,u),E.out),
+      mv(tIn,620,u=>riseFade(c.stock,c.freshFrom.y,30,u),E.out),
       mv(tOut,620,u=>{c.stack.position.y=0; H3.fade(c.stack,u);},E.out)
     );
     a0 = 2230;
   } else {
-    out.push(tr(0, 1, ()=>{ H3.fade(c.stock, 1); c.stock.position.y = 36.75; H3.fade(c.rest, 0); H3.fade(c.fresh, 0); feed(0); O.cab.drawScreen(0); }));
+    out.push(tr(0, 1, ()=>{ H3.fade(c.stock, 1); c.stock.position.y = c.freshFrom.y; H3.fade(c.rest, 0); H3.fade(c.fresh, 0); feed(0); O.cab.drawScreen(0); }));
     a0 = 0;
     out.push(camFlow(0,790,CAMS[3],close));
   }
@@ -707,7 +726,7 @@ TR[4] = function(full){
       tr(0, 1, ()=>{ O.frameSet.show(0); startWall(); }),
       ...O.sawSet.tracks(-1, 0, 500, 600),
       mv(0, 600, u=>{ riseFade(O.cab.group, 0, 30, 1 - u); }, E.in2),
-      mv(tIn, 600, u=>riseFade(c.rest, 36.75, 30, 1 - u), E.in2),
+      mv(tIn, 600, u=>riseFade(c.rest, c.freshFrom.y, 30, 1 - u), E.in2),
       ...O.frameSet.tracks(1, 1100, 560, 540),
 
       cue(650, ()=>mark(0))
@@ -733,7 +752,7 @@ TR[4] = function(full){
   // local Z controls elevation, so the opening stays on the roller tops.
   const feed=118, roll=2200, seated=roll+1070;
   out.push(mv(1840,360,u=>drop(cap,u),E.sine),
-    mv(1740,440,u=>H3.fade(opening,u),E.sine),
+    mv(2050,260,u=>H3.fade(opening,u),E.sine),
     mv(roll,seated-roll,u=>{ opening.position.x=-feed*(1-u); },E.sine));
   const span=610;
   boards.forEach((b,i)=>out.push(mv(seated+i/(boards.length-1)*span,350,u=>drop(b,u),E.sine)));
@@ -959,9 +978,11 @@ function driveAndUnload(out,start,full){
     tr(start+1870,740+unloadTime,v=>{
       const u=(v*(740+unloadTime)-740)/unloadTime;
       const across=seg(u,.26,.61,E.sine);
-      const view=camAt(truckCam,CAMS[5],across);
-      view.ty+=84*seg(u,-.25,.32,E.sine)*(1-seg(u,.54,.81,E.sine));
-      view.dist+=260*seg(u,-.25,.38,E.sine)*(1-seg(u,.49,1,E.sine));
+      const pickup=seg(u,-740/unloadTime,.12,E.sine);
+      const close={...truckCam,dist:265,az:-23,el:18,ty:O.deckY+58};
+      const view=camAt(camAt(truckCam,close,pickup),CAMS[5],across);
+      view.ty+=110*seg(u,.14,.30,E.sine)*(1-seg(u,.49,.80,E.sine));
+      view.dist+=224*seg(u,.20,.39,E.sine)*(1-seg(u,.48,.90,E.sine));
       Object.assign(H3.cam,view);
     },E.lin),
     mv(start+2610,unloadTime,u=>{if(u)setCargo(u*unloadTime);},E.lin),
@@ -988,7 +1009,7 @@ TR[5] = function(full){
     if(t > P.bk0){ const back = (XT - FO) - x; l = lerp(L3, 0, clamp((back - clear)/30, 0, 1)); }     // forks come straight out, then down
     const onTrailer = t >= P.dn1;
     if(onTrailer) b.group.position.set(XT, DY, Z);
-    fk.group.position.set(x, 0, Z); fk.pose({lift:l,roll:(x-XT+FO+190)/14.15});
+    fk.group.position.set(x, 0, Z); fk.pose({lift:l,roll:(x-XT+FO+190)/14.5});
     if(!onTrailer && t >= P.up0){ const y = forkTop(l) - GAP_TOP; b.group.position.set(x + FO, Math.max(0, y), Z); }
   };
   if(full){
