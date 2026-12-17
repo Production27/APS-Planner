@@ -26,7 +26,7 @@ async function askForLink(): Promise<string> {
 
 function setTabShown(shown: boolean): void {
   const tab = document.getElementById('tab-bunks');
-  if (tab) tab.hidden = !shown;
+  if (tab) tab.dataset.enabled = String(shown);
   refreshAreas();
 }
 

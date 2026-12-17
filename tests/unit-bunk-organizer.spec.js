@@ -19,19 +19,21 @@ async function setup(page, role, openReply) {
   await page.route(BO_URL + '**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>bo</title><h1 id="bo">Bunk Organizer here</h1>' }));
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  await page.evaluate(() => { BOARD_COLUMNS[0].label = 'Panel'; renderAll(); });
   return asked;
 }
 
 test('bunks tab: shown when the server gives a link; the page shows the program in a frame', async ({ page }) => {
   const asked = await setup(page, 'admin', { status: 200, body: JSON.stringify({ url: BO_URL }) });
-  // the Bunk Organizer is the Panel area's page (src/app/areas.ts)
+  // the Bunk Organizer is the Panel step's page (src/app/areas.ts)
   const tab = page.locator('#tab-bunks');
-  await expect(page.locator('#area-panel')).toBeVisible();
+  await expect(page.locator('#area-production')).toBeVisible();
   expect(asked[0].token).toBeTruthy();
-  await page.locator('#area-panel').click();
+  await page.locator('#area-production').click();
   await expect(tab).toBeVisible();
+  await tab.click();
   await expect(page.locator('#panel-bunks')).toHaveClass(/active/);
-  await expect(page.locator('#appNavPage')).toHaveText('Panel · Bunk Organizer');
+  await expect(page.locator('#appNavPage')).toHaveText('Panel');
   const frame = page.locator('#bunksBody iframe.bunks-frame');
   await expect(frame).toHaveAttribute('src', BO_URL);
   await expect(page.frameLocator('#bunksBody iframe').locator('#bo')).toHaveText('Bunk Organizer here');
@@ -46,7 +48,7 @@ test('bunks tab: shown when the server gives a link; the page shows the program 
   // Another page and back: the same frame stays (the program keeps its place).
   await page.locator('#area-sched').click();
   await expect(page.locator('#panel-checklist')).toHaveClass(/active/);
-  await page.locator('#area-panel').click();
+  await page.locator('#area-production').click();
   await expect(page.locator('#panel-bunks')).toHaveClass(/active/);
   await expect(page.locator('#bunksBody iframe')).toHaveCount(1);
 });
@@ -55,6 +57,8 @@ test('bunks tab: stays hidden when the Bunk Organizer is off, and viewers never 
   const asked = await setup(page, 'admin', { status: 503, body: JSON.stringify({ error: 'off', off: true }) });
   await page.waitForTimeout(300);
   expect(asked.length).toBe(1);
+  await page.locator('#area-production').click();
+  await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
   await expect(page.locator('#tab-bunks')).toBeHidden();
 });
 
@@ -62,5 +66,7 @@ test('bunks tab: a viewer does not get it', async ({ page }) => {
   const asked = await setup(page, 'viewer', { status: 200, body: JSON.stringify({ url: BO_URL }) });
   await page.waitForTimeout(300);
   expect(asked.length).toBe(0);
+  await page.locator('#area-production').click();
+  await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
   await expect(page.locator('#tab-bunks')).toBeHidden();
 });

@@ -168,19 +168,11 @@ export function redrawIfShown(tab?: string): void {
 }
 
 // ---- Which pages show ----
-// Design's page shows when the Board has a Design stage; Cut's and Panel's when it has that stage or
-// the shop pages are on (built.ts: a job has panels); Deliver's when there is a Deliver stage.
+// Shop data enables extra pages. The Board determines the steps.
 let shopOn = false;
 export const shopPagesOn = () => shopOn;
-export function setShopPages(on: boolean): void { shopOn = on; showTabs(); }
-function showTabs(): boolean {
-  let changed = false;
-  ([['tab-dtoday', !!stage(/^design/)], ['tab-ctoday', shopOn || !!stage(/^cut/)], ['tab-ptoday', shopOn || !!stage(/^panel/)], ['tab-pdeliver', !!stage(/^deliver/)]] as [string, boolean][])
-    .forEach(([id, has]) => { const tab = document.getElementById(id); if (tab && tab.hidden === has) { tab.hidden = !has; changed = true; } });
-  return changed;
-}
-// renderAll() calls this (a new snapshot, another project).
+export function setShopPages(on: boolean): void { shopOn = on; }
 export function refreshStagePages(): void {
-  if (showTabs()) refreshAreas();
+  refreshAreas();
   redrawIfShown();
 }

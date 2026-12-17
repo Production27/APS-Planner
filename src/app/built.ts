@@ -49,11 +49,9 @@ function dayName(iso: string, today: string): string {
 }
 const kindWord = (k: string) => (k === 'ext' ? 'Exterior' : k === 'int' ? 'Interior' : '');
 
-// The shop pages come and go together: Built, the Cut area's Saws (cut-today.ts) and the Lumber
-// placeholder (a page in index.html, waiting on Dwight's program); Cut's and Panel's Today show with
-// them too, or when the Board has that stage (stage-today.ts).
+// Server availability is combined with the current Board in refreshAreas().
 function setTabShown(shown: boolean): void {
-  ['tab-built', 'tab-csaws', 'tab-lyard'].forEach((id) => { const tab = document.getElementById(id); if (tab) tab.hidden = !shown; });
+  ['tab-built', 'tab-csaws', 'tab-lyard'].forEach((id) => { const tab = document.getElementById(id); if (tab) tab.dataset.enabled = String(shown); });
   setShopPages(shown);
   refreshAreas();
 }

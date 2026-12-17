@@ -17,7 +17,7 @@ import type { BoardColumn, ChecklistItem } from '../core/types';
 import { escapeHtml } from '../utils/html';
 import { hasMinTier } from '../auth/permissions';
 import { safeFolderLink, FOLDER_FIELD } from '../views/job-folder';
-import { goTab } from './areas';
+import { goTab, phoneJobsShown, syncAreaToTab } from './areas';
 import { pickBuiltJob, hasBuiltJob } from './built';
 import { stepsNow, stepOf, linesOf, moveOf, ownerOf, firstName, needNames, type Line, type Move } from './steps';
 import { cardsIn, itemsOf, countDone, tasksIn, firstStart, lastEnd, dayName, todayIso, registerPage, redrawIfShown, isOpened, type Info } from './stage-today';
@@ -324,7 +324,7 @@ export function plainComing(col: BoardColumn): StepPage['coming'] {
 // ---- The generic step page (tab 'step') ----
 
 let stepColId = '';
-const stepCol = () => BOARD_COLUMNS.find((c) => c.id === stepColId);
+export const stepCol = () => BOARD_COLUMNS.find((c) => c.id === stepColId);
 // The name in the row under the header while it shows.
 export function stepPageTitle(): string { const c = stepCol(); return c ? c.label : 'Home'; }
 
@@ -340,7 +340,8 @@ function drawStep(): void {
 
 // Home's map opens a step here (Bid, Sold, Billing; every column of a Board that is not APS's).
 export function openStep(colId: string): void {
-  if (colId !== stepColId) {
+  const changed = colId !== stepColId;
+  if (changed) {
     openWalk = '';
     const body = document.getElementById('stepBody');
     if (body) body.scrollTop = 0;   // another step starts at its top
@@ -348,7 +349,11 @@ export function openStep(colId: string): void {
   stepColId = colId;
   wireStepPage({ tab: 'step', body: 'stepBody', draw: drawStep });
   const shown = document.getElementById('panel-step');
-  if (shown && shown.classList.contains('active')) { drawStep(); return; }
+  if (changed && shown?.classList.contains('active') && !phoneJobsShown()) {
+    drawStep();
+    syncAreaToTab('step');
+    return;
+  }
   goTab('step');
 }
 // switchTab('step') calls this.

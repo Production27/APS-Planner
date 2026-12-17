@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { APP_URL, seedSession, mockRoomWebSocket } = require('./helpers');
 
-// The APS layer (src/app/areas.ts): the areas across the header (Scheduling, Design, Cut, Panel, Deliver, Lumber),
+// Production pictures follow job order, independent of Board order.
 // the picked area's pages as icons in the grey column on the left. Scheduling is TeamSync as it was.
 // AREA_SHOTS=<folder> also saves pictures.
 const SHOTS = process.env.AREA_SHOTS || '';
@@ -23,6 +23,12 @@ const cut = { today: TODAY,
   saws: [{ saw: 'Saw 1', files: [{ file: 'HL41Ext', job: 'Highland', cut: 620, of: 2000, pct: 31, last: TODAY + 'T14:05' }, { file: 'Mystery', job: '', cut: 0, of: 40, pct: 0, last: '' }] }, { saw: 'Saw 2', files: [] }] };
 const view = { job: { projectId: 'p1', jobId: 'j2', name: 'Sawatzke' }, canMark: true, today: TODAY, days: [], built: 0, total: 12,
   floors: [{ id: 'h|', label: 'All panels', hub: 'h', files: ['s.ehx'], groups: [{ name: 'Panels', kind: 'ext', panels: [{ id: '1E-1', f: 0, in: 144, k: 'ext', d: '' }] }], built: 0, total: 12 }] };
+
+async function chooseStep(page, key) {
+  const button = page.locator('#appNavNotch [data-step="' + key + '"]');
+  if (!(await button.isVisible())) await page.locator('#area-production').click();
+  if (!(await button.evaluate(el => el.classList.contains('active')))) await button.click();
+}
 
 async function setup(page, { built = true, bunks = false, width = 1366, height = 800, before, mock = {}, gate, user = 'testadmin', role = 'admin' } = {}) {
   // Exercise the usable loading/fallback UI without compiling scenes in every worker.
@@ -79,16 +85,17 @@ const PANEL_STAGES = [{ id: 'cut', label: 'Cut', defaultChecklist: [{ id: 'c1', 
 
 test('areas: Scheduling is TeamSync as it was; the areas run across the header, the pages are icons in the grey column', async ({ page }) => {
   await setup(page, { bunks: true, width: 1500 });
+  await stages(page, PANEL_STAGES, []);
   // the header across the top holds the logo and name, then the areas
   const rail = await page.locator('#areaRail').boundingBox();
   const brand = await page.locator('.app-nav-brand').boundingBox();
   expect(rail.y + rail.height).toBeLessThanOrEqual(61);
   expect(rail.x).toBeGreaterThan(brand.x + brand.width - 1);
-  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Cut', 'Panel', 'Lumber']);   // the Bunk Organizer is a Panel page: no Design yet
+  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Production', 'Lumber']);
   const sched = await page.locator('#area-sched').boundingBox();
-  const cutBtn = await page.locator('#area-cut').boundingBox();
-  expect(Math.abs(cutBtn.y - sched.y)).toBeLessThan(2);   // side by side
-  expect(cutBtn.x).toBeGreaterThan(sched.x + sched.width - 1);
+  const productionBtn = await page.locator('#area-production').boundingBox();
+  expect(Math.abs(productionBtn.y - sched.y)).toBeLessThan(2);   // side by side
+  expect(productionBtn.x).toBeGreaterThan(sched.x + sched.width - 1);
   // the header is the project's theme color, as the Home banner, on every area
   const theme = await page.evaluate(() => { const c = getComputedStyle(document.documentElement); const d = document.createElement('div'); d.style.background = 'linear-gradient(90deg, ' + c.getPropertyValue('--primary') + ', ' + c.getPropertyValue('--primary-light') + ')'; document.body.appendChild(d); const v = getComputedStyle(d).backgroundImage; d.remove(); return v; });
   expect(await page.locator('#appNav').evaluate((el) => getComputedStyle(el).backgroundImage)).toBe(theme);
@@ -116,15 +123,16 @@ test('areas: Scheduling is TeamSync as it was; the areas run across the header, 
   await expect(page.locator('#panel-gantt')).toHaveClass(/active/);
   await expect(page.locator('#area-sched')).toHaveClass(/active/);
   // the area buttons stay in one spot whatever the page's name (Karl, 2026-12-12)
-  const spot = async () => (await page.locator('#area-cut').boundingBox()).x;
-  const cutX = await spot();
-  await page.locator('#area-panel').click();
+  const spot = async () => (await page.locator('#area-production').boundingBox()).x;
+  const productionX = await spot();
+  await chooseStep(page, 'panel');
   await page.locator('#tab-bunks').click();
-  await expect(page.locator('#appNavPage')).toHaveText('Panel · Bunk Organizer');
-  expect(await spot()).toBe(cutX);
+  await expect(page.locator('#appNavPage')).toHaveText('Panel');
+  await expect(page.locator('#stepPages .active')).toHaveText('Bunk Organizer');
+  expect(await spot()).toBe(productionX);
   await page.locator('#area-sched').click();   // Scheduling opens the page used last there
   await expect(page.locator('#panel-gantt')).toHaveClass(/active/);
-  expect(await spot()).toBe(cutX);
+  expect(await spot()).toBe(productionX);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/sched-gantt.png' }); }
   // Calendar keeps its controls in the top bar
   await page.locator('#tab-calendar').click();
@@ -152,16 +160,16 @@ test("areas: Panel's first page is Panel's home: the feet in one line, the jobs 
         { projectId: 'p1', jobId: 'jx', name: 'Highland', unit: '4 F1 · Ext', pct: null, start: '2026-12-16', finish: '2026-12-18', deliver: '', cut: 0 }],
     }),
   } });
-  await expect(page.locator('#area-design')).toBeHidden();
+  await expect(page.locator('#tab-dtoday')).toHaveJSProperty('hidden', true);
   const names = await stages(page, PANEL_STAGES, [
     { job: 'job-1', column: 'panel', tasks: [['panel', -3, -1], ['deliver', 2, 2]], checklists: { panel: [{ id: 'p1', text: 'Exterior walls built', done: true }] } },
     { job: 'job-2', column: 'cut', tasks: [['panel', 5, 5]] },
   ]);
-  await page.locator('#area-panel').click();
+  await chooseStep(page, 'panel');
   await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
-  await expect(page.locator('#area-panel')).toHaveClass(/active/);
+  await expect(page.locator('#area-production')).toHaveClass(/active/);
   // the page is named for its step: the tab, its tooltip and the name under the header
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Panel', 'Built']);   // (the Bunk Organizer joins them when it is switched on; Deliver is its own area)
+  await expect(page.locator('#stepPages button:visible')).toHaveText(['Panel', 'Built']);
   await expect(page.locator('#tab-ptoday')).toHaveAttribute('title', 'Panel');
   await expect(page.locator('#tab-ptoday')).toHaveAccessibleName('Panel');
   await expect(page.locator('#appNavPage')).toHaveText('Panel');
@@ -231,7 +239,8 @@ test("areas: Panel's first page is Panel's home: the feet in one line, the jobs 
   // Mark panels built opens the Built page on that job
   await shRows(page, 'ptoday').locator('.sh-next .sh-btn', { hasText: 'Mark panels built' }).click();
   await expect(page.locator('#panel-built')).toHaveClass(/active/);
-  await expect(page.locator('#appNavPage')).toHaveText('Panel · Built');
+  await expect(page.locator('#appNavPage')).toHaveText('Panel');
+  await expect(page.locator('#stepPages .active')).toHaveText('Built');
   await expect(page.locator('#builtJob')).toHaveValue('p1|job-1');
   expect(asked.some((b) => b.action === 'get' && b.jobId === 'job-1')).toBe(true);
   // the feet per day, all jobs, at the bottom of the Built page
@@ -268,9 +277,9 @@ test("areas: Cut's first page is Cut's home: what each saw is on in one line, th
     { job: 'job-1', column: 'cut', tasks: [['cut', -1, 1], ['panel', 2, 3]] },
     { job: 'job-2', column: 'cut', tasks: [['cut', 0, 2]] },
   ]);
-  await page.locator('#area-cut').click();
+  await chooseStep(page, 'cut');
   await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Cut', 'Saws']);
+  await expect(page.locator('#stepPages button:visible')).toHaveText(['Cut', 'Saws']);
   await expect(page.locator('#appNavPage')).toHaveText('Cut');
   await expect(page.locator('#ctodayBody .sh-num')).toHaveText('3');   // Bid, Design, Cut
   // what each saw is on, one flat line
@@ -300,7 +309,8 @@ test("areas: Cut's first page is Cut's home: what each saw is on in one line, th
 
   await page.locator('#tab-csaws').click();
   await expect(page.locator('#panel-csaws')).toHaveClass(/active/);
-  await expect(page.locator('#appNavPage')).toHaveText('Cut · Saws');
+  await expect(page.locator('#appNavPage')).toHaveText('Cut');
+  await expect(page.locator('#stepPages .active')).toHaveText('Saws');
   await expect(page.locator('#tab-csaws')).toHaveAttribute('title', 'Saws');
   await expect(page.locator('#csawsBody .ct-table tr')).toHaveCount(3);
   await expect(page.locator('#csawsBody .ct-table tr').nth(1)).toContainText('620 of 2,000');
@@ -311,7 +321,7 @@ test("areas: Cut's first page is Cut's home: what each saw is on in one line, th
 test("areas: Cut's home still shows the jobs and their next move when the saws' numbers do not load, and with no shop pages has no status line", async ({ page }) => {
   await setup(page, { mock: { cut: 'fail' } });
   const names = await stages(page, PANEL_STAGES, [{ job: 'job-1', column: 'cut', tasks: [['cut', 0, 1]] }]);
-  await page.locator('#area-cut').click();
+  await chooseStep(page, 'cut');
   await expect(page.locator('#ctodayBody .sh-status')).toHaveText("The saws' numbers couldn't be loaded. Try again in a moment.");
   await expect(shRows(page, 'ctoday').locator('.sh-left > .sh-name')).toHaveText(names[0].name);
   await expect(shRows(page, 'ctoday').locator('.sh-on')).toHaveText('0 of 2 done · now on Saw files loaded');
@@ -320,10 +330,10 @@ test("areas: Cut's home still shows the jobs and their next move when the saws' 
 test("areas: Cut's and Panel's homes without the shop pages: no status line, the jobs still there", async ({ page }) => {
   await setup(page, { built: false });
   await stages(page, PANEL_STAGES, [{ job: 'job-1', column: 'cut', tasks: [['cut', 0, 1]] }, { job: 'job-2', column: 'panel', tasks: [['panel', 0, 1]] }]);
-  await page.locator('#area-cut').click();
+  await chooseStep(page, 'cut');
   await expect(page.locator('#ctodayBody .sh-status')).toHaveCount(0);
   await expect(shRows(page, 'ctoday')).toHaveCount(1);
-  await page.locator('#area-panel').click();
+  await chooseStep(page, 'panel');
   await expect(page.locator('#ptodayBody .sh-status')).toHaveCount(0);
   await expect(shRows(page, 'ptoday')).toHaveCount(1);
   await expect(shRows(page, 'ptoday').locator('.sh-next .sh-btn')).toHaveCount(0);   // no Built page here: no Mark panels built
@@ -331,18 +341,19 @@ test("areas: Cut's and Panel's homes without the shop pages: no status line, the
 
 test('areas: TeamSync opens on the area you used last', async ({ page }) => {
   await setup(page, { before: () => localStorage.setItem('teamsync_area_v1', 'panel') });
+  await stages(page, PANEL_STAGES, []);
   await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
-  await expect(page.locator('#area-panel')).toHaveClass(/active/);
+  await expect(page.locator('#area-production')).toHaveClass(/active/);
 });
 
 test('areas on a phone: a strip of areas above the pages, only when there is more than one', async ({ page }) => {
   await setup(page, { width: 390, height: 780 });
-  await expect(page.locator('#areaRail')).toBeVisible();
+  await expect(page.locator('#areaRail')).toBeHidden();
+  await stages(page, PANEL_STAGES, [{ job: 'job-1', column: 'panel', tasks: [['panel', 0, 1], ['deliver', 2, 2]] }]);
+  await chooseStep(page, 'panel');
   const areas = await page.locator('#areaRail').boundingBox();
   const pages = await page.locator('#appNavNotch').boundingBox();
   expect(pages.y).toBeGreaterThan(areas.y + areas.height - 1);
-  await stages(page, PANEL_STAGES, [{ job: 'job-1', column: 'panel', tasks: [['panel', 0, 1], ['deliver', 2, 2]] }]);
-  await page.locator('#area-panel').click();
   await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'ptoday');
   await expect(page.locator('#ptodayBody .sh-status')).toBeVisible();
   // the rows on a phone: the job, then its next move under it; the checklist opens under the row; easy to tap
@@ -363,6 +374,7 @@ test('areas on a phone: with only Scheduling there is no strip', async ({ page }
 
 test('areas: Lumber is a placeholder page until Dwight\'s program is ready', async ({ page }) => {
   await setup(page);
+  await stages(page, PANEL_STAGES, []);
   await page.locator('#area-lumber').click();
   await expect(page.locator('#panel-lyard')).toHaveClass(/active/);
   await expect(page.locator('#area-lumber')).toHaveClass(/active/);
@@ -416,10 +428,10 @@ test("areas: Deliver's home lists the deliveries by date (day passed, this week,
     if (body.action !== 'trucks') return route.fallback();
     route.fulfill({ status: 200, contentType: 'application/json', headers: HEADERS, body: JSON.stringify({ jobs: [{ projectId: 'p1', jobId: jid, plans: [{ project: 'X', floor: '1', label: '', trucks: 4, hand: false }] }] }) });
   });
-  await expect(page.locator('#area-deliver')).toBeVisible();
-  await page.locator('#area-deliver').click();
-  await expect(page.locator('#area-deliver')).toHaveClass(/active/);
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Deliver']);
+  await expect(page.locator('#area-production')).toBeVisible();
+  await chooseStep(page, 'deliver');
+  await expect(page.locator('#area-production')).toHaveClass(/active/);
+  await expect(page.locator('#appNavNotch [data-step].active')).toHaveAccessibleName('Deliver');
   await expect(page.locator('#appNavPage')).toHaveText('Deliver');
   await expect(page.locator('#pdeliverBody .sh-num')).toHaveText('4');   // Bid, Cut, Panel, Deliver
   // flat headings, in date order
@@ -458,7 +470,7 @@ test("areas: Deliver's home lists the deliveries by date (day passed, this week,
 });
 
 // ---- Home: the map of how a job runs at APS; each step's home page; Home is not a page of Scheduling;
-// Job Chat under the Jobs button; the TeamSync name goes Home; Deliver is its own area; the same words ----
+// Job Chat under the Jobs button; the TeamSync name goes Home; Deliver has its own step; the same words ----
 
 // Design, Cut, Panel and Deliver stages with a job in each (Deliver: one this week, one whose day passed unticked).
 const ALL_STAGES = [{ id: 'design', label: 'Design' }].concat(PANEL_STAGES);
@@ -654,7 +666,7 @@ test('home: missing APS steps keep the map, full APS uses custom labels and reus
   await stops(page).nth(3).click();
   await expect(page.locator('#homeGuideBody h2')).toHaveText('Cut lumber');
   const canvas = await page.locator('#homeGuideBody canvas').elementHandle();
-  await page.locator('#area-cut').click();
+  await chooseStep(page, 'cut');
   await page.locator('#brandHomeBtn').click();
   await expect(page.locator('#homeGuideBody canvas')).toHaveCount(1);
   expect(await canvas.evaluate(c => c === document.querySelector('#homeGuideBody canvas'))).toBe(true);
@@ -667,7 +679,8 @@ test('home: Open takes you to its step\'s home page: the area\'s first page for 
     await page.locator('#brandHomeBtn').click();
     await openHomeStep(page, name);
     await expect(page.locator('#panel-' + panel)).toHaveClass(/active/);
-    await expect(page.locator('#area-' + area)).toHaveClass(/active/);
+    await expect(page.locator('#area-production')).toHaveClass(/active/);
+    await expect(page.locator('#appNavNotch .active')).toHaveAttribute('data-step', area);
     await expect(page.locator('#appNavPage')).toHaveText(name);
   }
   for (const [name, n] of [['Bid', '1'], ['Sold', '2'], ['Billing', '7']]) {
@@ -676,9 +689,9 @@ test('home: Open takes you to its step\'s home page: the area\'s first page for 
     await expect(page.locator('#panel-step')).toHaveClass(/active/);
     await expect(page.locator('#appNavPage')).toHaveText(name);
     await expect(page.locator('#stepBody .sh-num')).toHaveText(n);
-    // no area lit; the grey column holds only Jobs and Job Chat
-    await expect(page.locator('#areaRail .area-btn.active')).toHaveCount(0);
-    await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(0);
+    await expect(page.locator('#appNavNotch .active')).toHaveAccessibleName(name);
+    await expect(page.locator('#area-production')).toHaveClass(/active/);
+    await expect(page.locator('#appNavNotch .nav-tab:visible')).toHaveCount(7);
     await expect(page.locator('#jobRailToggleBtn')).toBeVisible();
     await expect(page.locator('#jobChatToggleBtn')).toBeVisible();
   }
@@ -687,12 +700,12 @@ test('home: Open takes you to its step\'s home page: the area\'s first page for 
   await page.locator('#brandHomeBtn').click();
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
   await openHomeStep(page, 'Sold');
-  await page.locator('#area-cut').click();
+  await chooseStep(page, 'cut');
   await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
-  // a step page is not brought back at sign-in: TeamSync opens on Home
+  // Generic steps now belong to Production.
   await page.locator('#brandHomeBtn').click();
   await openHomeStep(page, 'Bid');
-  expect(await page.evaluate(() => localStorage.getItem('teamsync_area_v1'))).toBe('home');
+  expect(await page.evaluate(() => localStorage.getItem('teamsync_area_v1'))).toBe('production');
 });
 
 test("home: Reid's and Dwight's moves read as theirs on the step pages", async ({ page }) => {
@@ -716,7 +729,7 @@ test("step home: Design in look A: the number, name and line; each job's bars, h
   await apsBoard(page);
   await catchClipboard(page);
   await openHomeStep(page, 'Design');
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Design']);
+  await expect(page.locator('#appNavNotch [data-step].active')).toHaveAccessibleName('Design');
   await expect(page.locator('#tab-dtoday')).toHaveAttribute('title', 'Design');
   // the head: a big number, the name, one line; no buttons for Design
   const head = page.locator('#dtodayBody .sh-head');
@@ -845,13 +858,13 @@ test('step home: the next move for every kind: someone else\'s, runs by itself, 
   await chad.locator('.sh-next .sh-btn', { hasText: 'Bunk Organizer' }).click();
   await expect(page.locator('#panel-bunks')).toHaveClass(/active/);
   // Panel review: its own words
-  await page.locator('#area-design').click();
+  await chooseStep(page, 'design');
   await page.evaluate(() => { boardCards.find((c) => c.title === 'Chad Hendrickson').checklists = { design: ['d1', 'd2', 'd3'].map((id) => ({ id, text: id, done: true })) }; });
   await redraw(page);
   await expect(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-say')).toHaveText('Review the panels for Chad Hendrickson.');
   // someone else's: Dwight's on Cut; an item not in the table shows its own words and no hint
   await page.evaluate(() => { BOARD_COLUMNS.find((c) => c.id === 'cut').defaultChecklist.unshift({ id: 'c0', text: 'Sweep the saw room' }); });
-  await page.locator('#area-cut').click();
+  await chooseStep(page, 'cut');
   const saw = shRow(page, 'ctoday', 'Highland');
   await expect(saw.locator('.sh-who')).toHaveText("Dwight's move");
   await expect(saw.locator('.sh-on')).toHaveText('1 of 4 done · now on Sweep the saw room');
@@ -873,7 +886,7 @@ test('step home: the next move for every kind: someone else\'s, runs by itself, 
   await expect(page.locator('#panel-built')).toHaveClass(/active/);
   await expect(page.locator('#builtJob')).toHaveValue('p1|job-8');
   // Deliver: Trucks planned has the Bunk Organizer beside its tick
-  await page.locator('#area-deliver').click();
+  await chooseStep(page, 'deliver');
   const jw = shRow(page, 'pdeliver', 'Jim Weber');
   await expect(jw.locator('.sh-do')).toHaveText('Plan the trucks');
   await expect(jw.locator('.sh-next .sh-btn')).toHaveText('Bunk Organizer');
@@ -890,7 +903,7 @@ test('step home: a viewer sees the next move but its boxes are off', async ({ pa
   await expect(shRow(page, 'dtoday', 'Highland 3').locator('.sh-item input').first()).toBeDisabled();
 });
 
-test("step page: Bid has no area, Bid a new job opens what to tell Claude: the fields build the words, Copy puts the exact words on the clipboard; each job's next move", async ({ page }) => {
+test("step page: Bid in Production, Bid a new job opens what to tell Claude: the fields build the words, Copy puts the exact words on the clipboard; each job's next move", async ({ page }) => {
   await setup(page, { mock: APS_MOCK, user: 'karl' });
   await apsBoard(page);
   await catchClipboard(page);
@@ -1040,7 +1053,7 @@ test('step homes: each step at 1366 and the Design home and Home on a phone: no 
     if (SHOTS) { await page.waitForTimeout(500); await page.screenshot({ path: SHOTS + '/' + name.toLowerCase() + '.png' }); }
   }
   // the row: name on the left, the next move on the right, at 1366
-  await page.locator('#area-design').click();
+  await chooseStep(page, 'design');
   const left = await box(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-left'));
   const right = await box(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-next'));
   expect(right.x).toBeGreaterThan(left.r);
@@ -1170,7 +1183,8 @@ test('job chat: its button sits under the Jobs button on every area and on Home;
   };
   await under();
   for (const area of ['sched', 'design', 'cut', 'panel', 'deliver', 'lumber']) {
-    await page.locator('#area-' + area).click();
+    if (area === 'sched' || area === 'lumber') await page.locator('#area-' + area).click();
+    else await chooseStep(page, area);
     await expect(chat).toBeVisible();
     await under();
   }
@@ -1246,7 +1260,7 @@ test('job chat on a phone: its own view beside Jobs, the same way the job list i
   await page.locator('#tab-jobs').click();
   await expect(page.locator('#jobList')).toBeVisible();
   await expect(page.locator('#jobChatPane')).toBeHidden();
-  await page.locator('#area-cut').click();
+  await chooseStep(page, 'cut');
   await expect(page.locator('#tab-jobchat')).toBeVisible();
 });
 
@@ -1283,9 +1297,10 @@ test("tour and help: the tour walks to the end on Scheduling (Job Chat and the T
   await expect(page.locator('#helpPanel .help-section[data-section="chat"] summary')).toHaveText('Job Chat');
   await page.locator('#helpBtn').click();
   // Help on a step's page opens its section
-  await page.locator('#area-design').click();
+  await chooseStep(page, 'design');
   await page.locator('#helpBtn').click();
   await expect(page.locator('#helpPanel .help-section[open] summary')).toHaveText("A step's page");
+  await expect(page.locator('#helpPanel .help-section[open]')).toContainText('Production');
   await expect(page.locator('#helpPanel .help-section[open]')).toContainText('Your move');
   await expect(page.locator('#helpPanel .help-section[open]')).toContainText("Claude's move");
 });
@@ -1297,7 +1312,7 @@ test('header: the TeamSync name goes to Home from any area, looking as it did', 
   await expect(brand).toHaveAccessibleName('TeamSync, go to Home');
   expect(Math.round((await brand.boundingBox()).height)).toBe(28);
   expect(await brand.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(255, 255, 255)');
-  await page.locator('#area-cut').click();
+  await chooseStep(page, 'cut');
   await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
   await brand.click();
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
@@ -1311,11 +1326,11 @@ test('header: the TeamSync name goes to Home from any area, looking as it did', 
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
 });
 
-test('header: six areas fit at 1366 and at 1000 wide; Deliver is its own area with the Deliver page; Panel no longer lists it', async ({ page }) => {
+test('header: three areas fit at 1366 and at 1000 wide; Deliver and Panel have separate pages', async ({ page }) => {
   await setup(page, { bunks: true });
-  await expect(page.locator('#area-deliver')).toBeHidden();   // no Deliver stage yet
+  await expect(page.locator('#tab-pdeliver')).toHaveJSProperty('hidden', true);   // no Deliver stage yet
   await stages(page, ALL_STAGES, ALL_PLAN);
-  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Design', 'Cut', 'Panel', 'Deliver', 'Lumber']);
+  await expect(page.locator('#areaRail .area-btn:visible')).toHaveText(['Scheduling', 'Production', 'Lumber']);
   const fits = () => page.evaluate(() => {
     const rail = document.getElementById('areaRail').getBoundingClientRect();
     const right = document.querySelector('.app-nav-right').getBoundingClientRect();
@@ -1323,13 +1338,13 @@ test('header: six areas fit at 1366 and at 1000 wide; Deliver is its own area wi
   });
   expect(await fits()).toBe(true);
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/header-1366.png', clip: { x: 0, y: 0, width: 1366, height: 120 } }); }
-  await page.locator('#area-deliver').click();
+  await chooseStep(page, 'deliver');
   await expect(page.locator('#panel-pdeliver')).toHaveClass(/active/);
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Deliver']);
+  await expect(page.locator('#appNavNotch [data-step].active')).toHaveAccessibleName('Deliver');
   await expect(page.locator('#appNavPage')).toHaveText('Deliver');
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/deliver-area.png' }); }
-  await page.locator('#area-panel').click();
-  await expect(page.locator('#appNavNotch .nav-tab:visible .nav-tab-label')).toHaveText(['Panel', 'Built', 'Bunk Organizer']);
+  await chooseStep(page, 'panel');
+  await expect(page.locator('#stepPages button:visible')).toHaveText(['Panel', 'Built', 'Bunk Organizer']);
   await expect(page.locator('#appNavPage')).toHaveText('Panel');
   await page.setViewportSize({ width: 1000, height: 760 });
   await page.waitForTimeout(200);
@@ -1340,18 +1355,18 @@ test('header: six areas fit at 1366 and at 1000 wide; Deliver is its own area wi
   const x = async () => (await page.locator('#area-lumber').boundingBox()).x;
   const lumberX = await x();
   await page.locator('#tab-bunks').click();
-  await expect(page.locator('#appNavPage')).toHaveText('Panel · Bunk Organizer');
+  await expect(page.locator('#appNavPage')).toHaveText('Panel');
+  await expect(page.locator('#stepPages .active')).toHaveText('Bunk Organizer');
   expect(await x()).toBe(lumberX);
   await page.locator('#area-sched').click();
   expect(await x()).toBe(lumberX);
 });
 
-test('areas on a phone: the strip holds six areas and the page does not scroll sideways', async ({ page }) => {
+test('areas on a phone: the strip holds three areas and the page does not scroll sideways', async ({ page }) => {
   await setup(page, { width: 390, height: 780 });
   await stages(page, ALL_STAGES, ALL_PLAN);
-  await expect(page.locator('#areaRail .area-btn:visible')).toHaveCount(6);
-  await page.locator('#area-deliver').scrollIntoViewIfNeeded();
-  await page.locator('#area-deliver').click();
+  await expect(page.locator('#areaRail .area-btn:visible')).toHaveCount(3);
+  await chooseStep(page, 'deliver');
   await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'pdeliver');
   await expect(page.locator('#panel-pdeliver')).toHaveClass(/active/);
   expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
@@ -1369,4 +1384,91 @@ test('words: the Checklist page is "My Checklist" everywhere it is named', async
   if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: SHOTS + '/page-name-calendar.png', clip: { x: 0, y: 0, width: 1366, height: 160 } }); }
   await page.locator('#helpBtn').click();
   await expect(page.locator('#helpPanel')).toContainText('My Checklist');
+});
+
+const stepNames = ['Bid', 'Sold', 'Design', 'Cut', 'Panel', 'Deliver', 'Billing'];
+const pictureNames = page => page.locator('#appNavNotch [data-step]:visible').evaluateAll(buttons => buttons.map(b => b.title));
+
+test('Production follows job order, remembers the step and keeps the right picture on Saws', async ({ page }) => {
+  await setup(page);
+  await apsBoard(page, { plan: [] });
+  await page.locator('#area-production').click();
+  expect(await pictureNames(page)).toEqual(stepNames);
+  const pictures = page.locator('#appNavNotch [data-step]:visible');
+  await expect(pictures.locator('svg')).toHaveCount(7);
+  await expect(pictures).toHaveText(stepNames.map(() => ''));
+  const positions = await pictures.evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().top));
+  expect(positions.every((y, i) => !i || y > positions[i - 1])).toBe(true);
+  await expect(page.locator('#stepPrev')).toBeHidden();
+  await page.locator('#stepNext').click();
+  await expect(page.locator('#appNavPage')).toHaveText('Sold');
+  await page.locator('#area-sched').click();
+  await page.locator('#area-production').click();
+  await expect(page.locator('#tab-sold')).toHaveClass(/active/);
+  await page.locator('#tab-sold').click();
+  await expect(page.locator('#panel-home')).toHaveClass(/active/);
+  await page.locator('#area-production').click();
+  await page.locator('#tab-ctoday').click();
+  await page.locator('#tab-csaws').click();
+  await expect(page.locator('#tab-ctoday')).toHaveAttribute('aria-current', 'step');
+  await expect(page.locator('#stepPrev')).toHaveAccessibleName(/Previous step.*Design/);
+  await expect(page.locator('#stepNext')).toHaveAccessibleName(/Next step.*Panel/);
+  await page.locator('#stepNext').click();
+  await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
+  await page.locator('#stepPrev').click();
+  await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
+  await page.locator('#tab-billing').click();
+  await expect(page.locator('#stepNext')).toBeHidden();
+  await page.reload();
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  await apsBoard(page, { plan: [] });
+  await expect(page.locator('#tab-billing')).toHaveClass(/active/);
+  await expect(page.locator('#appNavPage')).toHaveText('Billing');
+});
+
+test('Production skips missing stages even with shop access and updates on Board changes', async ({ page }) => {
+  await setup(page, { bunks: true });
+  await expect(page.locator('#area-production')).toBeHidden();
+  await apsBoard(page, { columns: [APS_COLUMNS[6], APS_COLUMNS[1]], plan: [] });
+  await page.locator('#area-production').click();
+  expect(await pictureNames(page)).toEqual(['Sold', 'Billing']);
+  await page.locator('#stepNext').click();
+  await expect(page.locator('#appNavPage')).toHaveText('Billing');
+  await page.locator('#stepPrev').click();
+  await expect(page.locator('#appNavPage')).toHaveText('Sold');
+  await apsBoard(page, { columns: [APS_COLUMNS[3], APS_COLUMNS[1], APS_COLUMNS[5]], plan: [] });
+  expect(await pictureNames(page)).toEqual(['Sold', 'Cut', 'Deliver']);
+  await page.locator('#stepNext').click();
+  await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
+  await page.locator('#stepNext').click();
+  await expect(page.locator('#panel-pdeliver')).toHaveClass(/active/);
+  await apsBoard(page, { columns: [{ id: 'active', label: 'Active' }], plan: [] });
+  await expect(page.locator('#areaRail')).toBeHidden();
+  await expect(page.locator('#panel-home')).toHaveClass(/active/);
+  await expect(page.locator('#tab-checklist')).toBeVisible();
+});
+
+test('phone puts Jobs and Job Chat before Scheduling and gives each area its own pill', async ({ page }) => {
+  await setup(page, { width: 390, height: 780, bunks: true });
+  await apsBoard(page, { plan: [] });
+  await page.locator('#brandHomeBtn').click();
+  await expect(page.locator('#appNavNotch')).toBeHidden();
+  for (const selector of ['#area-sched', '#area-production', '#tab-ptoday', '#area-lumber', '#brandHomeBtn']) {
+    const row = page.locator('#areaRail button:visible');
+    expect(await row.evaluateAll(bs => bs.map(b => b.id))).toEqual(['tab-jobs', 'tab-jobchat', 'area-sched', 'area-production', 'area-lumber']);
+    expect(await row.evaluateAll(bs => {
+      const boxes = bs.map(b => b.getBoundingClientRect());
+      return boxes.every((b, i) => b.right <= innerWidth && b.top === boxes[0].top && (!i || b.left >= boxes[i - 1].right));
+    })).toBe(true);
+    await page.locator(selector).click();
+    const pill = page.locator('#appNavNotch');
+    if (selector === '#area-sched') await expect(pill.locator('button:visible .nav-tab-label')).toHaveText(['My Checklist', 'Calendar', 'Gantt Chart', 'Board', 'Reports']);
+    if (selector === '#area-production') {
+      expect(await pictureNames(page)).toEqual(stepNames);
+      await expect(pill.locator('svg:visible')).toHaveCount(7);
+    }
+    if (selector === '#tab-ptoday') await expect(page.locator('#stepPages button:visible')).toHaveText(['Panel', 'Built', 'Bunk Organizer']);
+    expect(await pill.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
+  }
 });

@@ -4,17 +4,15 @@ export { leaveHome };
 import { escapeHtml } from '../utils/html';
 import { goTab, AREA_FIRST } from './areas';
 import { cardsIn, itemsOf, registerPage, redrawIfShown } from './stage-today';
-import { stepsNow, iconOf, ownerOf, firstName, moveOf, needNames, type Step } from './steps';
+import { productionSteps, stepsNow, iconOf, ownerOf, firstName, moveOf, needNames, type Step } from './steps';
 import { openStep } from './step-home';
 
 const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
 const countWord = (n: number) => WORDS[n] || String(n);
-const tabOk = (tab: string) => { const el = document.getElementById('tab-' + tab); return !!el && !el.hidden; };
-
-// The page a station opens: its area's first page when that page is here, else the generic step page.
-function pageOf(step: Step, aps: boolean): string {
-  const tab = aps && step.kind && step.kind.area ? AREA_FIRST[step.kind.area] : '';
-  return tab && tabOk(tab) ? tab : '';
+// Short Boards keep the plain map. A recognized station still opens its Production page.
+function pageOf(step: Step): string {
+  const kind = step.kind || productionSteps().find(s => s.col === step.col)?.kind;
+  return kind ? AREA_FIRST[kind.key] || '' : '';
 }
 
 function countsOf(step: Step, aps: boolean): string {
@@ -31,7 +29,7 @@ function draw(): void {
   // Every one of the seven steps must be there once (two columns both called "Bid ..." would leave a scene with no step).
   if (aps && steps.length === 7 && new Set(steps.map((s) => s.kind && s.kind.key)).size === 7 && steps.every((s) => !!s.kind)) {
     showScene(body, steps, step => {
-      const page = pageOf(step, true);
+      const page = pageOf(step);
       if (page) goTab(page);
       else openStep(step.col.id);
     });
@@ -51,7 +49,7 @@ function draw(): void {
     '<ol class="hg-track' + (steps.length > 8 ? ' hg-many' : '') + '" aria-labelledby="hg-title" style="--n:' + steps.length + '">' +
     steps.map((s, i) => {
       const owner = ownerOf(s.col) ? firstName(ownerOf(s.col)) : '';
-      return '<li><button type="button" class="hg-stn" data-step="' + escapeHtml(s.col.id) + '" data-page="' + pageOf(s, aps) + '">' +
+      return '<li><button type="button" class="hg-stn" data-step="' + escapeHtml(s.col.id) + '" data-page="' + pageOf(s) + '">' +
         '<span class="hg-dot"><span class="hg-n" aria-hidden="true">' + (i + 1) + '</span>' + iconOf(s) + '</span>' +
         '<span class="hg-stn-text"><span class="hg-stn-name">' + escapeHtml(s.col.label) + '</span>' +
         '<span class="hg-stn-who">' + (owner ? '<span class="hg-sr">, </span>' + escapeHtml(owner) : '') + '</span>' +

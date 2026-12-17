@@ -62,7 +62,7 @@ export const ITEMS: Record<string, Known> = {
 };
 export const norm = (s: unknown) => String(s || '').trim().toLowerCase();
 
-// The icons: Design, Cut, Panel and Deliver reuse their area's own icon from the header; Bid, Sold and
+// The icons: Design, Cut, Panel and Deliver reuse their Production picture; Bid, Sold and
 // Billing are drawn the same way (one solid shape, white details).
 const ICONS: Record<string, string> = {
   bid: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12.2V4.5A1.5 1.5 0 014.5 3h7.7a1.5 1.5 0 011.06.44l7.3 7.3a1.5 1.5 0 010 2.12l-7.7 7.7a1.5 1.5 0 01-2.12 0l-7.3-7.3A1.5 1.5 0 013 12.2z" fill="#e0a028"/><circle cx="7.6" cy="7.6" r="1.9" fill="#fff"/></svg>',
@@ -73,13 +73,25 @@ const ICONS: Record<string, string> = {
 };
 
 export interface Step { col: BoardColumn; kind: Kind | null }
-export function stepsNow(): { steps: Step[]; aps: boolean } {
+function recognizedSteps(): Step[] {
   const taken = new Set<string>();
   const steps: Step[] = [];
   BOARD_COLUMNS.forEach((col) => {
     const kind = KINDS.find((k) => k.re.test(norm(col.label)) && !taken.has(k.key));
     if (kind) { taken.add(kind.key); steps.push({ col, kind }); }
   });
+  return steps;
+}
+
+// The starter Board includes Bid among unrelated columns. Keep it Scheduling-only.
+// A shorter production sequence can still use the pictures without turning on APS guidance.
+export function productionSteps(): Step[] {
+  const steps = recognizedSteps();
+  return steps.length === 1 && steps[0].kind?.key === 'bid' && BOARD_COLUMNS.length > 1 ? [] : steps;
+}
+
+export function stepsNow(): { steps: Step[]; aps: boolean } {
+  const steps = recognizedSteps();
   if (steps.length >= 3) return { steps, aps: true };
   return { steps: BOARD_COLUMNS.map((col) => ({ col, kind: null })), aps: false };
 }
@@ -93,7 +105,7 @@ export function stepOf(col: BoardColumn): { steps: Step[]; aps: boolean; at: num
 export function iconOf(step: Step): string {
   if (!step.kind) return ICONS.plain;
   if (ICONS[step.kind.key]) return ICONS[step.kind.key];
-  const svg = document.querySelector('#area-' + step.kind.area + ' svg');
+  const svg = document.querySelector('#appNavNotch [data-step="' + step.kind.key + '"] svg');
   if (!svg) return ICONS.plain;
   const copy = svg.cloneNode(true) as SVGElement;
   copy.removeAttribute('width');

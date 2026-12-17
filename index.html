@@ -240,10 +240,7 @@
      Job Chat (phones only) belong to no area. On Home no area is picked: no page shows, unless the
      project has only Scheduling (no area buttons), when Scheduling's pages stay the way to them. */
   body[data-area="sched"] #appNavNotch .nav-tab[data-area]:not([data-area="sched"]),
-  body[data-area="design"] #appNavNotch .nav-tab[data-area]:not([data-area="design"]),
-  body[data-area="cut"] #appNavNotch .nav-tab[data-area]:not([data-area="cut"]),
-  body[data-area="panel"] #appNavNotch .nav-tab[data-area]:not([data-area="panel"]),
-  body[data-area="deliver"] #appNavNotch .nav-tab[data-area]:not([data-area="deliver"]),
+  body[data-area="production"] #appNavNotch .nav-tab[data-area]:not([data-area="production"]),
   body[data-area="lumber"] #appNavNotch .nav-tab[data-area]:not([data-area="lumber"]),
   body.has-areas[data-area="home"] #appNavNotch .nav-tab[data-area],
   body:not(.has-areas)[data-area="home"] #appNavNotch .nav-tab[data-area]:not([data-area="sched"]) { display: none !important; }
@@ -3313,6 +3310,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="calendar"] .manager-sidebar,
     body[data-mobile-view="gantt"] .manager-sidebar,
     body[data-mobile-view="reports"] .manager-sidebar,
+    body[data-mobile-view="bunks"] .manager-sidebar,
     body[data-mobile-view="built"] .manager-sidebar,
     body[data-mobile-view="ptoday"] .manager-sidebar,
     body[data-mobile-view="ctoday"] .manager-sidebar,
@@ -3327,6 +3325,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="calendar"] .app-shell-main,
     body[data-mobile-view="gantt"] .app-shell-main,
     body[data-mobile-view="reports"] .app-shell-main,
+    body[data-mobile-view="bunks"] .app-shell-main,
     body[data-mobile-view="built"] .app-shell-main,
     body[data-mobile-view="ptoday"] .app-shell-main,
     body[data-mobile-view="ctoday"] .app-shell-main,
@@ -3344,6 +3343,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     body[data-mobile-view="calendar"] .app-shell-main,
     body[data-mobile-view="gantt"] .app-shell-main,
     body[data-mobile-view="reports"] .app-shell-main,
+    body[data-mobile-view="bunks"] .app-shell-main,
     body[data-mobile-view="built"] .app-shell-main,
     body[data-mobile-view="ptoday"] .app-shell-main,
     body[data-mobile-view="ctoday"] .app-shell-main,
@@ -3517,11 +3517,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     .app-nav-island { order: 3; flex-basis: 100%; margin: 0; }
     .nav-tab svg, .nav-tab .badge { display: none; }
     .manager-form-area { top: 104px; }
-    /* More than one area: their strip sits between the title row and the pages. */
-    body.has-areas .app-nav { height: 142px; }
-    body.has-areas .area-rail { display: flex; order: 2; flex-basis: 100%; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-    body.has-areas .area-btn svg { display: none; }
-    body.has-areas .manager-form-area { top: 142px; }
   }
 
   @media (max-height: 480px) and (orientation: landscape) {
@@ -3944,9 +3939,71 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   }
   @media (min-width: 481px) and (max-width: 1100px) and (min-height: 481px) {
     .manager-sidebar-header { min-width: 210px; }
-    /* Six areas still fit across the header at about 1000 wide (narrower, the strip scrolls in itself). */
+    /* Compact spacing on smaller laptops. */
     .area-rail { gap: 2px; }
     .area-btn { padding: 0 8px; }
+  }
+  /* Production shares the Scheduling island. Only extra pages use the title row. */
+  #stepPages:not([hidden]), #stepMove:not([hidden]) { display: flex; align-items: center; }
+  #stepPages { gap: 10px; margin-left: calc(var(--pages-col) - var(--s-3-5)); }
+  #stepPages .nav-tab:not(.in-step), .app-nav-sub:has(#stepPages:not([hidden])) .app-nav-page,
+  body[data-area="production"] .app-nav-ctl { display: none; }
+  #stepMove { margin-left: auto; gap: 8px; }
+  #stepPages button, #stepMove button {
+    border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px;
+    font-weight: 600; height: 38px; padding: 0 12px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  }
+  #stepPages #stepFirst { font-size: 20px; padding-left: 6px; font-weight: 700; }
+  #stepFirst::after { content: ''; display: inline-block; margin-left: 20px; border-right: 1px solid var(--border); height: 18px; vertical-align: middle; }
+  #stepMove button { display: flex; justify-content: center; align-items: center; gap: 9px; width: 106px; }
+  #stepMove button:disabled { visibility: hidden; }
+  #stepMove b { font-weight: inherit; }
+  #stepMove span { font-size: 26px; line-height: 1; color: var(--primary); margin-top: -4px; }
+  #stepMove button:hover, #stepPages button:hover { background: var(--chrome-hover); }
+  #stepPages .nav-tab.active { background: var(--nav-active); color: var(--primary); }
+  body.dark-mode #stepPages .nav-tab.active, body.dark-mode #stepMove span { color: var(--text); }
+  @media (min-width: 481px) and (min-height: 481px) {
+    #appNavNotch [data-step]:is(:hover,:focus-visible)::after {
+      content: attr(aria-label); position: absolute; left: 100%; top: 50%; transform: translateY(-50%);
+      background: var(--text); color: var(--card); font-size: 13px; padding: 6px 10px; border-radius: 5px; pointer-events: none;
+    }
+  }
+  @media (max-width: 680px), (max-height: 480px) {
+    #stepPages:not([hidden]) + #stepMove b { display: none; }
+    #stepPages:not([hidden]) + #stepMove button { width: 42px; }
+    #stepPages { gap: 2px; }
+    #stepPages button, #stepPages #stepFirst { font-size: 13px; padding: 0 8px; }
+    #stepFirst::after { margin-left: 12px; height: 14px; }
+  }
+  @media (max-width: 480px), (max-height: 480px) {
+    body.has-areas { --nav-height: 142px; }
+    body.has-areas[data-area="home"] { --nav-height: 93px; }
+    body.has-areas[data-area="home"] #appNavNotch { display: none; }
+    body.has-areas[data-area="production"]:has(#stepMove:not([hidden]), #stepPages:not([hidden])) { --nav-height: 182px; }
+    body.has-areas .app-nav { height: var(--nav-height); flex-wrap: wrap; align-content: center; row-gap: 4px; padding: 0 10px; }
+    body.has-areas .manager-form-area { top: var(--nav-height); }
+    body.has-areas .app-nav-left { flex: 1; }
+    body.has-areas .area-rail { display: flex; order: 2; flex-basis: 100%; gap: 0; align-items: center; }
+    body.has-areas .area-btn { justify-content: center; height: 34px; padding: 0; font-size: clamp(11px,3.2vw,13px); flex: 1; }
+    body.has-areas #area-lumber { flex: .86; }
+    body.has-areas .area-btn svg, #areaRail .nav-tab-label { display: none; }
+    #areaRail .nav-tab { padding: 0; width: min(11vw,42px); }
+    #areaRail .nav-tab svg { display: block; width: 18px; height: 18px; }
+    #areaRail #tab-jobchat { position: relative; margin-right: 10px; }
+    #areaRail #tab-jobchat::after { content: ''; position: absolute; right: -5px; height: 18px; border-right: 1px solid var(--border); }
+    body.has-areas #appNavNotch { order: 3; flex-basis: 100%; margin: 0; padding: 3px; justify-content: space-between; gap: 0; }
+    body.has-areas #appNavNotch .nav-tab { font-size: clamp(10px,3.08vw,12px); padding: 0 1vw; height: 36px; }
+    #appNavNotch [data-step] { flex: 1; }
+    #appNavNotch [data-step] svg { display: block; }
+    body[data-area="production"] .app-nav-sub { display: flex; order: 4; flex-basis: 100%; }
+    #stepPages { margin-left: 4px; }
+    #stepMove { gap: 0; }
+    #stepMove button { font-size: 13px; width: 88px; padding: 0; }
+    #stepPages[hidden] + #stepMove { flex: 1; justify-content: space-between; }
+  }
+  @media (max-width: 369px) {
+    #stepPages button, #stepPages #stepFirst { padding: 0 4px; font-size: 12px; }
+    #stepPages:not([hidden]) + #stepMove button { width: 34px; }
   }
   /* Page controls in the top bar (src/app/page-controls.ts, same 1000px breakpoint):
      the period on the left by the tabs, view toggles and Filter on the right
@@ -4245,30 +4302,24 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   <!-- The APS layer (src/app/areas.ts): the areas across the header; the tabs after it are the pages of the area picked (the side column). -->
   <nav class="area-rail" id="areaRail" aria-label="Areas">
     <button type="button" class="area-btn" data-area="sched" id="area-sched"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3" fill="#3949ab"/><rect x="3" y="5" width="18" height="5" rx="2.5" fill="#283593"/><rect x="7" y="13" width="4" height="4" rx="1" fill="#fff"/></svg><span>Scheduling</span></button>
-    <button type="button" class="area-btn" data-area="design" id="area-design" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19l-5 1z" fill="#8e6bd6"/><path d="M14 6l4 4" stroke="#fff" stroke-width="1.6"/></svg><span>Design</span></button>
-    <button type="button" class="area-btn" data-area="cut" id="area-cut" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg><span>Cut</span></button>
-    <button type="button" class="area-btn" data-area="panel" id="area-panel" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="#5c7fd6"/><path d="M8 5v14M13 5v14M18 5v14" stroke="#fff" stroke-width="1.6"/></svg><span>Panel</span></button>
-    <button type="button" class="area-btn" data-area="deliver" id="area-deliver" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 7.5A1.5 1.5 0 013.5 6h9A1.5 1.5 0 0114 7.5V16H2z" fill="#00897b"/><path d="M14 9h3.6L21 12.6V16h-7z" fill="#00897b"/><path d="M15.6 10.6h1.6l2 2h-3.6z" fill="#fff"/><circle cx="6.5" cy="17" r="2.3" fill="#00897b" stroke="#fff" stroke-width="1.4"/><circle cx="17.5" cy="17" r="2.3" fill="#00897b" stroke="#fff" stroke-width="1.4"/></svg><span>Deliver</span></button>
+    <button type="button" class="area-btn" data-area="production" id="area-production" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="#5c7fd6"/><path d="M8 5v14M13 5v14M18 5v14" stroke="#fff" stroke-width="1.6"/></svg><span>Production</span></button>
     <button type="button" class="area-btn" data-area="lumber" id="area-lumber" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#a1887f"/><rect x="3" y="10" width="18" height="4" rx="1" fill="#a1887f" opacity="0.85"/><rect x="3" y="5" width="18" height="4" rx="1" fill="#a1887f" opacity="0.7"/><circle cx="6" cy="7" r="1" fill="#fff"/><circle cx="6" cy="12" r="1" fill="#fff"/><circle cx="6" cy="17" r="1" fill="#fff"/></svg><span>Lumber</span></button>
   </nav>
   <nav class="app-nav-island" id="appNavNotch" aria-label="Views">
-    <button type="button" class="nav-tab" data-tab="jobs" id="tab-jobs" title="Jobs" aria-label="Jobs"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 8V6a2 2 0 012-2h2a2 2 0 012 2v2" stroke="#3949ab" stroke-width="1.8" fill="none" stroke-linecap="round"/><rect x="3" y="8" width="18" height="11" rx="2" fill="#3949ab"/></svg><span class="nav-tab-label">Jobs</span></button>
-    <button type="button" class="nav-tab" data-tab="jobchat" id="tab-jobchat" title="Job Chat" aria-label="Job Chat"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5.5 4h13A1.5 1.5 0 0120 5.5v9a1.5 1.5 0 01-1.5 1.5H10l-5 4v-4.2A1.5 1.5 0 014 14.5v-9A1.5 1.5 0 015.5 4z" fill="#7e57c2"/></svg><span class="nav-tab-label">Job Chat</span></button>
+    <button type="button" class="nav-tab" data-tab="jobs" id="tab-jobs" title="Jobs" aria-label="Jobs"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></svg><span class="nav-tab-label">Jobs</span></button>
+    <button type="button" class="nav-tab" data-tab="jobchat" id="tab-jobchat" title="Job Chat" aria-label="Job Chat"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 4h16v12H9l-5 5z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></svg><span class="nav-tab-label">Job Chat</span></button>
     <button type="button" class="nav-tab" data-tab="checklist" data-area="sched" id="tab-checklist" title="My Checklist" aria-label="My Checklist"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">My Checklist</span><span class="badge" id="myChecklistCount">0</span></button>
     <button type="button" class="nav-tab" data-tab="calendar" data-area="sched" id="tab-calendar" title="Calendar" aria-label="Calendar"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" fill="#fff" stroke="#e53935" stroke-width="1.5"/><rect x="3" y="5" width="18" height="4" rx="2" fill="#e53935"/><rect x="6" y="13" width="3" height="3" fill="#e53935"/><rect x="10.5" y="13" width="3" height="3" fill="#e53935"/><rect x="15" y="13" width="3" height="3" fill="#e53935"/></svg><span class="nav-tab-label">Calendar</span></button>
     <button type="button" class="nav-tab" data-tab="gantt" data-area="sched" id="tab-gantt" title="Gantt Chart" aria-label="Gantt Chart"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="10" height="3.5" rx="1" fill="#3949ab"/><rect x="3" y="10.2" width="16" height="3.5" rx="1" fill="#3949ab" opacity="0.75"/><rect x="3" y="16.5" width="7" height="3.5" rx="1" fill="#3949ab" opacity="0.5"/></svg><span class="nav-tab-label">Gantt Chart</span></button>
     <button type="button" class="nav-tab" data-tab="board" data-area="sched" id="tab-board" title="Board" aria-label="Board"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V6z" fill="#f0ad4e"/></svg><span class="nav-tab-label">Board</span><span class="badge" id="boardCount">0</span></button>
     <button type="button" class="nav-tab" data-tab="reports" data-area="sched" id="tab-reports" title="Reports" aria-label="Reports"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="4" y="12" width="4" height="8" rx="1" fill="#00897b"/><rect x="10" y="7" width="4" height="13" rx="1" fill="#00897b" opacity="0.75"/><rect x="16" y="4" width="4" height="16" rx="1" fill="#00897b" opacity="0.5"/></svg><span class="nav-tab-label">Reports</span></button>
-    <!-- Bunk Organizer (src/app/bunk-organizer.ts): the whole program, run on TeamSync's server. Hidden
-         until the server says it is on and you may use it (editor or above). -->
-    <!-- The Panel area (src/app/areas.ts, panel-today.ts, built.ts). Hidden until a job has panels. -->
-    <button type="button" class="nav-tab" data-tab="dtoday" data-area="design" id="tab-dtoday" title="Design" aria-label="Design" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#8e6bd6"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Design</span></button>
-    <button type="button" class="nav-tab" data-tab="ctoday" data-area="cut" id="tab-ctoday" title="Cut" aria-label="Cut" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Cut</span></button>
-    <button type="button" class="nav-tab" data-tab="csaws" data-area="cut" id="tab-csaws" title="Saws" aria-label="Saws" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#8d6e63"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg><span class="nav-tab-label">Saws</span></button>
-    <button type="button" class="nav-tab" data-tab="ptoday" data-area="panel" id="tab-ptoday" title="Panel" aria-label="Panel" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#3949ab"/><path d="M12 7v5l3.5 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Panel</span></button>
-    <button type="button" class="nav-tab" data-tab="built" data-area="panel" id="tab-built" title="Built" aria-label="Built" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="#1e7d3c"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tab-label">Built</span></button>
-    <button type="button" class="nav-tab" data-tab="bunks" data-area="panel" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="5" y="10" width="14" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="7" y="5" width="10" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Bunk Organizer</span></button>
-    <button type="button" class="nav-tab" data-tab="pdeliver" data-area="deliver" id="tab-pdeliver" title="Deliver" aria-label="Deliver" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="2" y="6" width="12" height="10" rx="1.5" fill="#e08a2c"/><path d="M14 9h4l3 3v4h-7z" fill="#e08a2c" opacity="0.75"/><circle cx="6.5" cy="17.5" r="2" fill="#8d6e63"/><circle cx="17.5" cy="17.5" r="2" fill="#8d6e63"/></svg><span class="nav-tab-label">Deliver</span></button>
+    <button type="button" class="nav-tab" data-area="production" data-step="bid" id="tab-bid" title="Bid" aria-label="Bid" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#c5880b" d="M3 2h8a2 2 0 0 1 1.4.6l9 9a2 2 0 0 1 0 2.8l-7 7a2 2 0 0 1-2.8 0l-9-9A2 2 0 0 1 2 11V3a1 1 0 0 1 1-1Z"/><circle cx="7" cy="7" r="2" fill="#fff"/></svg></button>
+    <button type="button" class="nav-tab" data-area="production" data-step="sold" id="tab-sold" title="Sold" aria-label="Sold" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#388e3c" d="M12 1l3 2.3 3.8.3 1.1 3.7 2.7 2.7-1.3 3.6.5 3.8-3.5 1.7-2 3.2-4.3-1-4.3 1-2-3.2-3.5-1.7.5-3.8L1.4 10l2.7-2.7 1.1-3.7 3.8-.3Z"/><path d="m7 12 3.3 3.3 6.8-7" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" class="nav-tab" data-tab="dtoday" data-area="production" data-step="design" id="tab-dtoday" title="Design" aria-label="Design" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19l-5 1z" fill="#8e6bd6"/><path d="M14 6l4 4" stroke="#fff" stroke-width="1.6"/></svg></button>
+    <button type="button" class="nav-tab" data-tab="ctoday" data-area="production" data-step="cut" id="tab-ctoday" title="Cut" aria-label="Cut" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#e08a2c"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+    <button type="button" class="nav-tab" data-tab="ptoday" data-area="production" data-step="panel" id="tab-ptoday" title="Panel" aria-label="Panel" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="#5c7fd6"/><path d="M8 5v14M13 5v14M18 5v14" stroke="#fff" stroke-width="1.6"/></svg></button>
+    <button type="button" class="nav-tab" data-tab="pdeliver" data-area="production" data-step="deliver" id="tab-pdeliver" title="Deliver" aria-label="Deliver" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 7.5A1.5 1.5 0 013.5 6h9A1.5 1.5 0 0114 7.5V16H2z" fill="#00897b"/><path d="M14 9h3.6L21 12.6V16h-7z" fill="#00897b"/><path d="M15.6 10.6h1.6l2 2h-3.6z" fill="#fff"/><circle cx="6.5" cy="17" r="2.3" fill="#00897b" stroke="#fff" stroke-width="1.4"/><circle cx="17.5" cy="17" r="2.3" fill="#00897b" stroke="#fff" stroke-width="1.4"/></svg></button>
+    <button type="button" class="nav-tab" data-area="production" data-step="billing" id="tab-billing" title="Billing" aria-label="Billing" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#c04160" d="M4 22V4q0-2 2-2h12q2 0 2 2v18l-4-2-4 2-4-2Z"/><path d="M15 8c-1.5-1.6-6-1.3-6 1.2 0 3.1 6.2 1.4 6.2 4.6 0 2.6-4.6 2.9-6.5 1M12 5.4V7m0 9v1.7" stroke="#fff" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg></button>
     <button type="button" class="nav-tab" data-tab="lyard" data-area="lumber" id="tab-lyard" title="Lumber" aria-label="Lumber" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="15" width="18" height="4" rx="1" fill="#8d6e63"/><rect x="3" y="10" width="18" height="4" rx="1" fill="#8d6e63" opacity="0.8"/><rect x="3" y="5" width="18" height="4" rx="1" fill="#8d6e63" opacity="0.6"/></svg><span class="nav-tab-label">Lumber</span></button>
   </nav>
   <!-- Calendar's and Reports' own controls on wide screens
@@ -4278,6 +4329,16 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
        Its own box, so a longer or shorter page name never moves the area buttons above it. -->
   <div class="app-nav-sub">
     <span class="app-nav-page" id="appNavPage">Home</span>
+    <nav id="stepPages" aria-label="Step pages" hidden>
+      <button type="button" id="stepFirst"></button>
+    <button type="button" class="nav-tab" data-tab="csaws" data-area="production" data-step="cut" id="tab-csaws" title="Saws" aria-label="Saws" hidden><span class="nav-tab-label">Saws</span></button>
+    <button type="button" class="nav-tab" data-tab="built" data-area="production" data-step="panel" id="tab-built" title="Built" aria-label="Built" hidden><span class="nav-tab-label">Built</span></button>
+    <button type="button" class="nav-tab" data-tab="bunks" data-area="production" data-step="panel" id="tab-bunks" title="Bunk Organizer" aria-label="Bunk Organizer" hidden><span class="nav-tab-label">Bunk Organizer</span></button>
+    </nav>
+    <nav id="stepMove" aria-label="Adjacent steps" hidden>
+      <button type="button" id="stepPrev"><span aria-hidden="true">‹</span><b></b></button>
+      <button type="button" id="stepNext"><b></b><span aria-hidden="true">›</span></button>
+    </nav>
     <div class="app-nav-ctl">
       <div class="app-nav-ctl-slot" id="appNavCtlCalendar"></div>
       <div class="app-nav-ctl-slot" id="appNavCtlReports"></div>

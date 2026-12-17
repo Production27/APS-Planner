@@ -35,7 +35,7 @@ export interface PresenceUser {
 
 function sendPresenceUpdate(): void {
   if (!roomSocket || roomSocket.readyState !== 1) return;
-  const tabEl = document.querySelector('#appNavNotch .nav-tab.active');
+  const tabEl = document.querySelector('#appNav .nav-tab[data-tab][aria-current="page"]');
   const view = tabEl ? tabEl.id.replace('tab-', '') : null;
   try {
     roomSocket.send(JSON.stringify({ type: 'setPresence', view: view, projectId: activeProjectId || null, sessionId: myPresenceSessionId }));

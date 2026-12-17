@@ -1,110 +1,178 @@
-// The APS layer (Karl, 2026-12-11): "treat the current TeamSync as just the scheduling tab and
-// build an APS layer over top of it". The header across the top holds the areas (Scheduling,
-// Design, Cut, Panel, Deliver, Lumber; Lumber is a placeholder page until Dwight's program is ready); the pages
-// of the area that is picked show as icons in the grey column on the left (Karl, 2026-12-12; they were
-// tabs across the top, then buttons under each area in a colored column). Scheduling is TeamSync as it always was.
-//
-// The pages are the same .nav-tab buttons as before (#appNavNotch); each carries data-area, and
-// CSS shows only those of body[data-area]. An area's button shows only when one of its pages is
-// available (the Bunk Organizer and the Built page switch themselves on after sign-in).
-// Home (the map of how a job runs, src/app/home-guide.ts) is not a page of any area (Karl, 2026-12-14:
-// "get rid of the home button in scheduling"): the TeamSync logo opens it, and while it shows no area is
-// lit and the grey column holds only the Jobs and Job Chat buttons. It is where a person lands by default.
-// The steps with no area (Bid, Sold, Billing; src/app/step-home.ts, tab 'step') open from it and count
-// as Home here: no area lit, never brought back at sign-in.
+import { KINDS, productionSteps } from './steps';
+import { openStep, stepCol } from './step-home';
+
+// Home and the Production pictures both open each step's main page.
 export const AREA_FIRST: Record<string, string> = { sched: 'checklist', design: 'dtoday', cut: 'ctoday', panel: 'ptoday', deliver: 'pdeliver', lumber: 'lyard' };
 const KEY = 'teamsync_area_v1';
-
-let go: (tab: string) => void = () => { /* set by initAreas */ };
-const lastTab: Record<string, string> = {};
-let navigated = false;   // the person has picked a page or an area themselves
+const STEP_KEY = 'teamsync_production_v1';
+let go: (tab: string) => void = () => {};
+let navigated = false;
 let restored = false;
-let ready = false;      // initAreas has run: pages can be opened
+let ready = false;
+let current = 'home';
+let schedule = AREA_FIRST.sched;
+let lastPage = '';
+let lastStep = '';
+try { lastStep = localStorage.getItem(STEP_KEY) || ''; } catch { /* private storage */ }
 
-function tabEl(tab: string): HTMLElement | null {
-  return document.getElementById('tab-' + tab);
+const tabEl = (tab: string) => document.getElementById('tab-' + tab);
+const pictures = () => Array.from(document.querySelectorAll<HTMLButtonElement>('#appNavNotch [data-step]'));
+const visibleSteps = () => pictures().filter(b => !b.hidden);
+const extraPages = () => Array.from(document.querySelectorAll<HTMLButtonElement>('#stepPages [data-step]'));
+const phone = window.matchMedia('(max-width: 480px), (max-height: 480px)');
+export const phoneJobsShown = () => phone.matches && ['jobs', 'jobchat'].includes(document.body.dataset.mobileView || 'jobs');
+
+function stepOfTab(tab: string): string {
+  if (tab !== 'step') return tabEl(tab)?.dataset.step || '';
+  const col = stepCol();
+  return productionSteps().find(s => s.col === col)?.kind?.key || '';
 }
+
 export function areaOfTab(tab: string): string {
-  if (tab === 'home' || tab === 'step') return 'home';   // a step's page with no area (src/app/step-home.ts) is Home's
-  const el = tabEl(tab);
-  return (el && el.dataset.area) || 'sched';
-}
-function available(area: string): string[] {
-  return Array.from(document.querySelectorAll<HTMLElement>('#appNavNotch .nav-tab[data-area="' + area + '"]'))
-    .filter((el) => !el.hidden && el.dataset.tab !== 'jobs').map((el) => el.dataset.tab as string);
-}
-function markRail(area: string): void {
-  document.querySelectorAll<HTMLElement>('#areaRail .area-btn').forEach((b) => {
-    const on = b.dataset.area === area;
-    b.classList.toggle('active', on);
-    if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
-  });
+  if (tab === 'home') return 'home';
+  if (tab === 'step') return stepOfTab(tab) ? 'production' : 'home';
+  return tabEl(tab)?.dataset.area || 'sched';
 }
 
-// switchTab() calls this: the area follows whatever page is shown (Home: none).
-export function syncAreaToTab(tab: string): void {
-  const area = areaOfTab(tab);
+function mark(b: HTMLElement, on: boolean, kind: string): void {
+  b.classList.toggle('active', on);
+  if (on) b.setAttribute('aria-current', kind);
+  else b.removeAttribute('aria-current');
+}
+
+function openPicture(b: HTMLButtonElement): void {
+  if (b.dataset.tab) goTab(b.dataset.tab);
+  else {
+    const step = productionSteps().find(s => s.kind?.key === b.dataset.step);
+    if (step) openStep(step.col.id);
+  }
+}
+
+// Jobs and Job Chat cover the current panel on phones. Keep Scheduling's
+// shortcuts available there without overwriting the user's last page.
+export function updateNavigation(): void {
+  const jobs = phoneJobsShown();
+  const area = jobs && document.body.classList.contains('has-areas') ? 'sched' : areaOfTab(current);
   document.body.dataset.area = area;
-  if (area !== 'home') lastTab[area] = tab;
-  markRail(area);
-  if (navigated) { try { localStorage.setItem(KEY, area); } catch (e) { /* not kept */ } }
+  document.querySelectorAll<HTMLElement>('#areaRail .area-btn').forEach(b => mark(b, b.dataset.area === area, 'true'));
+  const steps = visibleSteps();
+  const key = jobs ? '' : stepOfTab(current);
+  const index = steps.findIndex(b => b.dataset.step === key);
+  const active = steps[index];
+  pictures().forEach(b => mark(b, b === active, b.dataset.tab === current ? 'page' : 'step'));
+  const pages = document.getElementById('stepPages')!;
+  const move = document.getElementById('stepMove')!;
+  const first = document.getElementById('stepFirst')!;
+  let multiple = false;
+  extraPages().forEach(b => {
+    const show = b.dataset.step === key && !b.hidden;
+    b.classList.toggle('in-step', show);
+    if (show) multiple = true;
+  });
+  pages.hidden = !multiple;
+  move.hidden = !active || steps.length < 2;
+  if (!active) return;
+  first.textContent = active.title;
+  first.onclick = () => openPicture(active);
+  mark(first, active.dataset.tab === current, 'page');
+  for (const d of [-1, 1]) {
+    const b = document.getElementById(d < 0 ? 'stepPrev' : 'stepNext') as HTMLButtonElement;
+    const target = steps[index + d];
+    b.disabled = !target;
+    b.title = target ? (d < 0 ? 'Previous' : 'Next') + ' step · ' + target.title : '';
+    b.setAttribute('aria-label', b.title);
+    b.querySelector('b')!.textContent = target?.title || '';
+    b.onclick = target ? () => openPicture(target) : null;
+  }
 }
 
-// Open a page from anywhere (Panel Today's "Built" button opens the Built page).
+export function syncAreaToTab(tab: string): void {
+  current = tab;
+  const area = areaOfTab(tab);
+  if (area === 'sched') schedule = tab;
+  if (area === 'production') {
+    lastStep = stepOfTab(tab);
+    lastPage = tab;
+  }
+  updateNavigation();
+  if (navigated) {
+    try {
+      localStorage.setItem(KEY, area);
+      if (area === 'production') localStorage.setItem(STEP_KEY, lastStep);
+    } catch { /* not kept */ }
+  }
+}
+
 export function goTab(tab: string): void {
   navigated = true;
   go(tab);
 }
 
-// The area's name as its header button says it ("Panel"); '' for one that is not there.
-export function areaName(area: string): string {
-  const b = document.querySelector('#areaRail .area-btn[data-area="' + area + '"] span');
-  return b ? (b.textContent || '').trim() : '';
-}
-
-// The name in the row under the header: an APS area's page has its area in front ("Cut · Today"),
-// once when the two are the same ("Deliver"); Scheduling's pages are plain ("Calendar").
 export function pageName(tab: string, title: string): string {
-  const area = areaOfTab(tab);
-  if (area === 'sched') return title;
-  const name = areaName(area);
-  return !name || name === title ? title : name + ' · ' + title;
+  return pictures().find(b => b.dataset.step === stepOfTab(tab))?.title || title;
 }
 
 function openArea(area: string): void {
-  const tabs = available(area);
-  if (!tabs.length) return;
-  const want = lastTab[area] && tabs.indexOf(lastTab[area]) !== -1 ? lastTab[area] : tabs.indexOf(AREA_FIRST[area]) !== -1 ? AREA_FIRST[area] : tabs[0];
-  go(want);
+  if (area === 'production') {
+    const steps = visibleSteps();
+    const saved = steps.find(b => b.dataset.step === lastStep);
+    const page = tabEl(lastPage);
+    if (saved && page && !page.hidden && page.dataset.step === lastStep) go(lastPage);
+    else if (saved || steps.length) openPicture(saved || steps[0]);
+  } else go(area === 'sched' ? schedule : AREA_FIRST[area]);
 }
 
-// Called whenever a page switches itself on or off: shows the areas that have a page, and once,
-// brings a person back to the area they used last (Reid opens TeamSync on Panel). Scheduling and
-// Home are not brought back: TeamSync opens on Home for them, as it always has.
+// Move the original phone buttons, keeping their handlers and accessible names.
+function positionJobs(): void {
+  const inAreas = phone.matches && document.body.classList.contains('has-areas');
+  const host = document.getElementById(inAreas ? 'areaRail' : 'appNavNotch')!;
+  if (tabEl('jobs')!.parentElement !== host) host.prepend(tabEl('jobs')!, tabEl('jobchat')!);
+}
+
 export function refreshAreas(): void {
-  let shown = 0;
-  document.querySelectorAll<HTMLElement>('#areaRail .area-btn').forEach((b) => {
-    const has = available(b.dataset.area as string).length > 0 || b.dataset.area === 'sched';
-    b.hidden = !has;
-    if (has) shown++;
+  if (!ready || typeof BOARD_COLUMNS === 'undefined') return;
+  const keys = new Set(productionSteps().map(s => s.kind?.key));
+  pictures().forEach(b => { b.hidden = !keys.has(b.dataset.step); });
+  const steps = visibleSteps();
+  extraPages().forEach(b => {
+    b.hidden = b.dataset.enabled !== 'true' || !steps.some(s => s.dataset.step === b.dataset.step);
   });
-  document.body.classList.toggle('has-areas', shown > 1);
-  if (!ready || restored || navigated) return;
+  const lumber = tabEl('lyard')!;
+  lumber.hidden = lumber.dataset.enabled !== 'true' || !steps.length;
+  document.getElementById('area-production')!.hidden = !steps.length;
+  document.getElementById('area-lumber')!.hidden = lumber.hidden;
+  document.body.classList.toggle('has-areas', !!steps.length);
+  positionJobs();
+  if ((document.body.dataset.area === 'production' && (!steps.some(b => b.dataset.step === stepOfTab(current)) || tabEl(current)?.hidden))
+      || (current === 'lyard' && lumber.hidden)) {
+    go('home');
+    return;
+  }
+  updateNavigation();
+  if (restored || navigated) return;
   let kept = '';
-  try { kept = localStorage.getItem(KEY) || ''; } catch (e) { /* none */ }
-  if (!kept || kept === 'sched' || !AREA_FIRST[kept]) { restored = true; return; }   // 'home' is not an area
-  if (available(kept).length) { restored = true; openArea(kept); }
+  try { kept = localStorage.getItem(KEY) || ''; } catch { /* none */ }
+  if (kept === 'lumber') {
+    if (lumber.hidden) return;
+  } else if (kept === 'production' || KINDS.some(k => k.key === kept)) {
+    if (kept !== 'production') lastStep = kept;
+    if (!steps.some(b => b.dataset.step === lastStep)) return;
+    kept = 'production';
+  } else { restored = true; return; }
+  restored = true;
+  openArea(kept);
 }
 
 export function initAreas(goTo: (tab: string) => void): void {
   go = goTo;
   ready = true;
-  document.querySelectorAll<HTMLElement>('#areaRail .area-btn').forEach((b) => {
-    b.addEventListener('click', () => { navigated = true; openArea(b.dataset.area as string); });
+  document.querySelectorAll<HTMLElement>('#areaRail .area-btn').forEach(b => {
+    b.addEventListener('click', () => { navigated = true; openArea(b.dataset.area!); });
   });
-  document.querySelectorAll<HTMLElement>('#appNavNotch .nav-tab').forEach((b) => {
+  document.querySelectorAll('#appNav .nav-tab').forEach(b => {
     b.addEventListener('click', () => { navigated = true; }, true);
   });
-  markRail(document.body.dataset.area || 'home');
+  pictures().filter(b => !b.dataset.tab).forEach(b => b.addEventListener('click', () => openPicture(b)));
+  phone.addEventListener('change', () => { positionJobs(); updateNavigation(); });
   refreshAreas();
 }

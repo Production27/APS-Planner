@@ -46,13 +46,14 @@ async function setup(page, srv) {
   });
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  await page.evaluate(() => { BOARD_COLUMNS[0].label = 'Panel'; renderAll(); });
 }
 
 test('built tab: tapping a panel marks it built and the day\'s feet add up; "Whole bunk" does them all', async ({ page }) => {
   const srv = server();
   await setup(page, srv);
-  // Built is a page of the Panel area (src/app/areas.ts)
-  await page.locator('#area-panel').click();
+  // Built is a page of the Panel step (src/app/areas.ts)
+  await page.locator('#area-production').click();
   const tab = page.locator('#tab-built');
   await expect(tab).toBeVisible();
   await tab.click();
@@ -85,7 +86,7 @@ test('built tab: tapping a panel marks it built and the day\'s feet add up; "Who
 test('built tab on a phone: the page opens from the top bar and nothing runs off the side', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 800 });
   await setup(page, server());
-  await page.locator('#area-panel').click();
+  await page.locator('#area-production').click();
   await page.locator('#tab-built').click();
   await expect(page.locator('.built-chip').first()).toBeVisible();
   await page.locator('.built-chip', { hasText: '3I-1' }).click();
@@ -102,5 +103,7 @@ test('built tab on a phone: the page opens from the top bar and nothing runs off
 test('built tab: stays hidden when no job has panels', async ({ page }) => {
   await setup(page, null);
   await expect(page.locator('#panel-home')).toHaveClass(/active/);
+  await page.locator('#area-production').click();
+  await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);
   await expect(page.locator('#tab-built')).toBeHidden();
 });

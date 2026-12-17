@@ -21,7 +21,7 @@ import { showCutToday, showCutSaws } from '../app/cut-today';
 import { showDesignToday } from '../app/design-today';
 import { showPanelDeliver } from '../app/panel-lists';
 import { showPanelToday } from '../app/panel-today';
-import { syncAreaToTab, pageName } from '../app/areas';
+import { syncAreaToTab, pageName, updateNavigation } from '../app/areas';
 import { leaveHome, drawHomeGuide, showHomeGuide } from '../app/home-guide';
 import { showStep, stepPageTitle } from '../app/step-home';
 import { toIsoDate } from '../utils/date';
@@ -73,13 +73,11 @@ function switchTab(tab: string): void {
   // cancelEdit() also flushes any debounced edit first, same safety net
   // switchTab() always had. Harmless no-op if nothing was open.
   cancelEdit();
-  document.querySelectorAll('#appNavNotch .nav-tab').forEach((b) => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
+  document.querySelectorAll('#appNav .nav-tab[data-tab]').forEach((b) => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
   document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
   const tabBtn = document.getElementById('tab-' + tab);
   if (tabBtn) { tabBtn.classList.add('active'); tabBtn.setAttribute('aria-current', 'page'); }
-  // The page name in the top bar is the tab's own name (its tooltip), with its area in front for an
-  // APS area's page ("Cut · Saws", src/app/areas.ts pageName()). Home has no page button of its own;
-  // a step's page with no area (Bid, Sold, Billing, src/app/step-home.ts) shows the step's name.
+  // The generic step panel takes its name from the selected Board column.
   const pageTitle = document.getElementById('appNavPage');
   if (pageTitle) {
     if (tab === 'home') pageTitle.textContent = 'Home';
@@ -136,11 +134,14 @@ function setMobileView(view: string): void {
     // mobile, so it's left alone if that's already where the user was.
     if (calendarViewMode === 'week') calendarViewMode = 'month';
   }
-  if (view !== 'jobs' && view !== 'jobchat') switchTab(view);
-  else leaveHome();
-  // switchTab() marks the matching page button; Jobs and Job Chat have no
-  // panel of their own, so mark the strip here for every view.
-  document.querySelectorAll('#appNavNotch .nav-tab').forEach(function (b) {
+  if (view !== 'jobs' && view !== 'jobchat') {
+    switchTab(view);
+    return;
+  }
+  leaveHome();
+  updateNavigation();
+  // Jobs and Job Chat have no panel of their own.
+  document.querySelectorAll('#appNav .nav-tab[data-tab]').forEach(function (b) {
     const on = (b as HTMLElement).dataset.tab === view;
     b.classList.toggle('active', on);
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');

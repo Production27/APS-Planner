@@ -121,7 +121,7 @@ export function initStaticEventListeners(): void {
   // phones) show one view full-screen at a time (setMobileView()); wider
   // screens switch panels beside the job rail (switchTabMorphed()).
   const phoneLayout = window.matchMedia('(max-width: 480px), (max-height: 480px)');
-  document.querySelectorAll<HTMLElement>('#appNavNotch .nav-tab[data-tab]').forEach((el) => {
+  document.querySelectorAll<HTMLElement>('#appNav .nav-tab[data-tab]').forEach((el) => {
     el.addEventListener('click', () => {
       if (phoneLayout.matches) setMobileView(el.dataset.tab as string);
       else switchTabMorphed(el.dataset.tab as string);
@@ -133,7 +133,7 @@ export function initStaticEventListeners(): void {
   on('brandHomeBtn', () => goTab('home'));
   // On a phone the job list is the opening view, so Jobs starts active there.
   if (phoneLayout.matches && !document.body.dataset.mobileView) {
-    document.querySelectorAll('#appNavNotch .nav-tab').forEach((b) => {
+    document.querySelectorAll('#appNav .nav-tab[data-tab]').forEach((b) => {
       const on = (b as HTMLElement).dataset.tab === 'jobs';
       b.classList.toggle('active', on);
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');

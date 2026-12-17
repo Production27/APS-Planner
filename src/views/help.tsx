@@ -88,7 +88,8 @@ const SECTIONS: Section[] = [
     title: "A step's page",
     body: () => (
       <ul>
-        <li>Every step has its own page: Design, Cut, Panel and Deliver open from the buttons across the top; Bid, Sold and Billing from Home.</li>
+        <li>Open <b>Production</b> to return to your last step. Choose a picture for Bid, Sold, Design, Cut, Panel, Deliver or Billing, or use the arrows to move between available steps. Home also opens each step.</li>
+        <li>Look beside Cut for Saws and beside Panel for Built and Bunk Organizer when available. On a phone, Jobs and Job Chat sit just left of Scheduling.</li>
         <li>The big number is the step's place in the job. Under it, every job in the step: on the left how far it is (one small bar per checklist item, <b>5 of 8 done</b> and the item it is on now), on the right the next move.</li>
         <li>The next move says whose it is. <b>Your move</b>: tick the box when it is done. <b>Claude's move</b>: press <b>Copy</b> and paste the words to Claude on the office computer. <b>Runs by itself</b>: nothing to do.</li>
         <li>Click the bars to see the whole checklist and tick any item. Click a job's name to open its card.</li>
@@ -232,7 +233,7 @@ const SECTIONS: Section[] = [
 
 // The section that opens first for each page (tab ids from switchTab()).
 const SECTION_FOR_TAB: Record<string, string> = {
-  home: 'home', step: 'steps', dtoday: 'steps', ctoday: 'steps', ptoday: 'steps', pdeliver: 'steps', checklist: 'checklist', calendar: 'calendar', gantt: 'gantt', board: 'board', reports: 'reports', jobs: 'jobs', jobchat: 'chat',
+  home: 'home', step: 'steps', dtoday: 'steps', ctoday: 'steps', ptoday: 'steps', pdeliver: 'steps', csaws: 'steps', built: 'steps', bunks: 'steps', checklist: 'checklist', calendar: 'calendar', gantt: 'gantt', board: 'board', reports: 'reports', jobs: 'jobs', jobchat: 'chat',
 };
 
 function HelpPanel({ openId, onClose, onTour }: { openId: string; onClose: () => void; onTour: () => void }) {
