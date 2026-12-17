@@ -2,7 +2,7 @@
 // feet, instead of Reid counting panel lengths into a spreadsheet every day.
 // A job's floor is shown as its bunks (the Bunk Organizer's plan; without one, the design files),
 // each with its panels. Tap a panel = built today; tap again = not built. "Whole bunk" does them
-// all. The top says the feet built today; the strip at the bottom the last days and the job.
+// all. The top shows feet built today, recent days and progress on the job.
 // Everything is kept on the server (worker/src/built.ts, POST /hub/built); the same taps feed
 // the Panel percentage on the Gantt and the Board. At the bottom: the feet marked built each day,
 // all jobs (POST /hub/built { action: "today" }), what Reid used to keep in a spreadsheet.
@@ -86,6 +86,12 @@ function floorNow(): Floor | null {
   return view.floors.find((f) => f.id === floorId) || view.floors[0] || null;
 }
 
+// A shared length scale for each pair of measurements.
+function measure(value: number, total: number): string {
+  const pct = total > 0 ? Math.max(0, Math.min(100, 100 * value / total)) : 0;
+  return '<span aria-hidden="true" class="built-scale" style="--pct:' + pct + '%"></span>';
+}
+
 function draw(): void {
   const body = document.getElementById('builtBody');
   if (!body) return;
@@ -101,9 +107,10 @@ function draw(): void {
     const done = g.panels.filter((p) => p.d);
     const sum = (ps: Panel[]) => ps.reduce((s, p) => s + p.in, 0) / 12;
     const all = done.length === g.panels.length;
+    const built = sum(done), total = sum(g.panels);
     return '<section class="built-bunk"><div class="built-bunk-h"><span class="built-bunk-name">' + escapeHtml(g.name) +
       (g.kind && g.name.indexOf(kindWord(g.kind)) === -1 ? '<span class="built-kind ' + g.kind + '">' + kindWord(g.kind) + '</span>' : '') + '</span>' +
-      '<span class="built-bunk-ft">' + feet(sum(done)) + ' of ' + feet(sum(g.panels)) + ' ft</span></div>' +
+      '<span class="built-bunk-ft">' + feet(built) + ' of ' + feet(total) + ' ft</span></div>' + measure(built, total) +
       '<div class="built-chips">' + g.panels.map((p, pi) =>
         '<button type="button" class="built-chip' + (p.d ? ' on' : '') + '" data-g="' + gi + '" data-p="' + pi + '" aria-pressed="' + !!p.d + '"' + (view!.canMark ? '' : ' disabled') +
         (p.d ? ' title="Built ' + escapeHtml(dayName(p.d, view!.today)) + '"' : '') + '>' + escapeHtml(p.id) + ' <small>' + len(p.in) + '</small></button>').join('') + '</div>' +
@@ -115,8 +122,9 @@ function draw(): void {
     '<div class="built-top"><div class="built-picks">' + jobPick + floorPick + '</div>' +
     '<div class="built-today"><b>' + feet(today ? today.feet : 0) + ' ft</b><small>built today' + (today && (today.ext || today.int) ? ' · ' + feet(today.ext) + ' ext, ' + feet(today.int) + ' int' : '') + '</small></div></div>' +
     (note ? '<p class="built-note" role="status">' + escapeHtml(note) + '</p>' : '') +
-    '<div class="built-body">' + groups + '</div>' +
     '<div class="built-days">' + days + '<span>' + (fl && view.floors.length > 1 ? escapeHtml(fl.label) + ' <b>' + feet(fl.built) + ' of ' + feet(fl.total) + ' ft</b></span><span>' : '') + 'Job so far <b>' + feet(view.built) + ' of ' + feet(view.total) + ' ft</b></span></div>' +
+    measure(view.built, view.total) +
+    '<div class="built-body">' + groups + '</div>' +
     feetTable(view.today) +
     '</div>';
 }
@@ -124,9 +132,10 @@ function draw(): void {
 // Every job's feet by day (what Reid used to keep in a spreadsheet).
 function feetTable(today: string): string {
   if (!feetDays.length) return '';
+  const peak = feetDays.reduce((n, d) => Math.max(n, d.feet), 0);
   return '<div class="pt-box pt-scroll built-feet"><div class="pt-cap">Feet per day, all jobs</div><table class="pt-table">' +
     '<tr><th>Day</th><th>Feet</th><th>Exterior</th><th>Interior</th><th class="pt-jobs">Jobs</th></tr>' +
-    feetDays.map((x) => '<tr><td>' + escapeHtml(dayName(x.date, today)) + '</td><td><b>' + feet(x.feet) + '</b></td><td>' + feet(x.ext) + '</td><td>' + feet(x.int) + '</td><td class="pt-jobs">' +
+    feetDays.map((x) => '<tr><td>' + escapeHtml(dayName(x.date, today)) + '</td><td><b>' + feet(x.feet) + '</b>' + measure(x.feet, peak) + '</td><td data-label="Exterior">' + feet(x.ext) + '</td><td data-label="Interior">' + feet(x.int) + '</td><td class="pt-jobs">' +
       escapeHtml(x.jobs.map((j) => j.name + ' ' + feet(j.feet)).join(', ')) + '</td></tr>').join('') +
     '</table></div>';
 }

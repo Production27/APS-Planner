@@ -57,7 +57,7 @@ function drawToday(): void {
     const p = pctFor(info, d ? d.now : [], 'built');
     return {
       info, items, due, start,
-      meta: [{ text: due ? (due < today ? 'was due ' : 'due ') + cardDay(due) : '', late: !all && !!due && due < today }, { text: delivers ? 'delivers ' + cardDay(delivers) : '' },
+      percent: p.pct, meta: [{ text: due ? (due < today ? 'was due ' : 'due ') + cardDay(due) : '', late: !all && !!due && due < today }, { text: delivers ? 'delivers ' + cardDay(delivers) : '' },
         { text: p.pct !== null ? p.pct + '% built' : p.hint }],
     };
   }).sort((a, b) => (a.due || a.start || '9').localeCompare(b.due || b.start || '9') || a.info.label.localeCompare(b.info.label, undefined, { numeric: true }));

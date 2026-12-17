@@ -50,7 +50,8 @@ const load = loadCut;
 function sawLine(s: Saw, today: string): string {
   const f = s.files.filter((x) => x.last)[0];
   return '<span class="sh-stat"><b>' + escapeHtml(s.saw) + ':</b> ' +
-    escapeHtml(f ? (f.job || f.file) + ', ' + f.pct + '%, last cut ' + when(f.last, today) : 'nothing cut lately') + '</span>';
+    escapeHtml(f ? (f.job || f.file) + ', ' + f.pct + '%, last cut ' + when(f.last, today) : 'nothing cut lately') +
+    (f ? '<span class="built-scale" aria-hidden="true" style="--pct:' + Number(f.pct) + '%"></span>' : '') + '</span>';
 }
 
 function message(body: HTMLElement): boolean {
@@ -78,7 +79,7 @@ function drawToday(): void {
     const late = !!due && due < today && (p.pct === null || p.pct < 100);
     return {
       info, items: itemsOf(info.card, cut), due,
-      meta: [{ text: p.pct !== null ? p.pct + '% cut' : p.hint }, { text: due ? (due < today ? 'was due ' : 'due ') + cardDay(due) : '', late }, { text: panelStart ? 'panel starts ' + cardDay(panelStart) : '' }],
+      percent: p.pct, meta: [{ text: p.pct !== null ? p.pct + '% cut' : p.hint }, { text: due ? (due < today ? 'was due ' : 'due ') + cardDay(due) : '', late }, { text: panelStart ? 'panel starts ' + cardDay(panelStart) : '' }],
     };
   }).sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.info.label.localeCompare(b.info.label, undefined, { numeric: true }));
   // Coming from Design: the saws' list of Cut starting this week; without it, the cards in Design.
@@ -98,9 +99,9 @@ function drawSaws(): void {
   if (!body || message(body)) return;
   const d = data as Cut;
   if (!d.saws.length) { body.innerHTML = '<p class="built-msg">No saw has reported yet.</p>'; return; }
-  body.innerHTML = '<div class="built-wrap">' + d.saws.map((s) => '<div class="pt-box pt-scroll"><div class="pt-cap">' + escapeHtml(s.saw) + '</div>' +
+  body.innerHTML = '<div class="saw-grid">' + d.saws.map((s) => '<div class="pt-box pt-scroll"><div class="pt-cap">' + escapeHtml(s.saw) + '</div>' +
     (s.files.length ? '<table class="pt-table ct-table"><tr><th>File</th><th class="pt-jobs">Job</th><th>Pieces cut</th><th>Done</th><th>Last cut</th></tr>' +
-      s.files.map((f) => '<tr><td>' + escapeHtml(f.file) + '</td><td class="pt-jobs">' + escapeHtml(f.job || 'no job matched') + '</td><td>' + num(f.cut) + ' of ' + num(f.of) + '</td><td><b>' + f.pct + '%</b></td><td>' +
+      s.files.map((f) => '<tr><td data-label="File">' + escapeHtml(f.file) + '</td><td class="pt-jobs">' + escapeHtml(f.job || 'no job matched') + '</td><td data-label="Pieces cut">' + num(f.cut) + ' of ' + num(f.of) + '</td><td><span class="sh-dial" style="--pct:' + Number(f.pct) + '%">' + Number(f.pct) + '%</span></td><td data-label="Last cut">' +
         escapeHtml(f.last ? when(f.last, d.today) : 'not started') + '</td></tr>').join('') + '</table>'
       : '<p class="pt-none">Nothing loaded in the last three weeks.</p>') + '</div>').join('') + '</div>';
 }

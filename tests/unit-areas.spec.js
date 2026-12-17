@@ -775,10 +775,16 @@ test("step home: Design in look A: the number, name and line; each job's bars, h
   await expect(coming.locator('.sh-coming-row .sh-name')).toHaveText('River Links');
   await expect(coming.locator('.sh-coming-sub')).toHaveText(/^3 of 6 done · cut starts /);
   await expect(coming.locator('.sh-coming-pct')).toHaveText('50%');
-  // folded at the bottom: how Design works, start to finish
+  // The desktop sequence stays visible while the detailed instructions are folded.
+  await expect(page.locator('#dtodayBody .sh-outline')).toBeVisible();
   const how = page.locator('#dtodayBody .sh-how');
   await expect(how.locator('summary')).toHaveText('How Design works, start to finish');
   await expect(how).not.toHaveAttribute('open', '');
+  await expect(page.locator('#dtodayBody .sh-finish')).toContainText('then it moves to Cut');
+  await how.locator('summary').click();
+  await expect(page.locator('#dtodayBody .sh-outline')).toBeHidden();
+  await expect(how.locator('.sh-facts')).toBeVisible();
+  await how.locator('summary').click();
   await expect(page.locator('#dtodayBody .hg-ask, #dtodayBody [data-field]')).toHaveCount(0);   // no "Tell Claude" box: each job's next move says it
   await bothThemes(page, '#dtodayBody', 'design');
   // the tick in the next move ticks that item: the job is all done, and when Cut starts shows
@@ -928,14 +934,14 @@ test("step page: Bid in Production, Bid a new job opens what to tell Claude: the
   await expect(page.locator('#stepBody .sh-coming')).toHaveCount(0);   // the first step: nothing comes before it
   await expect(page.locator('#stepBody .sh-how summary')).toHaveText('How Bid works, start to finish');
   if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/bid.png' }); }
-  // Bid a new job: the walkthrough opens under the head
+  // Bid a new job: the walkthrough opens beside the guide, above the jobs
   const open = head.locator('.sh-btn');
   await expect(open).toHaveAttribute('aria-expanded', 'false');
   await open.click();
   const walk = page.locator('#sh-walk');
   await expect(walk).toBeVisible();
   await expect(head.locator('.sh-btn')).toHaveAttribute('aria-expanded', 'true');
-  expect((await box(walk)).y).toBeGreaterThan((await box(head)).b - 1);
+  expect((await box(walk)).x).toBeGreaterThan((await box(head)).r);
   expect((await box(walk)).b).toBeLessThan((await box(page.locator('#stepBody .sh-jobs'))).y + 1);
   await expect(walk.locator('h3')).toHaveText('Bid a new job · what to tell Claude');
   await expect(walk.locator('h4')).toHaveText(['1 · Have ready', '2 · Tell Claude', '3 · What Claude does next', '4 · Your part']);
@@ -1039,7 +1045,7 @@ test('step page: Sold has Mark a job sold (the job picked from Bid), coming from
   // no jobs in a step: one plain line
   await page.evaluate(() => boardCards.filter((c) => c.column === 'sold').forEach((c) => { c.column = 'design'; c.manualColumn = 'design'; }));
   await redraw(page);
-  await expect(page.locator('#stepBody > .sh > .sh-none')).toHaveText('No jobs in Sold right now.');
+  await expect(page.locator('#stepBody .sh-work > .sh-none')).toHaveText('No jobs in Sold right now.');
 });
 
 test('step homes: each step at 1366 and the Design home and Home on a phone: no sideways scroll, rows stack', async ({ page }) => {
@@ -1062,6 +1068,8 @@ test('step homes: each step at 1366 and the Design home and Home on a phone: no 
   await page.setViewportSize({ width: 390, height: 780 });
   await page.evaluate(() => setMobileView('dtoday'));
   await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'dtoday');
+  await expect(page.locator('#dtodayBody .sh-outline')).toBeHidden();
+  await expect(page.locator('#dtodayBody .sh-how summary')).toBeVisible();
   const l2 = await box(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-left'));
   const r2 = await box(shRow(page, 'dtoday', 'Chad Hendrickson').locator('.sh-next'));
   expect(r2.y).toBeGreaterThan(l2.b - 1);

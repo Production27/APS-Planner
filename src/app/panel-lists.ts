@@ -96,7 +96,7 @@ function drawDeliver(): void {
     const ready = r.panelItems.length > 0 && pDone === r.panelItems.length;
     const what = kind === 'passed' ? '' : ready ? 'all panels built' : r.panelItems.length ? 'Panel checklist ' + pDone + ' of ' + r.panelItems.length : '';
     return {
-      info: r.info, items: r.items,
+      info: r.info, items: r.items, delivery: r.date,
       meta: [{ text: (kind === 'passed' ? 'was to deliver ' : 'delivers ') + dayName(r.date), late: kind === 'passed' }, { text: partsText(r.parts) }, { text: what },
         { text: kind === 'passed' ? '' : truckHint(trucks.get(r.info.job.id), r.info.phaseName) }],
     };

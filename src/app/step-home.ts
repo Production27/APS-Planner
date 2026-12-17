@@ -1,11 +1,6 @@
-// A step's home page (Karl, 2026-12-14: "each one of these should actually be the homepage of that step,
-// except with more detail ... it would list the jobs and what step you are on with each job and what to do
-// next"; he picked look A, "Plain list": no boxes, a number for the step, no buttons across the top).
-//
-// One renderer for every step: the head (the step's number, its name, one line; Bid and Sold have a
-// quiet button that opens what to tell Claude), a flat status line where the step has live numbers, the
-// jobs in the step (one row each: on the left how far it is, on the right the next move with its action
-// right there), what is coming from the step before, and at the bottom, folded, how the step works.
+// A step's home page pairs the usual sequence with each job's own progress and next move.
+// Bid and Sold open their walkthrough above the jobs. On narrow screens the guide folds
+// below the heading so the jobs are within reach.
 // Design, Cut and Panel draw theirs on their area's first page (design-today.ts, cut-today.ts,
 // panel-today.ts), Deliver on its page (panel-lists.ts). Bid, Sold, Billing and every column of a Board
 // that is not APS's open here, on the one generic step page (tab 'step'), from Home's map.
@@ -32,7 +27,7 @@ const tabOk = (tab: string) => { const el = document.getElementById('tab-' + tab
 
 // A piece of a row's short line under the name; late = drawn in the late color.
 export interface Bit { text: string; late?: boolean }
-export interface JobRow { info: Info; items: ChecklistItem[]; meta: Bit[] }
+export interface JobRow { delivery?: string; percent?: number | null; info: Info; items: ChecklistItem[]; meta: Bit[] }
 export interface ComingRow { info: Info | null; name: string; sub: string; pct: string }
 export interface Group { title: string; rows: JobRow[]; none: string; warn?: boolean }
 export interface StepPage {
@@ -125,6 +120,16 @@ function nextHtml(page: StepPage, r: JobRow, m: Move, can: boolean): string {
   return '<div class="sh-next">' + head + act + '</div>';
 }
 
+function marker(r: JobRow): string {
+  if (r.delivery) {
+    const d = new Date(r.delivery + 'T12:00:00');
+    if (!isNaN(d.getTime())) return '<span class="sh-date" aria-hidden="true">' +
+      d.toLocaleDateString('en-US', { month: 'short' }) + '<b>' + d.getDate() + '</b></span>';
+  }
+  return r.percent == null ? '' : '<span class="sh-dial" aria-hidden="true" style="--pct:' +
+    Math.min(100, Math.max(0, r.percent)) + '%">' + Number(r.percent) + '%</span>';
+}
+
 function rowHtml(page: StepPage, r: JobRow, aps: boolean, can: boolean): string {
   const id = String(r.info.card.id);
   const open = isOpened(page.tab, id);
@@ -134,13 +139,14 @@ function rowHtml(page: StepPage, r: JobRow, aps: boolean, can: boolean): string 
   const now = m.item ? m.item.text : '';
   const prog = r.items.length
     ? '<button type="button" class="sh-prog" data-toggle="' + attr(id) + '" aria-expanded="' + open + '" aria-controls="' + attr(listId) + '" title="' + (open ? 'Hide' : 'Show') + ' the whole checklist">' +
-        '<span class="sh-bars" aria-hidden="true">' + r.items.map((it) => '<i' + (it.done ? ' class="d"' : it === m.item ? ' class="n"' : '') + '></i>').join('') + '</span>' +
+        '<span class="sh-bars" aria-hidden="true">' + r.items.map((it) => '<i title="' + attr(it.text) + '"' + (it.done ? ' class="d"' : it === m.item ? ' class="n"' : '') + '></i>').join('') + '</span>' +
         '<span class="sh-on">' + done + ' of ' + r.items.length + ' done' + (now ? ' · now on <b>' + escapeHtml(now) + '</b>' : '') + '</span>' +
         '<span class="sh-chev" aria-hidden="true"></span></button>'
     : '<span class="sh-on">No checklist on this step yet.</span>';
   const meta = metaHtml(r.meta);
+  const mark = marker(r);
   return '<div class="sh-job" data-card="' + attr(id) + '">' +
-    '<div class="sh-left">' + nameHtml(r.info, r.info.label) + (meta ? '<div class="sh-meta">' + meta + '</div>' : '') + prog + '</div>' +
+    '<div class="sh-left' + (mark ? ' sh-marked' : '') + '">' + mark + nameHtml(r.info, r.info.label) + (meta ? '<div class="sh-meta">' + meta + '</div>' : '') + prog + '</div>' +
     nextHtml(page, r, m, can) +
     (r.items.length ? '<div class="sh-list" id="' + attr(listId) + '"' + (open ? '' : ' hidden') + '>' +
       (open ? r.items.map((it) => tickHtml(page.col, r.info, it, can, 'sh-item')).join('') : '') + '</div>' : '') +
@@ -149,33 +155,36 @@ function rowHtml(page: StepPage, r: JobRow, aps: boolean, can: boolean): string 
 
 // ---- The page ----
 
-// The bottom of the page, folded: how the step works, start to finish (owner, starts when, done when,
-// the standard checklist in order with its guidance and who does each item).
+// The short sequence gives way to the full guide when the disclosure opens.
 const howOpen = new Set<string>();
 function whoChip(l: Line): string {
   return l.who ? '<span class="sh-chip sh-chip-' + l.who + '">' + escapeHtml(l.name) + '</span>' : '';
 }
-function howHtml(page: StepPage): string {
+function howHtml(page: StepPage, owner: string): string {
   const col = page.col;
   const { steps, aps, at, kind } = stepOf(col);
   const next = at !== -1 ? steps[at + 1] : undefined;
-  const owner = ownerOf(col) ? firstName(ownerOf(col)) : '';
   const facts: string[] = [];
+  const finish = kind ? escapeHtml(kind.ends) + (next ? ', then it moves to <b>' + escapeHtml(next.col.label) + '</b>' : '') : '';
   if (owner) facts.push('<div><dt>Owner</dt><dd><b>' + escapeHtml(owner) + '</b></dd></div>');
   if (kind) {
     facts.push('<div><dt>Starts when</dt><dd>' + escapeHtml(kind.starts) + '</dd></div>');
-    facts.push('<div><dt>Done when</dt><dd>' + escapeHtml(kind.ends) + (next ? ', then it moves to <b>' + escapeHtml(next.col.label) + '</b>' : '') + '</dd></div>');
+    facts.push('<div><dt>Done when</dt><dd>' + finish + '</dd></div>');
   } else if (next) {
     facts.push('<div><dt>Next on the Board</dt><dd><b>' + escapeHtml(next.col.label) + '</b></dd></div>');
   }
   const lines = linesOf(col, aps);
+  const sequence = (full: boolean) => '<ol class="sh-steps">' + lines.map((l, i) =>
+    '<li><span class="sh-i" aria-hidden="true">' + (i + 1) + '</span><span class="sh-item-text"><b>' + escapeHtml(l.text) + '</b>' +
+    (full && l.guide ? '<small>' + escapeHtml(l.guide) + '</small>' : '') + '</span>' + whoChip(l) + '</li>').join('') + '</ol>';
   return '<details class="sh-how" data-how="' + attr(page.tab) + '"' + (howOpen.has(page.tab) ? ' open' : '') + '>' +
     '<summary>How ' + escapeHtml(col.label) + ' works, start to finish</summary>' +
     (facts.length ? '<dl class="sh-facts">' + facts.join('') + '</dl>' : '') +
-    (lines.length ? '<ol class="sh-steps">' + lines.map((l, i) => '<li><span class="sh-i" aria-hidden="true">' + (i + 1) + '</span><span class="sh-item-text"><b>' + escapeHtml(l.text) + '</b>' +
-      (l.guide ? '<small>' + escapeHtml(l.guide) + '</small>' : '') + '</span>' + whoChip(l) + '</li>').join('') + '</ol>'
+    (lines.length ? sequence(true)
       : '<p class="sh-none">No checklist for this step yet. Add one on the Board: the column\'s menu, Default Checklist.</p>') +
-    '</details>';
+    '</details>' +
+    (lines.length ? '<div class="sh-outline"><h3 class="sh-cap">What happens, in order</h3>' + sequence(false) +
+      (finish ? '<dl class="sh-finish"><dt class="sh-cap">Done when</dt><dd>' + finish + '</dd></dl>' : '') + '</div>' : '');
 }
 
 // ---- Bid a new job, Mark a job sold: what to tell Claude ----
@@ -269,20 +278,24 @@ export function stepHomeHtml(page: StepPage): string {
       (g.rows.length ? '<div class="sh-jobs">' + rows(g.rows) + '</div>' : '<p class="sh-none">' + escapeHtml(g.none) + '</p>') + '</section>').join('');
   } else {
     const rs = page.rows || [];
-    jobs = rs.length ? '<div class="sh-jobs">' + rows(rs) + '</div>' : '<p class="sh-none">No jobs in ' + escapeHtml(col.label) + ' right now.</p>';
+    if (rs.length) jobs = '<div class="sh-jobs">' + rows(rs) + '</div>';
   }
   const coming = page.coming && page.coming.rows.length ? '<section class="sh-coming"><h3 class="sh-cap">' + escapeHtml(page.coming.title) + '</h3>' +
-    page.coming.rows.map((r) => '<div class="sh-coming-row">' + nameHtml(r.info, r.name) + '<span class="sh-coming-sub">' + escapeHtml(r.sub) + '</span><span class="sh-coming-pct">' + escapeHtml(r.pct) + '</span></div>').join('') +
+    page.coming.rows.map((r) => '<div class="sh-coming-row">' + nameHtml(r.info, r.name) + '<span class="sh-coming-sub">' + escapeHtml(r.sub) + '</span><span class="sh-coming-pct" style="--pct:' + (parseFloat(r.pct) || 0) + '%">' + escapeHtml(r.pct) + '</span></div>').join('') +
     '</section>' : '';
   needNames(() => redrawIfShown(page.tab));
-  return '<div class="sh">' +
+  const assigned = ownerOf(col);
+  const owner = assigned ? firstName(assigned) : '';
+  return '<div class="sh sh-layout"><div class="sh-guide">' +
     '<div class="sh-head">' + (at !== -1 ? '<div class="sh-num" aria-hidden="true">' + (at + 1) + '</div>' : '') +
       '<div class="sh-head-text"><h2 class="sh-title">' + (at !== -1 ? '<span class="sh-sr">Step ' + (at + 1) + ', </span>' : '') + escapeHtml(col.label) + '</h2>' +
-        (kind && aps ? '<p class="sh-line">' + escapeHtml(kind.line) + '</p>' : '') + '</div>' + btn + '</div>' +
+        (kind && aps ? '<p class="sh-line">' + escapeHtml(kind.line) + '</p>' : '') +
+        (owner ? '<p class="sh-owner">Run by <b>' + escapeHtml(owner) + '</b></p>' : '') + '</div>' + btn + '</div>' +
+    howHtml(page, owner) + '</div><div class="sh-work">' +
     (walkKey && openWalk === walkKey ? walkHtml(walkKey, linesOf(col, aps)) : '') +
     (page.status ? '<p class="sh-status">' + page.status + '</p>' : '') +
-    jobs + coming + howHtml(page) +
-    '</div>';
+    (jobs ? '' : '<p class="sh-none">No jobs in ' + escapeHtml(col.label) + ' right now.</p>') +
+    jobs + coming + '</div></div>';
 }
 
 // ---- Rows for a plain step (Bid, Sold, Billing, a column of another Board) ----
