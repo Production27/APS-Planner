@@ -30,7 +30,9 @@ function server() {
     if (body.action === 'jobs') return { jobs: [{ projectId: 'p1', jobId: 'j1', name: 'Howard Lake', rank: 0, built: 24, total: 68 }], canMark: true };
     if (body.action === 'set') {
       sets.push(body);
-      body.panels.forEach(([, label]) => groups.forEach((g) => g.panels.forEach((p) => { if (p.id === label) p.d = body.built ? TODAY : ''; })));
+      body.panels.forEach(([, label]) => groups.forEach((g) => g.panels.forEach((p) => {
+        if (p.id === label) p.d = body.built ? body.day || p.d || TODAY : '';
+      })));
     }
     return view();
   } };
@@ -99,6 +101,64 @@ test('built tab on a phone: the page opens from the top bar and nothing runs off
     await page.screenshot({ path: SHOTS + '/built-phone-dark.png' });
   }
 });
+
+for (const phone of [false, true]) {
+  test('built tab: fill in Saturday, move a panel and undo only Saturday in a mixed bunk' + (phone ? ' on a phone' : ''), async ({ page }) => {
+    if (phone) await page.setViewportSize({ width: 400, height: 800 });
+    const srv = server();
+    await setup(page, srv);
+    await page.locator('#area-production').click();
+    await page.locator('#tab-built').click();
+    const picker = page.locator('#builtDay');
+    const total = page.locator('.built-today b');
+    const chip = (id) => page.locator('.built-chip', { hasText: id });
+    const saturday = '2026-12-05';
+    await expect(picker).toHaveValue('');
+    await expect(picker.locator('option')).toHaveCount(91);
+    await expect(picker.locator('option').last()).toHaveAttribute('value', '2026-09-12');
+    await picker.selectOption(saturday);
+    await expect(total).toHaveText('0 ft');
+    await expect(page.locator('.built-chip.other')).toHaveCount(2);
+    await chip('3I-1').click();
+    await expect(total).toHaveText('8 ft');
+    expect(srv.sets[0]).toMatchObject({ day: saturday, built: true });
+    await chip('3E-1').click();
+    await expect(total).toHaveText('20 ft');
+    expect(srv.sets[1]).toMatchObject({ day: saturday, built: true, panels: [['ext.ehx', '3E-1']] });
+    await expect(page.locator('.built-days')).toContainText('Thu, 12/10 12 ft');
+    await expect(page.locator('.built-chip.on')).toHaveCount(2);
+    await expect(chip('3E-2')).toContainText('Thu, 12/10');
+    if (SHOTS && !phone) await page.screenshot({ path: SHOTS + '/built-earlier.png' });
+    if (SHOTS && phone) {
+      await page.locator('#builtBody').evaluate((el) => { el.scrollTop = 0; });
+      await page.screenshot({ path: SHOTS + '/built-earlier-phone.png' });
+      await page.evaluate(() => document.body.classList.add('dark-mode'));
+      await page.screenshot({ path: SHOTS + '/built-earlier-phone-dark.png' });
+    }
+    expect(await page.locator('#builtBody').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+
+    const bunk = page.locator('.built-bunk').first().locator('.built-all');
+    await bunk.click();
+    await expect(total).toHaveText('34 ft');
+    expect(srv.sets[2].panels).toEqual([['ext.ehx', '3E-3']]);
+    await bunk.click();
+    await expect(total).toHaveText('8 ft');
+    await expect(chip('3E-2')).toContainText('Thu, 12/10');
+    await chip('3I-1').click();
+    await expect(total).toHaveText('0 ft');
+    expect(srv.sets[4]).toMatchObject({ day: saturday, built: false });
+    await page.locator('#builtToday').click();
+    await expect(picker).toHaveValue('');
+    await chip('3E-2').click();
+    await expect(page.locator('.built-days')).toContainText('Job so far 0 of 68 ft');
+    expect(srv.sets[5]).not.toHaveProperty('day');
+    await picker.selectOption(saturday);
+    await page.locator('#area-sched').click();
+    await page.locator('#area-production').click();
+    await page.locator('#tab-built').click();
+    await expect(picker).toHaveValue('');
+  });
+}
 
 test('built tab: stays hidden when no job has panels', async ({ page }) => {
   await setup(page, null);

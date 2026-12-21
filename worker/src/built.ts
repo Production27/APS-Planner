@@ -12,7 +12,8 @@
 //
 //   POST /hub/built  { token, action: "jobs" }                      the jobs that have panels
 //                    { token, action: "get", projectId, jobId }     one job: floors, bunks, panels
-//                    { token, action: "set", projectId, jobId, hub, panels: [[file, label]...], built }
+//                    { token, action: "set", projectId, jobId, hub, panels: [[file, label]...], built, day? }
+//                                                                   day (YYYY-MM-DD) = a day picked by hand instead of today
 //                    { token, action: "today" }                     the Panel page: built today / this week,
 //                                                                   what is being built now, what comes from Cut
 //                    { token, action: "trucks" }                    the Deliver page: how many trucks the Bunk
@@ -38,6 +39,7 @@ type AnyObj = Record<string, any>;
 export const BUILT_PREFIX = 'built|';
 export const BUILT_MIN_TIER = 'editor';   // who may tap (Reid is an editor); everyone who sees the job may look
 const MAX_TAPS = 600;
+export const MAX_BACK_DAYS = 90;   // how far back a forgotten day can be filled in
 
 // One built panel: the day, who tapped it, its length in inches, 'ext' | 'int' | ''.
 export interface Tap { d: string; by: string; in: number; k: string }
@@ -152,8 +154,10 @@ export function builtView(folders: HubJob[], walls: Map<string, Map<number, Wall
   return { floors, days, built: floors.reduce((s, f) => s + f.built, 0), total: floors.reduce((s, f) => s + f.total, 0) };
 }
 
-// Marks panels built (today) or not built. Only panels the folder's design files really have.
-export function applyTaps(row: BuiltRow, h: HubJob, mine: Map<number, Walls>, panels: [string, string][], built: boolean, who: string, today: string): number {
+// Marks panels built (on `today`, the day being marked) or not built. Only panels the folder's
+// design files really have. A panel already built keeps its day, unless `move` (a day picked by
+// hand, Karl 2026-12-21: "go back to a specific day"): then it is moved to the day being marked.
+export function applyTaps(row: BuiltRow, h: HubJob, mine: Map<number, Walls>, panels: [string, string][], built: boolean, who: string, today: string, move = false): number {
   const have = new Map<string, { in: number; k: string }>();
   countedFiles(h).forEach((x) => { const fk = fileKey(x.f); (mine.get(x.i) || []).forEach(([label, inches]) => have.set(tapKey(fk, label), { in: inches, k: kindOf(x.f.part, label) })); });
   let changed = 0;
@@ -161,7 +165,7 @@ export function applyTaps(row: BuiltRow, h: HubJob, mine: Map<number, Walls>, pa
     const k = tapKey(String(file), String(label));
     const w = have.get(k);
     if (!w) return;
-    if (built && !row.walls[k]) { row.walls[k] = { d: today, by: who, in: w.in, k: w.k }; changed++; }
+    if (built && (!row.walls[k] || (move && row.walls[k].d !== today))) { row.walls[k] = { d: today, by: who, in: w.in, k: w.k }; changed++; }
     else if (!built && row.walls[k]) { delete row.walls[k]; changed++; }
   });
   return changed;
@@ -315,8 +319,18 @@ export async function builtRequest(storage: KvStorage, state: RoomState, body: A
     const h = folders.find((x) => x.id === body.hub);
     const panels: [string, string][] = (Array.isArray(body.panels) ? body.panels : []).filter((x: unknown) => Array.isArray(x) && x.length === 2).slice(0, MAX_TAPS);
     if (!h || !panels.length) return { status: 400, data: { error: 'Nothing to mark.' } };
+    // a day picked by hand (a day that was forgotten): a real day, not ahead of today, not long ago
+    let day = today;
+    const picked = body.day !== undefined && body.day !== null && body.day !== '';
+    if (picked) {
+      const d = typeof body.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? new Date(body.day + 'T00:00:00Z') : null;
+      if (!d || isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== body.day || body.day > today || body.day < addDays(today, -MAX_BACK_DAYS)) {
+        return { status: 400, data: { error: 'Pick a day from the last ' + MAX_BACK_DAYS + ' days, up to today.' } };
+      }
+      day = body.day;
+    }
     const row = taps.get(h.id) || { hub: h.id, walls: {} };
-    if (applyTaps(row, h, walls.get(h.id) || new Map(), panels, body.built !== false, me.username, today)) {
+    if (applyTaps(row, h, walls.get(h.id) || new Map(), panels, body.built !== false, me.username, day, picked)) {
       await storage.put({ [rowKey(h.id)]: row });
       taps.set(h.id, row);
     }
@@ -352,7 +366,7 @@ export async function handleHubBuilt(request: Request, env: Env, cors: Record<st
   }
   const res = await getRoomStub(env).fetch('https://internal/internal/built', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: body.action, projectId: body.projectId, jobId: body.jobId, hub: body.hub, panels: body.panels, built: body.built, web, user: me }),
+    body: JSON.stringify({ action: body.action, projectId: body.projectId, jobId: body.jobId, hub: body.hub, panels: body.panels, built: body.built, day: body.day, web, user: me }),
   });
   return json(await res.json().catch(() => ({ error: 'not available' })), res.status);
 }

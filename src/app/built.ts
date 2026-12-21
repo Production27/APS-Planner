@@ -1,8 +1,7 @@
 // The Built page (Karl, 2026-12-11): the shop taps a panel when it is built and TeamSync adds the
 // feet, instead of Reid counting panel lengths into a spreadsheet every day.
 // A job's floor is shown as its bunks (the Bunk Organizer's plan; without one, the design files),
-// each with its panels. Tap a panel = built today; tap again = not built. "Whole bunk" does them
-// all. The top shows feet built today, recent days and progress on the job.
+// each with its panels. Taps count for today unless the shop picks an earlier day.
 // Everything is kept on the server (worker/src/built.ts, POST /hub/built); the same taps feed
 // the Panel percentage on the Gantt and the Board. At the bottom: the feet marked built each day,
 // all jobs (POST /hub/built { action: "today" }), what Reid used to keep in a spreadsheet.
@@ -24,6 +23,7 @@ interface FeetDay { date: string; feet: number; ext: number; int: number; jobs: 
 let jobs: JobRow[] = [];
 let view: View | null = null;
 let floorId = '';
+let earlier = ''; // empty means today, including panels already built on other days
 let busy = false;
 let note = '';
 let feetDays: FeetDay[] = [];
@@ -48,6 +48,28 @@ function dayName(iso: string, today: string): string {
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
 }
 const kindWord = (k: string) => (k === 'ext' ? 'Exterior' : k === 'int' ? 'Interior' : '');
+
+// Count back from the shop's date, even if the phone is in a different time zone.
+const dateLabel = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+function dayPicker(today: string): string {
+  const date = new Date(today + 'T00:00:00Z');
+  let options = '<option value="">Today</option>';
+  for (let i = 1; i <= 90; i++) {
+    date.setUTCDate(date.getUTCDate() - 1);
+    const iso = date.toISOString().slice(0, 10);
+    options += '<option value="' + iso + '"' + (iso === earlier ? ' selected' : '') + '>' + escapeHtml(dateLabel.format(date)) + '</option>';
+  }
+  return '<div class="built-date' + (earlier ? ' past' : '') + '"><label for="builtDay">' + (earlier ? 'Editing' : 'Built on') +
+    '</label><select id="builtDay">' + options + '</select>' +
+    (earlier ? '<button type="button" id="builtToday">Today</button>' : '') + '</div>';
+}
+
+// On a past day fill only gaps, then undo only that day's panels.
+function bunkAction(ps: Panel[]) {
+  const gaps = ps.filter((p) => !p.d);
+  if (gaps.length) return { built: true, panels: gaps };
+  return { built: false, panels: ps.filter((p) => !earlier || p.d === earlier) };
+}
 
 // Server availability is combined with the current Board in refreshAreas().
 function setTabShown(shown: boolean): void {
@@ -100,27 +122,35 @@ function draw(): void {
     '<option value="' + escapeHtml(j.projectId + '|' + j.jobId) + '"' + (view && view.job.jobId === j.jobId ? ' selected' : '') + '>' + escapeHtml(j.name) + '</option>').join('') + '</select>';
   if (!view) { body.innerHTML = '<div class="built-wrap"><div class="built-top">' + jobPick + '</div><p class="built-msg">' + escapeHtml(note || 'Loading…') + '</p></div>'; return; }
   const fl = floorNow();
-  const today = view.days.find((d) => d.date === view!.today);
+  const day = view.days.find((d) => d.date === (earlier || view!.today));
+  const when = earlier ? escapeHtml(dayName(earlier, view.today)) : 'today';
   const floorPick = view.floors.length > 1 ? '<div class="built-floors" role="tablist">' + view.floors.map((f) =>
     '<button type="button" role="tab" class="built-floor' + (fl && f.id === fl.id ? ' on' : '') + '" aria-selected="' + (fl && f.id === fl.id) + '" data-floor="' + escapeHtml(f.id) + '">' + escapeHtml(f.label) + '</button>').join('') + '</div>' : '';
   const groups = fl ? fl.groups.map((g, gi) => {
     const done = g.panels.filter((p) => p.d);
     const sum = (ps: Panel[]) => ps.reduce((s, p) => s + p.in, 0) / 12;
-    const all = done.length === g.panels.length;
+    const action = bunkAction(g.panels);
     const built = sum(done), total = sum(g.panels);
     return '<section class="built-bunk"><div class="built-bunk-h"><span class="built-bunk-name">' + escapeHtml(g.name) +
       (g.kind && g.name.indexOf(kindWord(g.kind)) === -1 ? '<span class="built-kind ' + g.kind + '">' + kindWord(g.kind) + '</span>' : '') + '</span>' +
       '<span class="built-bunk-ft">' + feet(built) + ' of ' + feet(total) + ' ft</span></div>' + measure(built, total) +
-      '<div class="built-chips">' + g.panels.map((p, pi) =>
-        '<button type="button" class="built-chip' + (p.d ? ' on' : '') + '" data-g="' + gi + '" data-p="' + pi + '" aria-pressed="' + !!p.d + '"' + (view!.canMark ? '' : ' disabled') +
-        (p.d ? ' title="Built ' + escapeHtml(dayName(p.d, view!.today)) + '"' : '') + '>' + escapeHtml(p.id) + ' <small>' + len(p.in) + '</small></button>').join('') + '</div>' +
+      '<div class="built-chips">' + g.panels.map((p, pi) => {
+        const other = earlier && p.d && p.d !== earlier;
+        const date = p.d ? escapeHtml(dayName(p.d, view!.today)) : '';
+        return '<button type="button" class="built-chip' + (other ? ' other' : p.d ? ' on' : '') + '" data-g="' + gi + '" data-p="' + pi + '" aria-pressed="' + (!!p.d && !other) + '"' + (view!.canMark ? '' : ' disabled') +
+          (date ? ' title="Built ' + date + '"' : '') + '>' + escapeHtml(p.id) + ' <small>' + escapeHtml(len(p.in)) + '</small>' +
+          (other ? '<span>' + date + '</span>' : '') + '</button>';
+      }).join('') + '</div>' +
       // one tap for a whole bunk; a whole design file (a floor with no bunk plan) is tapped panel by panel
-      (view!.canMark && /^Bunk /.test(g.name) ? '<div><button type="button" class="built-all" data-all="' + gi + '">' + (all ? 'Undo bunk' : 'Whole bunk') + '</button></div>' : '') + '</section>';
+      (view!.canMark && action.panels.length && /^Bunk /.test(g.name) ? '<div><button type="button" class="built-all" data-all="' + gi + '">' +
+        (action.built ? (earlier ? 'Mark remaining panels' : 'Whole bunk') : (earlier ? 'Undo ' + when + ' in this bunk' : 'Undo bunk')) + '</button></div>' : '') + '</section>';
   }).join('') : '<p class="built-msg">This job has no panels to show yet.</p>';
   const days = view.days.slice(0, 5).map((d) => '<span>' + escapeHtml(dayName(d.date, view!.today)) + ' <b>' + feet(d.feet) + ' ft</b></span>').join('');
   body.innerHTML = '<div class="built-wrap">' +
     '<div class="built-top"><div class="built-picks">' + jobPick + floorPick + '</div>' +
-    '<div class="built-today"><b>' + feet(today ? today.feet : 0) + ' ft</b><small>built today' + (today && (today.ext || today.int) ? ' · ' + feet(today.ext) + ' ext, ' + feet(today.int) + ' int' : '') + '</small></div></div>' +
+    '<div class="built-today"><b>' + feet(day ? day.feet : 0) + ' ft</b><small>built ' + when + (day && (day.ext || day.int) ? ' · ' + feet(day.ext) + ' ext, ' + feet(day.int) + ' int' : '') + '</small></div></div>' +
+    dayPicker(view.today) +
+    (earlier && view.canMark ? '<p class="built-hint">Tap a dated panel to move it to ' + when + '. Tap a checked panel to unmark it.</p>' : '') +
     (note ? '<p class="built-note" role="status">' + escapeHtml(note) + '</p>' : '') +
     '<div class="built-days">' + days + '<span>' + (fl && view.floors.length > 1 ? escapeHtml(fl.label) + ' <b>' + feet(fl.built) + ' of ' + feet(fl.total) + ' ft</b></span><span>' : '') + 'Job so far <b>' + feet(view.built) + ' of ' + feet(view.total) + ' ft</b></span></div>' +
     measure(view.built, view.total) +
@@ -170,12 +200,13 @@ async function mark(panels: Panel[], built: boolean): Promise<void> {
   if (!view || !fl || !view.canMark || busy || !panels.length) return;
   busy = true;
   note = '';
-  panels.forEach((p) => { p.d = built ? view!.today : ''; });
+  const day = earlier;
+  panels.forEach((p) => { p.d = built ? day || p.d || view!.today : ''; });
   draw();
   try {
     const next = await postUsersEndpoint('hub/built', {
       action: 'set', projectId: view.job.projectId, jobId: view.job.jobId, hub: fl.hub,
-      panels: panels.map((p) => [fl.files[p.f], p.id]), built,
+      panels: panels.map((p) => [fl.files[p.f], p.id]), built, ...(day ? { day } : {}),
     }) as View;
     view = next;
   } catch (e) {
@@ -193,6 +224,13 @@ function wire(): void {
   wired = true;
   body.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
+    if (t.id === 'builtToday') {
+      earlier = '';
+      body.scrollTop = 0;
+      draw();
+      document.getElementById('builtDay')?.focus();
+      return;
+    }
     const fl = floorNow();
     const floorBtn = t.closest('[data-floor]') as HTMLElement | null;
     if (floorBtn) { floorId = floorBtn.dataset.floor || ''; remember(); draw(); return; }
@@ -200,18 +238,25 @@ function wire(): void {
     const chip = t.closest('.built-chip') as HTMLElement | null;
     if (chip) {
       const p = fl.groups[Number(chip.dataset.g)].panels[Number(chip.dataset.p)];
-      if (p) void mark([p], !p.d);
+      if (p) void mark([p], earlier ? p.d !== earlier : !p.d);
       return;
     }
     const all = t.closest('[data-all]') as HTMLElement | null;
     if (all) {
       const ps = fl.groups[Number(all.dataset.all)].panels;
-      const done = ps.every((p) => p.d);
-      void mark(done ? ps.slice() : ps.filter((p) => !p.d), !done);
+      const action = bunkAction(ps);
+      void mark(action.panels, action.built);
     }
   });
   body.addEventListener('change', (e) => {
     const sel = e.target as HTMLSelectElement;
+    if (sel.id === 'builtDay') {
+      earlier = sel.value;
+      body.scrollTop = 0;
+      draw();
+      document.getElementById('builtDay')?.focus();
+      return;
+    }
     if (sel.id !== 'builtJob') return;
     const [projectId, jobId] = sel.value.split('|');
     view = null; floorId = '';
@@ -222,6 +267,7 @@ function wire(): void {
 
 // switchTab('built') calls this each time the page is shown: always the server's latest.
 export async function showBuilt(): Promise<void> {
+  earlier = '';
   wire();
   draw();
   try {

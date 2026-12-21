@@ -68,6 +68,15 @@ test('a scan keeps each file\'s panels in their own rows, and the Built page rea
   const viewer = { username: 'v', displayName: 'V', role: 'viewer', assignedProjectId: null };
   assert.equal((await builtRequest(storage, state, { action: 'set', user: viewer, projectId: 'p1', jobId: 'j1', hub: sent.id, panels: [['vx/3rd/h3ext.ehx', '3E-2']] }, '2026-12-11')).status, 403);
   assert.equal((await builtRequest(storage, state, { action: 'get', user: viewer, projectId: 'p1', jobId: 'j1' }, '2026-12-11')).data.built, 12);
+  // a forgotten day is filled in afterwards: the panel goes on the picked day, and one already
+  // marked on another day moves to it
+  const ask = (panels, built, day) => builtRequest(storage, state, { action: 'set', user: reid, projectId: 'p1', jobId: 'j1', hub: sent.id, panels, built, day }, '2026-12-11');
+  const back = await ask([['vx/3rd/h3ext.ehx', '3E-2'], ['vx/3rd/h3ext.ehx', '3E-1']], true, '2026-12-05');
+  assert.deepEqual([back.status, back.data.days.map((d) => d.date)], [200, ['2026-12-05']]);
+  assert.equal((await ask([['vx/3rd/h3ext.ehx', '3E-2']], false, '2026-12-05')).data.built, 12);
+  // not tomorrow, not a day that does not exist, not long ago
+  for (const day of ['2026-12-12', '2026-02-30', 'saturday', '2026-06-01']) assert.equal((await ask([['vx/3rd/h3ext.ehx', '3E-2']], true, day)).status, 400, day);
+  assert.equal((await builtRequest(storage, state, { action: 'get', user: reid, projectId: 'p1', jobId: 'j1' }, '2026-12-11')).data.built, 12);
   // the next scan replaces the panel rows but never the taps
   await writeHub(storage, { scannedAt: 'y', source: 'test' }, [cleanHubJob(sent)], 2);
   assert.equal((await readHub(storage)).jobs[0].tapped.feet, 12);

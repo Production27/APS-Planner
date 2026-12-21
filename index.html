@@ -1763,6 +1763,17 @@
   .built-chip:focus-visible, .built-all:focus-visible, .built-floor:focus-visible, .built-pick:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
   .built-days { display: flex; gap: 6px 18px; flex-wrap: wrap; padding: 10px 2px 0; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-light); font-variant-numeric: tabular-nums; }
   .built-days b { color: var(--text); }
+  .built-date { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-weight: 700; font-size: 16px; color: var(--text); }
+  .built-date.past { position: sticky; top: 0; z-index: 2; padding: 6px 10px; border-radius: 10px; background: #ffe3a1; color: #643400; }
+  body.dark-mode .built-date.past { background: #604015; color: #ffebbc; }
+  .built-date select, .built-date button { font: inherit; min-height: 44px; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  body.dark-mode .built-date select { color-scheme: dark; }
+  .built-date button { margin-left: auto; }
+  .built-date :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .built-hint { margin: -6px 0 0; color: var(--text); font-size: 15px; line-height: 1.4; }
+  .built-chip.other { background: transparent; border: 1px dashed var(--shop-ink); color: var(--shop-ink); }
+  .built-chip.other span { font-size: 13px; }
+  #builtBody .built-chip { scroll-margin-top: 70px; }
   /* ===== BUNK ORGANIZER TAB (src/app/bunk-organizer.ts) ===== */
   #bunksBody { height: 100%; }
   .bunks-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
