@@ -32,7 +32,12 @@ export function isAllowedRedirectUri(uri: unknown, localhostOk: boolean): boolea
 
 export const OAUTH_SCOPE = 'teamsync';
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
-export const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+// A connection lasts a year, and every hourly refresh pushes that a year
+// out again (REFRESH_TOKEN_IDLE_TTL_SECONDS), so a connector in use never
+// signs out by itself. Disconnect, a password reset and removing the
+// account still end it at once (handler.ts).
+export const REFRESH_TOKEN_TTL_SECONDS = 365 * 24 * 60 * 60;
+export const REFRESH_TOKEN_IDLE_TTL_SECONDS = 365 * 24 * 60 * 60;
 
 // What a grant remembers. Just who it's for and when it was made: the
 // role and project are re-read from the account on every call (handler.ts),

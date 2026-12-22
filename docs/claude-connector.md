@@ -28,7 +28,7 @@ claude.ai ──Bearer────▶ /mcp  (MCP over Streamable HTTP, stateless
   `/.well-known/oauth-protected-resource/mcp`, `/register`, `/token` and
   `/mcp`. Every other route reaches the router unchanged. Clients, grants
   and tokens are stored encrypted in the `OAUTH_KV` namespace. Access
-  tokens last 1 hour and refresh tokens 30 days.
+  tokens last 1 hour. The connection itself lasts a year and each use renews it, so a connector in use does not sign out by itself.
 - **Sign-in** (`mcp/authorize.ts`) is a small page styled like the app's
   login: username/email and password, or Google, then the two-step code if
   the account has one, then **Allow / Cancel**. It reuses the app's lockout

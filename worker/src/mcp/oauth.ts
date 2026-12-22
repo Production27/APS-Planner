@@ -5,7 +5,7 @@
 //   /.well-known/oauth-authorization-server   metadata
 //   /.well-known/oauth-protected-resource/mcp  metadata for /mcp
 //   /register    dynamic client registration (Claude registers itself)
-//   /token       code + PKCE -> access token (1 hour) + refresh (30 days)
+//   /token       code + PKCE -> access token (1 hour) + refresh (a year, renewed by use)
 //   /mcp         needs a valid access token, then mcpApiHandler (handler.ts)
 // /authorize is ours (authorize.ts), reached through the router.
 // Grants and tokens live in the OAUTH_KV namespace, encrypted by the
@@ -13,7 +13,7 @@
 // Workers runtime), so everything else stays testable in plain Node.
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import { mcpApiHandler } from './handler.ts';
-import { isAllowedRedirectUri, allowLocalhost, OAUTH_SCOPE, ACCESS_TOKEN_TTL_SECONDS, REFRESH_TOKEN_TTL_SECONDS } from './policy.ts';
+import { isAllowedRedirectUri, allowLocalhost, OAUTH_SCOPE, ACCESS_TOKEN_TTL_SECONDS, REFRESH_TOKEN_TTL_SECONDS, REFRESH_TOKEN_IDLE_TTL_SECONDS } from './policy.ts';
 
 type Router = { fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> };
 
@@ -32,6 +32,7 @@ function buildProvider(origin: string, localhostOk: boolean, router: Router): OA
     clientRegistrationEndpoint: '/register',
     accessTokenTTL: ACCESS_TOKEN_TTL_SECONDS,
     refreshTokenTTL: REFRESH_TOKEN_TTL_SECONDS,
+    refreshTokenIdleTTL: REFRESH_TOKEN_IDLE_TTL_SECONDS,
     scopesSupported: [OAUTH_SCOPE],
     resourceMetadata: { resource: origin + '/mcp', authorization_servers: [origin], resource_name: 'TeamSync' },
     // Only Claude may register, judged by where it wants codes sent.
