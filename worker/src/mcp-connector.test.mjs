@@ -593,6 +593,32 @@ test('stale write: a change landing between read and save is retried once on fre
   assert.equal(findTaskIn(j, 't-int-deliver').notes, 'edited in the app', 'the other person\'s edit survived');
 });
 
+test('stale write: a teammate ticking the card\'s checklist while Claude edits the card is never overwritten', async () => {
+  const { env, room } = await setup();
+  const ctx = ctxFor(env, 'karl');
+  const real = ctx.room;
+  let tries = 0;
+  ctx.room = {
+    read: real.read,
+    async apply(messages) {
+      if (!tries++) {
+        // Only the card changes; its job stays exactly as Claude read it.
+        const card = JSON.parse(JSON.stringify((await room.loadRoomState()).projects.p1.boardCards.c2));
+        card.checklists = { cut: [{ id: 'k1', text: 'Load saw', done: true }] };
+        card.updatedAt = Date.now();
+        assert.equal((await room.applyAsUser({ type: 'upsertCard', projectId: 'p1', card }, { username: 'pam', displayName: 'Pam', role: 'projectAdmin', assignedProjectId: null })).ok, true);
+      }
+      return real.apply(messages);
+    },
+  };
+  const r = await call(ctx, 'update_job', { projectId: 'p1', jobId: 'members', fields: { poNumber: 'APS2656' } });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(tries, 2, 'noticed and tried again on fresh data');
+  const card = (await room.loadRoomState()).projects.p1.boardCards.c2;
+  assert.equal(card.customFields.poNumber, 'APS2656');
+  assert.equal(card.checklists.cut[0].done, true, 'the tick survived');
+});
+
 test('stale twice gives a clear error and saves nothing', async () => {
   const { env, room } = await setup();
   const ctx = ctxFor(env, 'karl');

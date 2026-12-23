@@ -2,8 +2,10 @@
 // synced state) ---
 import { tierAtLeast } from './tiers.ts';
 import type { RoomState, Project, Job, BoardCard, CalendarEvent, Attachment, RoomMessage, ActivityLogEntry } from './types.ts';
+import { SYNC_KINDS, TOMBSTONE_TTL_MS } from './sync-wire.ts';
+import type { ItemResult, SyncKind, WireItem, AckMessage } from './sync-wire.ts';
 
-export const TOMBSTONE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export { TOMBSTONE_TTL_MS };
 export const ACTIVITY_LOG_CAP = 50;
 
 // Shape guards for handleUpsertJob/handleUpsertCard/handleUpsertCalendarEvent/
@@ -154,7 +156,7 @@ export function copyProjectForWrite(project: Project): Project {
 export type ProjectDelta = Record<string, unknown>;
 export interface RoomDelta { projects: Record<string, ProjectDelta>; }
 
-const DELTA_MAP_KEYS = ['jobs', 'boardCards', 'calendarEvents'] as const;
+const DELTA_MAP_KEYS = SYNC_KINDS;
 
 export function computeProjectDelta(prev: Project, next: Project): ProjectDelta | null {
   if (prev === next) return null;
@@ -175,7 +177,7 @@ export function computeProjectDelta(prev: Project, next: Project): ProjectDelta 
   if (Object.keys(removed).length) delta.removedIds = removed;
   const keys = new Set(Object.keys(prev).concat(Object.keys(next)));
   keys.forEach(function (k) {
-    if ((DELTA_MAP_KEYS as readonly string[]).indexOf(k) !== -1 || k === 'removedIds' || k === 'replace' || k === 'projectRemoved') return;
+    if ((DELTA_MAP_KEYS as string[]).indexOf(k) !== -1 || k === 'removedIds' || k === 'replace' || k === 'projectRemoved') return;
     const a = (prev as Record<string, unknown>)[k], b = (next as Record<string, unknown>)[k];
     if (a === b) return;
     // Copy-on-write re-creates these containers on every write even when
@@ -282,6 +284,22 @@ export interface HandlerResult {
   rejected?: 'stale';
   currentFieldRevision?: number;
   newFieldRevision?: number;
+  items?: ItemResult[];
+}
+
+// ===== Item versions =====
+// An item's version is its updatedAt, assigned here (see sync-wire.ts).
+export function nextVersion(existing: { updatedAt?: number } | undefined): number {
+  return Math.max(Date.now(), ((existing && existing.updatedAt) || 0) + 1);
+}
+// For a writer that brings its own timestamp (an app older than sync
+// version 3, the Claude connector): kept if it is sensible, but never in
+// the future (a PC clock running ahead would make everyone else's edits
+// look old) and always above the version it replaces.
+export function withOwnTimestamp<T extends { updatedAt?: number }>(item: T, existing: { updatedAt?: number } | undefined): T {
+  let v = Math.min(item.updatedAt || 0, Date.now());
+  if (existing) v = Math.max(v, (existing.updatedAt || 0) + 1);
+  return v === (item.updatedAt || 0) ? item : Object.assign({}, item, { updatedAt: v });
 }
 
 export function handleUpsertJob(project: Project, msg: { job?: Job }, attachment?: Attachment | null): HandlerResult {
@@ -301,7 +319,7 @@ export function handleUpsertJob(project: Project, msg: { job?: Job }, attachment
   }
   sanitizeJobCommentAuthors(job, existing, attachment);
   const next = copyProjectForWrite(project);
-  next.jobs[job.id] = job;
+  next.jobs[job.id] = withOwnTimestamp(job, existing);
   next.rev++;
   return { project: next, changed: true };
 }
@@ -322,7 +340,7 @@ export function handleUpsertCard(project: Project, msg: { card?: BoardCard }): H
     return { project, changed: false, rejected: 'stale' };
   }
   const next = copyProjectForWrite(project);
-  next.boardCards[card.id] = card;
+  next.boardCards[card.id] = withOwnTimestamp(card, existing);
   next.rev++;
   return { project: next, changed: true };
 }
@@ -343,7 +361,7 @@ export function handleUpsertCalendarEvent(project: Project, msg: { event?: Calen
     return { project, changed: false, rejected: 'stale' };
   }
   const next = copyProjectForWrite(project);
-  next.calendarEvents[event.id] = event;
+  next.calendarEvents[event.id] = withOwnTimestamp(event, existing);
   next.rev++;
   return { project: next, changed: true };
 }
@@ -354,17 +372,10 @@ export interface UpsertProjectBatchMessage {
   boardCards?: BoardCard[];
   calendarEvents?: CalendarEvent[];
   header?: Record<string, unknown>;
+  base?: Partial<Record<SyncKind, Record<string, number | null>>>;
+  create?: boolean;
 }
 
-// The client's routine (debounced) save batches every job/card/calendar-
-// event in the active project into ONE message rather than one per item —
-// keeps a save touching a few dozen items down to one storage write and
-// one broadcast instead of dozens of each. Each item inside still gets
-// its own independent staleness check. header is intentionally NOT
-// staleness-protected here (unlike setBoardColumns/setFieldOptions/
-// setHeader's baseFieldRevision) — a deliberate, known, low-priority gap
-// carried over from the pre-migration behavior rather than something
-// newly introduced.
 // A project's header also holds its board logo (header.logo: an uploaded
 // image as a data: URL, an assets/ path, or '' for none) and whether it's
 // archived (header.archived). The logo is drawn as a CSS background, so
@@ -387,68 +398,100 @@ export function withKeptHeaderFields(incoming: Record<string, unknown>, existing
   return out;
 }
 
+// Shape and safety checks for one item in a batch.
+function isValidItem(kind: SyncKind, item: WireItem): boolean {
+  if (!item || typeof item !== 'object') return false;
+  if (!(kind === 'jobs' ? isSafeIdString(item.id) : isSafeIdValue(item.id))) return false;
+  if (!isSafeColorIfPresent(item.color)) return false;
+  if (kind === 'jobs') return isArrayOfPlainObjectsIfPresent(item.tasks) && isArrayOfPlainObjectsIfPresent(item.phases) && hasSafeNestedTaskPhaseFields(item as unknown as Job);
+  if (kind === 'boardCards') return isArrayIfPresent(item.attachments) && isChecklistsShapeIfPresent(item.checklists);
+  return isPlainObjectIfPresent(item.exceptions) && isArrayIfPresent(item.visibleMembers);
+}
+
+function sameContent(a: unknown, b: unknown): boolean {
+  return !fieldsChangedExcluding(a as Record<string, unknown>, b as Record<string, unknown>, ['updatedAt']);
+}
+
+// The app's save: every changed job, card and event of one project in ONE
+// message, so a save touching a few dozen items is one storage write and
+// one broadcast. Each item is decided on its own, and the answer says what
+// happened to each (ItemResult, see sync-wire.ts).
+//
+// With `base` (sync version 3) an item is stored only if it was edited from
+// the current version, and this is also where each item's role check
+// happens. Without it (older apps) the item's own timestamp decides, and
+// commitAsUser() has already dropped what the role doesn't allow.
+//
+// name/header are taken from the message that creates a project, and from
+// older apps, which send them on every save.
 export function handleUpsertProjectBatch(project: Project, msg: UpsertProjectBatchMessage, attachment?: Attachment | null): HandlerResult {
+  const versioned = !!msg.base;
+  const role = attachment ? attachment.role : 'admin';
+  const items: ItemResult[] = [];
   let next = project;
   let changed = false;
   function ensureCloned() { if (next === project) next = copyProjectForWrite(next); }
 
-  if (typeof msg.name === 'string' && msg.name !== next.name) {
+  function saveItem(kind: SyncKind, item: WireItem): ItemResult {
+    const id = String(item && item.id);
+    const result = (status: ItemResult['status'], stored?: WireItem, reason?: ItemResult['reason']): ItemResult => {
+      const r: ItemResult = { kind, id, status };
+      if (stored) r.version = stored.updatedAt || 0;
+      if (stored && (status === 'conflict' || status === 'refused')) r.item = stored;
+      if (reason) r.reason = reason;
+      return r;
+    };
+    const map = next[kind] as unknown as Record<string, WireItem>;
+    const existing = Object.prototype.hasOwnProperty.call(map, id) ? map[id] : undefined;
+    if (!isValidItem(kind, item)) return result('refused', existing, 'invalid');
+    if (next.deletedIds[id]) return result('deleted');
+    // An identical re-send is a no-op: no re-save, no broadcast.
+    if (existing && sameContent(item, existing)) return result('same', existing);
+
+    let incoming = item;
+    let partlyRefused = false;
+    if (versioned) {
+      const bases = (msg.base as NonNullable<typeof msg.base>)[kind] || {};
+      const base = Object.prototype.hasOwnProperty.call(bases, id) ? bases[id] : null;
+      if (!existing && base !== null) return result('deleted');
+      if (existing && base !== (existing.updatedAt || 0)) return result('conflict', existing);
+      if (!existing && !tierAtLeast(role, 'projectAdmin')) return result('refused', undefined, 'role');
+      if (existing && !tierAtLeast(role, 'editor')) {
+        // Comments are all a commenter may change.
+        incoming = Object.assign({}, existing);
+        if (kind === 'jobs' && item.comments !== undefined) incoming.comments = item.comments;
+        if (sameContent(incoming, existing)) return result('refused', existing, 'role');
+        partlyRefused = !sameContent(incoming, item);
+      }
+      incoming = Object.assign({}, incoming, { updatedAt: nextVersion(existing) });
+    } else {
+      if (existing && (existing.updatedAt || 0) > (item.updatedAt || 0)) return result('stale', existing);
+      incoming = withOwnTimestamp(item, existing);
+    }
+    if (kind === 'jobs') sanitizeJobCommentAuthors(incoming as unknown as Job, existing as unknown as Job | undefined, attachment);
+    ensureCloned();
+    (next[kind] as unknown as Record<string, WireItem>)[id] = incoming;
+    changed = true;
+    return partlyRefused ? result('refused', incoming, 'role') : result('saved', incoming);
+  }
+
+  if ((!versioned || msg.create) && typeof msg.name === 'string' && msg.name !== next.name) {
     ensureCloned();
     next.name = msg.name;
     changed = true;
   }
-
-  (msg.jobs || []).forEach(function (job) {
-    if (!job || !isSafeIdString(job.id)) return;
-    if (!isArrayOfPlainObjectsIfPresent(job.tasks) || !isArrayOfPlainObjectsIfPresent(job.phases)) return;
-    if (!isSafeColorIfPresent(job.color) || !hasSafeNestedTaskPhaseFields(job)) return;
-    if (next.deletedIds[job.id]) return;
-    const existing = next.jobs[job.id];
-    if (existing && (existing.updatedAt || 0) > (job.updatedAt || 0)) return;
-    // An identical re-send (older clients push every item on every save)
-    // is a no-op: no re-save, no broadcast, stored updatedAt left alone.
-    if (existing && !fieldsChangedExcluding(job as unknown as Record<string, unknown>, existing as unknown as Record<string, unknown>, ['updatedAt'])) return;
-    sanitizeJobCommentAuthors(job, existing, attachment);
-    ensureCloned();
-    next.jobs[job.id] = job;
-    changed = true;
+  SYNC_KINDS.forEach(function (kind) {
+    ((msg[kind] as unknown as WireItem[]) || []).forEach(function (item) { items.push(saveItem(kind, item)); });
   });
-
-  (msg.boardCards || []).forEach(function (card) {
-    if (!card || !isSafeIdValue(card.id)) return;
-    if (!isArrayIfPresent(card.attachments) || !isChecklistsShapeIfPresent(card.checklists)) return;
-    if (!isSafeColorIfPresent(card.color)) return;
-    if (next.deletedIds[String(card.id)]) return;
-    const existing = next.boardCards[card.id];
-    if (existing && (existing.updatedAt || 0) > (card.updatedAt || 0)) return;
-    if (existing && !fieldsChangedExcluding(card as unknown as Record<string, unknown>, existing as unknown as Record<string, unknown>, ['updatedAt'])) return;
-    ensureCloned();
-    next.boardCards[card.id] = card;
-    changed = true;
-  });
-
-  (msg.calendarEvents || []).forEach(function (ev) {
-    if (!ev || !isSafeIdValue(ev.id)) return;
-    if (!isPlainObjectIfPresent(ev.exceptions) || !isArrayIfPresent(ev.visibleMembers)) return;
-    if (!isSafeColorIfPresent(ev.color)) return;
-    if (next.deletedIds[String(ev.id)]) return;
-    const existing = next.calendarEvents[ev.id];
-    if (existing && (existing.updatedAt || 0) > (ev.updatedAt || 0)) return;
-    if (existing && !fieldsChangedExcluding(ev as unknown as Record<string, unknown>, existing as unknown as Record<string, unknown>, ['updatedAt'])) return;
-    ensureCloned();
-    next.calendarEvents[ev.id] = ev;
-    changed = true;
-  });
-
-  if (msg.header && typeof msg.header === 'object' && isSafeHeader(msg.header)) {
+  if ((!versioned || msg.create) && msg.header && typeof msg.header === 'object' && isSafeHeader(msg.header)) {
     ensureCloned();
     next.header = withKeptHeaderFields(msg.header, next.header);
     changed = true;
   }
 
-  if (!changed) return { project, changed: false };
+  if (!changed) return { project, changed: false, items };
   next.rev++;
-  return { project: next, changed: true };
+  return { project: next, changed: true, items };
 }
 
 export function deepEqual(a: unknown, b: unknown): boolean {
@@ -482,17 +525,13 @@ export function fieldsChangedExcluding(a: Record<string, unknown>, b: Record<str
   return false;
 }
 
-// The client's pushProjectToShared() (src/sync/outbound.ts) always sends the ENTIRE project's
-// jobs/boardCards/calendarEvents/name/header on every save, not a diff —
-// every job gets a freshly stamped updatedAt on every push regardless of
-// whether it actually changed. So "is this field present in the message"
-// can't tell a real edit from routine re-transmission; each item here is
-// compared against what's actually stored (roomState, loaded fresh above
-// in webSocketMessage()) to find out. Runs AFTER the message-type/project
-// floor in webSocketMessage() has already confirmed the caller is at
-// least 'commenter' — this only narrows further, per-item, so a commenter
-// can't smuggle a non-comment edit and an editor can't smuggle a
-// brand-new job/card/event past the type-level floor above.
+// Role check for the batches of apps older than sync version 3 (newer ones
+// are checked item by item in handleUpsertProjectBatch(), which can report
+// it). Those apps may send items that didn't change, so each one is compared
+// with what is stored to find a real edit. Runs after the message-type floor
+// (MESSAGE_TIER_REQUIREMENTS) has confirmed at least 'commenter'; this only
+// narrows further, so a commenter can't smuggle a non-comment edit and an
+// editor can't smuggle in a brand-new job/card/event.
 export function filterUpsertProjectBatchByTier(msg: UpsertProjectBatchMessage, storedProject: Project | undefined, role: string): UpsertProjectBatchMessage {
   const stored = storedProject || { jobs: {}, boardCards: {}, calendarEvents: {}, name: undefined, header: undefined } as Partial<Project>;
 
@@ -526,10 +565,15 @@ export function filterUpsertProjectBatchByTier(msg: UpsertProjectBatchMessage, s
 export const SET_WHOLE_FIELD_ARRAY_FIELDS = ['boardColumns', 'workflowItems'];
 export const SET_WHOLE_FIELD_OBJECT_FIELDS = ['fieldOptions', 'header'];
 
-export function handleSetWholeField(project: Project, msg: { baseFieldRevision?: number; value?: unknown }, fieldName: keyof Project['fieldRevisions']): HandlerResult {
+export function handleSetWholeField(project: Project, msg: { baseFieldRevision?: number; value?: unknown; exact?: boolean; name?: unknown }, fieldName: keyof Project['fieldRevisions']): HandlerResult {
   const currentRev = project.fieldRevisions[fieldName] || 0;
   const baseRev = typeof msg.baseFieldRevision === 'number' ? msg.baseFieldRevision : -1;
-  if (baseRev < currentRev) {
+  // Apps from sync version 3 on send the exact revision they edited; older
+  // ones may guess ahead. Sending what is already there (a replay after a
+  // lost ack) is not a conflict.
+  const sameName = fieldName !== 'header' || typeof msg.name !== 'string' || msg.name === project.name;
+  if (msg.exact && sameName && deepEqual(msg.value, project[fieldName])) return { project, changed: false, newFieldRevision: currentRev };
+  if (msg.exact ? baseRev !== currentRev : baseRev < currentRev) {
     return { project, changed: false, rejected: 'stale', currentFieldRevision: currentRev };
   }
   if (SET_WHOLE_FIELD_ARRAY_FIELDS.indexOf(fieldName) !== -1 && !Array.isArray(msg.value)) {
@@ -557,6 +601,7 @@ export function handleSetWholeField(project: Project, msg: { baseFieldRevision?:
   }
   const next = copyProjectForWrite(project);
   (next as Record<string, unknown>)[fieldName] = msg.value;
+  if (!sameName && msg.name) next.name = msg.name as string;
   next.fieldRevisions[fieldName] = currentRev + 1;
   next.rev++;
   return { project: next, changed: true, newFieldRevision: currentRev + 1 };
@@ -568,6 +613,8 @@ export function handleDeleteFromMap(project: Project, msg: { mapKey?: string; id
   if (!mapKey || ['jobs', 'boardCards', 'calendarEvents'].indexOf(mapKey) === -1) {
     return { project, changed: false, error: 'deleteFromMap: invalid mapKey' };
   }
+  // Already gone (a repeat of the same delete): nothing to do.
+  if (project.deletedIds[id] && !((project[mapKey as SyncKind] || {}) as Record<string, unknown>)[id]) return { project, changed: false };
   const next = copyProjectForWrite(project);
   const map = next[mapKey as 'jobs' | 'boardCards' | 'calendarEvents'] as Record<string, unknown>;
   delete map[id];
@@ -579,6 +626,7 @@ export function handleDeleteFromMap(project: Project, msg: { mapKey?: string; id
 
 export function handleRecordTombstone(project: Project, msg: { id: string | number }): HandlerResult {
   const id = String(msg.id);
+  if (project.deletedIds[id]) return { project, changed: false };
   const next = copyProjectForWrite(project);
   next.deletedIds = mergeTombstones(next.deletedIds, { [id]: Date.now() });
   next.rev++;
@@ -632,8 +680,14 @@ export interface ApplyMessageResult {
   changed: boolean;
   error?: string;
   rejected?: { reason: string; currentFieldRevision?: number };
-  ack?: { type: string; msgId?: number; newFieldRevision?: number };
+  ack?: AckMessage;
 }
+
+// Messages that do something each time they run, so a repeat (the app sends
+// again anything it got no answer to) must be recognized. Saves and settings
+// don't need it: their versions already make a repeat harmless.
+const RUN_ONCE = ['logActivity', 'deleteFromMap', 'recordTombstone'];
+export const RECENT_MSG_IDS_CAP = 300;
 
 export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: Attachment | null): ApplyMessageResult {
   if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') {
@@ -654,6 +708,22 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
       ack: { type: 'ack', msgId: msg.msgId }
     };
   }
+
+  const known = state.projects[msg.projectId];
+  if (RUN_ONCE.indexOf(msg.type) !== -1) {
+    // None of these may bring a removed project back as an empty one.
+    if (!known) return { state, changed: false, ack: { type: 'ack', msgId: msg.msgId } };
+    if (typeof msg.msgId === 'string' && (known.recentMsgIds || []).indexOf(msg.msgId) !== -1) {
+      return { state, changed: false, ack: { type: 'ack', msgId: msg.msgId } };
+    }
+  }
+  if (!known && msg.type === 'upsertProjectBatch' && msg.base && !msg.create) {
+    const batch = msg as unknown as Record<SyncKind, WireItem[]>;
+    const items: ItemResult[] = [];
+    SYNC_KINDS.forEach(function (kind) { (batch[kind] || []).forEach(function (it) { items.push({ kind, id: String(it && it.id), status: 'deleted' }); }); });
+    return { state, changed: false, ack: { type: 'ack', msgId: msg.msgId, items } };
+  }
+  if (!known && msg.exact) return { state, changed: false, error: 'That project no longer exists' };
 
   let working = ensureProject(state, msg.projectId, msg.seedProjectName as string | undefined);
   const project = working.projects[msg.projectId];
@@ -688,15 +758,18 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
       state,
       changed: false,
       rejected: result.rejected ? { reason: result.rejected, currentFieldRevision: result.currentFieldRevision } : undefined,
-      ack: { type: 'ack', msgId: msg.msgId }
+      ack: { type: 'ack', msgId: msg.msgId, newFieldRevision: result.newFieldRevision, items: result.items }
     };
   }
 
+  if (RUN_ONCE.indexOf(msg.type) !== -1 && typeof msg.msgId === 'string') {
+    result.project.recentMsgIds = (project.recentMsgIds || []).concat(msg.msgId).slice(-RECENT_MSG_IDS_CAP);
+  }
   const newState: RoomState = { ...working, projects: { ...working.projects, [msg.projectId]: result.project } };
   return {
     state: newState,
     changed: true,
-    ack: { type: 'ack', msgId: msg.msgId, newFieldRevision: result.newFieldRevision }
+    ack: { type: 'ack', msgId: msg.msgId, newFieldRevision: result.newFieldRevision, items: result.items }
   };
 }
 
