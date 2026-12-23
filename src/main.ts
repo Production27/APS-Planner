@@ -70,8 +70,9 @@ import {
   calendarPrev, calendarNext, calendarToday, renderCalendar, openDayView, handleCalBarMouseDown,
   applyCalBarMouseMove, handleCalBarMouseUp,
 } from './views/calendar';
+import { cascadeShiftLaterTasks } from './core/schedule';
 import {
-  cascadeShiftLaterTasks, startBarResizeRight, startBarResizeLeft, onBarResizeEnd, startTickResize,
+  startBarResizeRight, startBarResizeLeft, onBarResizeEnd, startTickResize,
   onTickResizeEnd, startBarMove, onBarMoveEnd, buildVisibleTaskRows, renderGantt, scrollToToday, zoomIn,
   zoomOut, resetZoom, fitToView, collapseAllGantt, computeDateRange, DUE_MARKER_TASK_ID, flattenJobs,
   buildCalendarJobRows,
