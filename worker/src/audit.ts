@@ -137,7 +137,7 @@ export const ADMIN_NOTICE_ACTIONS = new Set([
   'Turned off two-step verification', 'Reset two-step verification',
   'Required two-step verification for everyone', 'Stopped requiring two-step verification',
   'Changed Google sign-in settings', 'Sign-in blocked (too many attempts)',
-  'Restored from backup', 'Backup failed', 'Exported all company data',
+  'Restored from backup', 'Backup failed', 'Saw files not collected', 'Exported all company data',
   'Scheduled deletion of all company data', 'Cancelled deletion of all company data',
   'Turned on maintenance mode', 'Turned off maintenance mode',
   'Connected Claude', 'Disconnected Claude',

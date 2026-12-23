@@ -36,7 +36,7 @@ const MAX_SEND = 60000;
 
 export interface InMail { id: string; receivedAt: number; subject: string; text: string; messageId: string; references: string }
 
-function mailStub(env: Env): DurableObjectStub {
+export function mailStub(env: Env): DurableObjectStub {
   return env.APS_ROOM.get(env.APS_ROOM.idFromName('aps-claude-mail'));
 }
 

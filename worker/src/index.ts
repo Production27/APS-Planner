@@ -52,7 +52,7 @@ import { handleHubSync, handleHubFolders } from './hub.ts';
 import { handleHubReport } from './report.ts';
 import { handleHubMail, handleInboundEmail } from './claude-mail.ts';
 import { handleSawSync, handleSawList } from './saw.ts';
-import { handleSawFilePut, handleSawFileGet, handleSawFileList, handleSawFilesDone } from "./saw-files.ts";
+import { handleSawFilePut, handleSawFileGet, handleSawFileList, handleSawFilesDone, noticeUncollected } from "./saw-files.ts";
 import { handleHubProgress } from './progress.ts';
 import { handleHubBuilt } from './built.ts';
 import { handleHubStages } from './stage-assign.ts';
@@ -349,6 +349,7 @@ export default {
     // Account changes KV refused earlier go first, so they are in the backup.
     await changeAccount(env, { op: 'flush' });
     const { failed } = await runBackup(env);
+    try { await noticeUncollected(env); } catch (e) { console.error('Saw files check failed:', e); }
     // Attached files: only after the backups, and never in their way.
     try {
       await tendTrash(env);

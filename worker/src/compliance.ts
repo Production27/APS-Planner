@@ -8,6 +8,10 @@ import { getRoomStub } from './room-stub.ts';
 import { resolveCaller, listAllUsers, verifyCredentials } from './users.ts';
 import { requireAdmin } from './users-admin.ts';
 import { roomStateToAppFormat } from './backup.ts';
+import { SHOP_BACKUPS, AUDIT_BACKUPS, ACCOUNT_BACKUPS } from './backup-parts.ts';
+import { TRASH } from './attachment-files.ts';
+import { SAW_FILES_PREFIX } from './saw-files.ts';
+import { mailStub } from './claude-mail.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import type { RoomState } from './types.ts';
 
@@ -91,8 +95,8 @@ export async function handleDataExport(request: Request, env: Env, corsHeaders: 
 //      can cancel. Both steps are in the audit trail.
 //   2. The 6-hourly scheduled job (index.ts) runs runDueDeletion(), which
 //      deletes everything once that date has passed: all project data and
-//      the audit trail (the room Durable Object's storage), every backup
-//      and attachment (R2), and every account and setting (KV). It leaves
+//      the audit trail (the room Durable Object's storage), Claude's mailbox,
+//      every backup, attachment, saw file and Bunk Organizer save (R2), and every account and setting (KV). It leaves
 //      one audit entry recording that the deletion happened.
 // Nothing else starts a deletion.
 export const DELETION_KV_KEY = "data-deletion-scheduled";
@@ -178,6 +182,8 @@ async function deleteAllKv(kv: KVNamespace): Promise<number> {
     page.keys.forEach(function (k) { names.push(k.name); });
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
+  // The schedule itself goes last: if anything before it fails, the next run starts over.
+  names.sort((a, b) => Number(a === DELETION_KV_KEY) - Number(b === DELETION_KV_KEY));
   for (const name of names) await kv.delete(name);
   return names.length;
 }
@@ -190,13 +196,17 @@ export async function runDueDeletion(env: Env, now?: number): Promise<boolean> {
   console.warn("Running scheduled deletion of all company data:", JSON.stringify(scheduled));
   const res = await getRoomStub(env).fetch("https://internal/internal/wipe", { method: "POST" });
   if (!res.ok) throw new Error("Room wipe failed: " + res.status);
+  // Claude's mailbox is a second instance of the same object (claude-mail.ts).
+  const mail = await mailStub(env).fetch("https://internal/internal/wipe", { method: "POST" });
+  if (!mail.ok) throw new Error("Mailbox wipe failed: " + mail.status);
   const backups = await deleteR2Prefix(env, "backups/");
   const attachments = await deleteR2Prefix(env, "attachments/");
-  await deleteR2Prefix(env, "sawfiles/");
+  // The other backups, removed attachments, the saws' files and the Bunk Organizer's saves.
+  for (const prefix of [SHOP_BACKUPS, AUDIT_BACKUPS, ACCOUNT_BACKUPS, TRASH, SAW_FILES_PREFIX, "bunk-organizer/"]) await deleteR2Prefix(env, prefix);
   // Accounts and settings, plus the Claude connector's sign-ins (its keys
   // name the username), when that namespace is bound.
   const oauthKv = (env as unknown as { OAUTH_KV?: KVNamespace }).OAUTH_KV;
-  const kvKeys = await deleteAllKv(env.USERS_KV) + (oauthKv ? await deleteAllKv(oauthKv) : 0);
+  const kvKeys = (oauthKv ? await deleteAllKv(oauthKv) : 0) + await deleteAllKv(env.USERS_KV);
   await recordAudit(env, { user: scheduled.requestedBy, action: "Deleted all company data",
     details: "requested " + new Date(scheduled.requestedAt).toISOString() + "; removed " + backups + " backups, " + attachments + " attachments, " + kvKeys + " account/setting entries" });
   console.warn("Scheduled deletion complete:", backups, "backups,", attachments, "attachments,", kvKeys, "KV keys");

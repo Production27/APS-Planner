@@ -13,6 +13,7 @@
 //
 // The saws' key can add a file and nothing else: it cannot list, read, replace or delete.
 import { timingSafeEqualStr } from './users.ts';
+import { recordAudit } from './audit.ts';
 
 export const SAW_FILES_PREFIX = 'sawfiles/';
 const MAX_BYTES = 60 * 1024 * 1024;
@@ -109,4 +110,20 @@ export async function handleSawFilesDone(request: Request, env: Env): Promise<Re
   if (!Array.isArray(keys) || !keys.length || keys.length > 1000 || !keys.every((k) => typeof k === 'string' && k.startsWith(SAW_FILES_PREFIX) && k.length > SAW_FILES_PREFIX.length)) return json({ error: 'keys' }, 400);
   await env.BACKUP_BUCKET.delete(keys as string[]);
   return json({ ok: true, deleted: keys.length }, 200);
+}
+
+// Each scheduled run: files the office PC hasn't fetched for a week mean its
+// collector has stopped. The admins are told, once a week. Nothing is ever
+// deleted here: these can be the only copy.
+const WAITING_DAYS = 7;
+const NOTICE_KEY = 'saw-files-notice';
+export async function noticeUncollected(env: Env, now = Date.now()): Promise<boolean> {
+  // Names start with the time sent, so the first is the oldest.
+  const page = await env.BACKUP_BUCKET.list({ prefix: SAW_FILES_PREFIX, limit: 1 });
+  const oldest = page.objects.length ? new Date(page.objects[0].uploaded).getTime() : now;
+  if (now - oldest < WAITING_DAYS * 86400000) return false;
+  if (now - (Number(await env.USERS_KV.get(NOTICE_KEY)) || 0) < WAITING_DAYS * 86400000) return false;
+  await env.USERS_KV.put(NOTICE_KEY, String(now));
+  await recordAudit(env, { user: 'TeamSync', action: 'Saw files not collected', details: 'The office PC has not picked up the files the saws sent since ' + new Date(oldest).toISOString().slice(0, 10) + '. Nothing is lost; check that its collector is running.' });
+  return true;
 }
