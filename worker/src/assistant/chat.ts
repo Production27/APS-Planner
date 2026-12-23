@@ -15,9 +15,11 @@
 // ASSISTANT_PROVIDER = "claude"), otherwise the free Workers AI model
 // (ASSISTANT_MODEL overrides which one). Each person gets a daily number of
 // questions (ASSISTANT_DAILY_LIMIT, default 60).
+import type { UserRecord } from '../types.ts';
+import { signedIn, withKey } from '../route-auth.ts';
+import type { Call } from '../route-auth.ts';
 import { jsonResponse } from '../http.ts';
 import { centralDay } from '../central-day.ts';
-import { resolveCaller, getUser, timingSafeEqualStr } from '../users.ts';
 import { TOOLS, findTool, runTool } from '../mcp/tools.ts';
 import type { ToolDef } from '../mcp/tools.ts';
 import { toolContext } from '../mcp/handler.ts';
@@ -141,56 +143,44 @@ export async function answer(env: Env, user: McpUser, model: AssistantModel, his
   return { text: out.text, steps: out.steps, pending, trace };
 }
 
-async function signedInUser(env: Env, body: AnyObj): Promise<McpUser | null> {
-  const caller = await resolveCaller(env, body);
-  const u = caller ? await getUser(env, caller.username) : null;
-  return u ? { username: u.username, displayName: u.displayName, role: u.role, assignedProjectId: u.assignedProjectId || null } : null;
+function connectorUser(u: UserRecord): McpUser {
+  return { username: u.username, displayName: u.displayName, role: u.role, assignedProjectId: u.assignedProjectId || null };
 }
 
-export async function handleAssistantChat(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
-  let body: AnyObj;
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, cors); }
-  const user = await signedInUser(env, body);
-  if (!user) return jsonResponse({ error: 'Invalid credentials' }, 401, cors);
+export const handleAssistantChat = signedIn('user', async ({ env, cors, body, user }: Call<AnyObj>) => {
+  const me = connectorUser(user);
   const model = pickModel(env);
   if (!model) return jsonResponse({ error: 'The assistant isn\'t set up yet.' }, 503, cors);
   const history = cleanHistory(body.messages);
   if (!history) return jsonResponse({ error: 'Ask a question first.' }, 400, cors);
   const now = Date.now();
-  const left = await useOneQuestion(env, user.username, now);
+  const left = await useOneQuestion(env, me.username, now);
   if (left === null) return jsonResponse({ reply: 'You\'ve used today\'s questions. They reset overnight.', pending: [], model: model.label, left: 0 }, 200, cors);
-  const context = await contextText(env, user, body.context || {}, now);
+  const context = await contextText(env, me, body.context || {}, now);
   try {
-    const r = await answer(env, user, model, history, context, { now });
+    const r = await answer(env, me, model, history, context, { now });
     return jsonResponse({ reply: r.text || 'I didn\'t find an answer to that.', pending: r.pending, model: model.label, left }, 200, cors);
   } catch (e) {
     return jsonResponse({ reply: friendlyModelError(e, model), pending: [], model: model.label, left }, 200, cors);
   }
-}
+});
 
-export async function handleAssistantConfirm(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
-  let body: AnyObj;
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, cors); }
-  const user = await signedInUser(env, body);
-  if (!user) return jsonResponse({ error: 'Invalid credentials' }, 401, cors);
+export const handleAssistantConfirm = signedIn('user', async ({ env, cors, body, user }: Call<AnyObj>) => {
+  const me = connectorUser(user);
   const action = body.action || {};
   const tool = typeof action.tool === 'string' ? findTool(action.tool) : undefined;
   if (!tool || !isChangeTool(tool) || !action.args || typeof action.args !== 'object' || Array.isArray(action.args)) {
     return jsonResponse({ error: 'That isn\'t a change the assistant can make.' }, 400, cors);
   }
   const args = Object.assign({}, action.args, { dryRun: false });
-  const r = await runTool(tool, toolContext(env, user, VIA), args);
+  const r = await runTool(tool, toolContext(env, me, VIA), args);
   return jsonResponse({ ok: !r.isError, text: r.text }, 200, cors);
-}
+});
 
 // For checking models without anyone's login: the office PC's hub key, the
 // read tools only, as a project admin who sees every project.
-export async function handleAssistantProbe(request: Request, env: Env): Promise<Response> {
+export const handleAssistantProbe = withKey('hub', null, async (request: Request, env: Env) => {
   const json = (d: unknown, s: number) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } });
-  const secret = env.HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!secret || secret.length < 32 || !given || !timingSafeEqualStr(given, secret)) return json({ error: 'unauthorized' }, 401);
   let body: AnyObj;
   try { body = await request.json(); } catch (e) { return json({ error: 'bad json' }, 400); }
   const question = typeof body.question === 'string' ? body.question.slice(0, MAX_TEXT) : '';
@@ -207,4 +197,4 @@ export async function handleAssistantProbe(request: Request, env: Env): Promise<
   } catch (e) {
     return json({ model: model.id, error: String((e && (e as AnyObj).message) || e).slice(0, 500), ms: Date.now() - started }, 200);
   }
-}
+});

@@ -4,11 +4,11 @@
 // External backup FILE shape (v3: jobs/boardCards/calendarEvents as
 // arrays, deletedIds, boardColumns, fieldOptions, header) is kept stable
 // for continuity with existing backups and the client's downloadBackupFile().
+import { signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import { jsonResponse } from './http.ts';
 import { getRoomStub } from './room-stub.ts';
-import { resolveCaller } from './users.ts';
-import { requireAdmin } from './users-admin.ts';
 import { listAll } from './r2.ts';
 import { expiredBackups } from './backup-retention.ts';
 import {
@@ -217,26 +217,18 @@ function partOf(key: string): BackupPart | null {
   return PARTS.find((p) => key.startsWith(PART_FOLDER[p]) && key.length > PART_FOLDER[p].length) || null;
 }
 
-export async function handleTriggerBackup(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleTriggerBackup = signedIn('admin', async ({ request, env, cors: corsHeaders, user }: Call<{ token?: string }>) => {
   const { key, failed } = await runBackup(env, true);
-  if (key) await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Ran a manual backup', item: key, ip: clientIp(request) });
+  if (key) await recordAudit(env, { user: user.username, role: 'admin', action: 'Ran a manual backup', item: key, ip: clientIp(request) });
   const bad = Object.keys(failed) as BackupPart[];
   if (bad.length) return jsonResponse({ success: false, error: bad.map((p) => p + ': ' + failed[p]).join('; ') }, 500, corsHeaders);
   return jsonResponse({ success: true, key }, 200, corsHeaders);
-}
+});
 
 // POST { token, part? } -> { backups, part, status }. `backups` lists one
 // part (the projects unless asked otherwise), newest first; `status` says, for
 // every part, when the last good copy was made and whether it is overdue.
-export async function handleListBackups(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; part?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleListBackups = signedIn('admin', async ({ env, cors: corsHeaders, body }: Call<{ token?: string; part?: string }>) => {
   const part = PARTS.find((p) => p === body.part) || 'projects';
   const objects = await listAll(env.BACKUP_BUCKET, PART_FOLDER[part]);
   const backups = objects
@@ -258,18 +250,14 @@ export async function handleListBackups(request: Request, env: Env, corsHeaders:
     status[p] = { lastGoodAt: at, overdue: at ? Date.now() - at > BACKUP_OVERDUE_MS : p === 'projects', error: saved[p] && saved[p]!.error };
   });
   return jsonResponse({ backups, part, status }, 200, corsHeaders);
-}
+});
 
 // POST-only, credentials in the JSON body — was GET with
 // username/password/key as query params, which lands verbatim in
 // Worker access logs on every download. The client now fetch()es this
 // (instead of window.open(), which can't send a POST body) and turns
 // the response into a local download itself.
-export async function handleDownloadBackup(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; key?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleDownloadBackup = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; key?: string }>) => {
   const key = body.key;
   if (!key) return jsonResponse({ error: "Missing key" }, 400, corsHeaders);
   // The bucket also holds attachments, the saws' files and the accounts
@@ -280,7 +268,7 @@ export async function handleDownloadBackup(request: Request, env: Env, corsHeade
 
   const obj = await env.BACKUP_BUCKET.get(key);
   if (!obj) return jsonResponse({ error: "Not found" }, 404, corsHeaders);
-  await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Downloaded a backup', item: key, ip: clientIp(request) });
+  await recordAudit(env, { user: user.username, role: 'admin', action: 'Downloaded a backup', item: key, ip: clientIp(request) });
 
   return new Response(obj.body, {
     headers: {
@@ -289,18 +277,14 @@ export async function handleDownloadBackup(request: Request, env: Env, corsHeade
       "Content-Disposition": `attachment; filename="aps-backup-${key.split("/").pop()}"`
     }
   });
-}
+});
 
 // Same reasoning as handleDownloadBackup above — POST + JSON body instead
 // of the admin password sitting in a GET query string. The key's folder says
 // what is restored (backup-parts.ts). For accounts, `accounts` names the ones
 // to bring back; without it the answer lists the ones that are missing.
-export async function handleRestoreBackup(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; key?: string; confirm?: string; accounts?: unknown };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
-  const me = admin.user!.username;
+export const handleRestoreBackup = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; key?: string; confirm?: string; accounts?: unknown }>) => {
+  const me = user.username;
   const key = body.key;
   const confirm = body.confirm;
   if (!key) return jsonResponse({ error: "Missing key" }, 400, corsHeaders);
@@ -329,4 +313,4 @@ export async function handleRestoreBackup(request: Request, env: Env, corsHeader
     console.error("Restore failed:", err);
     return jsonResponse({ success: false, error: String(err) }, 500, corsHeaders);
   }
-}
+});

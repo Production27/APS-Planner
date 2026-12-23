@@ -21,11 +21,13 @@
 // and 'off' can find and delete the old one. A feed stops working when its
 // account is removed or has its password reset (tokensValidAfter), the
 // same as a signed-in session.
+import { checks, signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
-import { resolveCaller, getUser, bytesToHex } from './users.ts';
+import { getUser, bytesToHex } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
-import { changeAccount, currentUser } from './accounts.ts';
+import { changeAccount } from './accounts.ts';
 import { accountProblem } from './users-admin.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import type { RoomState, Project, UserRecord } from './types.ts';
@@ -44,12 +46,7 @@ export function newFeedToken(): string {
   return bytesToHex(bytes);
 }
 
-export async function handleCalendarFeedLink(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; action?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  const user = caller ? await currentUser(env, caller.username) : null;
-  if (!user) return jsonResponse({ error: 'Invalid credentials' }, 401, corsHeaders);
+export const handleCalendarFeedLink = signedIn('user', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; action?: string }>) => {
   const action = body.action === 'reset' || body.action === 'off' ? body.action : 'get';
   const old = typeof user.calFeedToken === 'string' ? user.calFeedToken : '';
 
@@ -74,7 +71,7 @@ export async function handleCalendarFeedLink(request: Request, env: Env, corsHea
   if (old) await env.USERS_KV.delete(FEED_KEY_PREFIX + old);
   await recordAudit(env, { user: user.username, role: user.role, action: old ? 'Reset calendar link' : 'Created calendar link', ip: clientIp(request), details: '' });
   return jsonResponse({ feedToken }, 200, corsHeaders);
-}
+}, { fresh: true });
 
 // Resolves a feed token to its (still valid) account, or null.
 export async function resolveFeedUser(env: Env, feedToken: string): Promise<UserRecord | null> {
@@ -89,7 +86,7 @@ export async function resolveFeedUser(env: Env, feedToken: string): Promise<User
   return user;
 }
 
-export async function handleCalendarFeed(env: Env, corsHeaders: Record<string, string>, url: URL): Promise<Response> {
+export const handleCalendarFeed = checks('public', async (env: Env, corsHeaders: Record<string, string>, url: URL): Promise<Response> => {
   const m = /^\/cal\/([^/]+)\/([^/]+?)(?:\/([^/]+))?\.ics$/.exec(url.pathname);
   const notFound = () => new Response('Not found', { status: 404, headers: corsHeaders });
   if (!m) return notFound();
@@ -112,7 +109,7 @@ export async function handleCalendarFeed(env: Env, corsHeaders: Record<string, s
       'Cache-Control': 'private, max-age=300',
     },
   });
-}
+});
 
 // ---- Building the calendar (mirrors src/app/ics.ts) ----
 

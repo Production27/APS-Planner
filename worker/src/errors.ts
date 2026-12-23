@@ -6,9 +6,10 @@
 // it), a single capped JSON array rather than one KV entry per error —
 // plenty for "did anything break recently", not meant to be a real
 // observability system.
+import { checks, signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { resolveCaller } from './users.ts';
-import { requireAdmin } from './users-admin.ts';
 
 export const CLIENT_ERROR_LOG_KEY = "client_errors";
 export const CLIENT_ERROR_LOG_CAP = 200;
@@ -54,7 +55,7 @@ async function textUpTo(request: Request, max: number): Promise<string | null> {
   }
 }
 
-export async function handleReportError(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
+export const handleReportError = checks('public', async (request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> => {
   let body: ReportErrorBody;
   const text = await textUpTo(request, REPORT_MAX_BYTES);
   if (text === null) return jsonResponse({ error: "Report too large" }, 413, corsHeaders);
@@ -89,13 +90,9 @@ export async function handleReportError(request: Request, env: Env, corsHeaders:
     // a storage hiccup here isn't something the reporting browser can act on.
   }
   return jsonResponse({ success: true }, 200, corsHeaders);
-}
+});
 
-export async function handleErrorsList(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleErrorsList = signedIn('admin', async ({ env, cors: corsHeaders }: Call<{ token?: string }>) => {
   const raw = await env.USERS_KV.get(CLIENT_ERROR_LOG_KEY);
   return jsonResponse({ errors: raw ? JSON.parse(raw) : [] }, 200, corsHeaders);
-}
+});

@@ -13,6 +13,8 @@
 //        returns the session.
 // A ticket is a short-lived signed token with a `purpose`; it proves the
 // password was right and is refused everywhere a session is expected.
+import { anyone, checks } from './route-auth.ts';
+import type { OpenCall } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { signRoomToken, verifyRoomToken } from './room-token.ts';
 import { recordAudit, clientIp } from './audit.ts';
@@ -159,7 +161,7 @@ export async function mfaStep(env: Env, request: Request, ctx: ExecutionContext 
   return matched;
 }
 
-export async function handleAuth(request: Request, env: Env, corsHeaders: Record<string, string>, ctx: ExecutionContext | undefined): Promise<Response> {
+export const handleAuth = checks('public', async (request: Request, env: Env, corsHeaders: Record<string, string>, ctx: ExecutionContext | undefined): Promise<Response> => {
   if (request.method !== "POST") {
     return jsonResponse({ error: "Method not allowed" }, 405, corsHeaders);
   }
@@ -183,12 +185,10 @@ export async function handleAuth(request: Request, env: Env, corsHeaders: Record
     return jsonResponse({ mfaSetupRequired: true, ticket }, 200, corsHeaders);
   }
   return issueSession(env, request, ctx, step.user, 'password', corsHeaders);
-}
+});
 
 // POST /auth/mfa {ticket, code} — the second half of a two-step sign-in.
-export async function handleAuthMfa(request: Request, env: Env, corsHeaders: Record<string, string>, ctx: ExecutionContext | undefined): Promise<Response> {
-  let body: { ticket?: string; code?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
+export const handleAuthMfa = anyone(async ({ request, env, cors: corsHeaders, ctx, body }: OpenCall<{ ticket?: string; code?: string }>) => {
 
   const user = await resolveTicket(env, body.ticket, 'mfa');
   if (!user) return jsonResponse({ error: "Your sign-in timed out — enter your password again.", restart: true }, 401, corsHeaders);
@@ -201,4 +201,4 @@ export async function handleAuthMfa(request: Request, env: Env, corsHeaders: Rec
   return issueSession(env, request, ctx, user,
     matched === 'recovery' ? 'password + recovery code (' + remaining + ' left)' : 'password + authenticator code',
     corsHeaders, matched === 'recovery' ? { recoveryCodesLeft: remaining } : undefined);
-}
+});

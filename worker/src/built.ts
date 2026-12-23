@@ -19,6 +19,7 @@
 //                    { token, action: "trucks" }                    the Deliver page: how many trucks the Bunk
 //                                                                   Organizer planned, per job and floor
 //   Bearer HUB_SYNC_TOKEN + { action: "all" }                       every tap (the office PC keeps a copy)
+import { bearerOf, checkKey, checks } from './route-auth.ts';
 import type { Project, Job, RoomState } from './types.ts';
 import type { KvStorage } from './room-storage.ts';
 import type { HubJob, HubFile, HubBunkPlan, HubBunkSave } from './hub.ts';
@@ -27,7 +28,7 @@ import { partOf, progressOf } from './progress.ts';
 import type { ProgressOut } from './progress.ts';
 import { isJobVisible, cardsOf, columnsOf, isProjectArchived, jobUnits, isRealTask, stageName, addDays } from './mcp/schedule.ts';
 import type { McpUser } from './mcp/schedule.ts';
-import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
+import { resolveUser } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 import { cutToday } from './cut.ts';
@@ -340,21 +341,17 @@ export async function builtRequest(storage: KvStorage, state: RoomState, body: A
   return { status: 200, data: Object.assign({ job: { projectId: body.projectId, jobId: job.id, name: job.name }, canMark, today }, builtView(folders, walls, taps)) };
 }
 
-export async function handleHubBuilt(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
+export const handleHubBuilt = checks('user+hub', async (request: Request, env: Env, cors: Record<string, string>): Promise<Response> => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
   let body: AnyObj;
   try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
-  const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   let me: McpUser;
-  if (bearer) {
-    if (!secret || secret.length < 32 || !timingSafeEqualStr(bearer, secret)) return json({ error: 'unauthorized' }, 401);
+  if (bearerOf(request)) {
+    if (checkKey(request, env, 'hub') !== 'ok') return json({ error: 'unauthorized' }, 401);
     if (body.action === 'set') return json({ error: 'the office PC only reads' }, 403);
     me = { username: 'office-pc', displayName: 'Office PC', role: 'admin', assignedProjectId: null };
   } else {
-    const caller = await resolveCaller(env, body);
-    const user = caller ? await getUser(env, caller.username) : null;
+    const user = await resolveUser(env, body && body.token);
     if (!user) return json({ error: 'Invalid credentials' }, 401);
     if (body.action === 'all') return json({ error: 'not allowed' }, 403);
     me = { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: (user as AnyObj).assignedProjectId || null };
@@ -369,4 +366,4 @@ export async function handleHubBuilt(request: Request, env: Env, cors: Record<st
     body: JSON.stringify({ action: body.action, projectId: body.projectId, jobId: body.jobId, hub: body.hub, panels: body.panels, built: body.built, day: body.day, web, user: me }),
   });
   return json(await res.json().catch(() => ({ error: 'not available' })), res.status);
-}
+});

@@ -12,21 +12,13 @@
 //   POST /hub/saw/files/done  Bearer HUB_SYNC_TOKEN   { keys } - collected, delete them
 //
 // The saws' key can add a file and nothing else: it cannot list, read, replace or delete.
-import { timingSafeEqualStr } from './users.ts';
+import { withKey } from './route-auth.ts';
 import { recordAudit } from './audit.ts';
 
 export const SAW_FILES_PREFIX = 'sawfiles/';
 const MAX_BYTES = 60 * 1024 * 1024;
 
 const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-
-function refused(request: Request, secret: string): Response | null {
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!secret || secret.length < 32) return json({ error: 'not set up' }, 503);
-  if (!given || !timingSafeEqualStr(given, secret)) return json({ error: 'unauthorized' }, 401);
-  return null;
-}
 
 // "Batches/Batch_x/Batch_x.xml": relative, no way out of the saw's own folder on the office PC.
 export function cleanSawPath(raw: string): string {
@@ -40,9 +32,7 @@ export function cleanSawPath(raw: string): string {
 
 const whole = (v: string | null) => (v && /^\d{1,15}$/.test(v) ? Number(v) : -1);
 
-export async function handleSawFilePut(request: Request, env: Env): Promise<Response> {
-  const no = refused(request, (env as unknown as { SAW_SYNC_TOKEN?: string }).SAW_SYNC_TOKEN || '');
-  if (no) return no;
+export const handleSawFilePut = withKey('saw', 'not set up', async (request: Request, env: Env) => {
   const saw = (request.headers.get('X-Saw') || '').trim();
   const path = cleanSawPath(request.headers.get('X-Path') || '');
   const sha = (request.headers.get('X-Sha256') || '').toLowerCase();
@@ -70,13 +60,9 @@ export async function handleSawFilePut(request: Request, env: Env): Promise<Resp
     return json({ error: 'not stored' }, 500);
   }
   return json({ ok: true }, 200);
-}
+});
 
-const hub = (request: Request, env: Env) => refused(request, (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '');
-
-export async function handleSawFileList(request: Request, env: Env): Promise<Response> {
-  const no = hub(request, env);
-  if (no) return no;
+export const handleSawFileList = withKey('hub', 'not set up', async (request: Request, env: Env) => {
   const files: Record<string, unknown>[] = [];
   let cursor: string | undefined;
   do {
@@ -88,21 +74,17 @@ export async function handleSawFileList(request: Request, env: Env): Promise<Res
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor && files.length < 5000);
   return json({ files }, 200);
-}
+});
 
-export async function handleSawFileGet(request: Request, env: Env, url: URL): Promise<Response> {
-  const no = hub(request, env);
-  if (no) return no;
+export const handleSawFileGet = withKey('hub', 'not set up', async (request: Request, env: Env, url: URL) => {
   const key = url.searchParams.get('key') || '';
   if (!key.startsWith(SAW_FILES_PREFIX)) return json({ error: 'key' }, 400);
   const obj = await env.BACKUP_BUCKET.get(key);
   if (!obj) return json({ error: 'not found' }, 404);
   return new Response(obj.body, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });
-}
+});
 
-export async function handleSawFilesDone(request: Request, env: Env): Promise<Response> {
-  const no = hub(request, env);
-  if (no) return no;
+export const handleSawFilesDone = withKey('hub', 'not set up', async (request: Request, env: Env) => {
   let body: unknown;
   try { body = await request.json(); } catch (e) { return json({ error: 'bad json' }, 400); }
   const keys = (body as { keys?: unknown } | null)?.keys;
@@ -110,7 +92,7 @@ export async function handleSawFilesDone(request: Request, env: Env): Promise<Re
   if (!Array.isArray(keys) || !keys.length || keys.length > 1000 || !keys.every((k) => typeof k === 'string' && k.startsWith(SAW_FILES_PREFIX) && k.length > SAW_FILES_PREFIX.length)) return json({ error: 'keys' }, 400);
   await env.BACKUP_BUCKET.delete(keys as string[]);
   return json({ ok: true, deleted: keys.length }, 200);
-}
+});
 
 // Each scheduled run: files the office PC hasn't fetched for a week mean its
 // collector has stopped. The admins are told, once a week. Nothing is ever

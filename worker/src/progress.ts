@@ -8,6 +8,7 @@
 // (Design, Deliver) get no bar fill, and neither does anything the folders do not show.
 //
 //   POST /hub/progress  { token }  ->  { jobs: { jobId: { pct, cut, panel } }, tasks: { taskId: pct } }
+import { bearerOf, checkKey, checks } from './route-auth.ts';
 import type { Project, Job, RoomState } from './types.ts';
 import type { HubJob, HubFile } from './hub.ts';
 import { hubJobsFor, readHub, words } from './hub.ts';
@@ -17,7 +18,7 @@ import { fileKey } from './built.ts';
 import type { Tapped } from './built.ts';
 import { jobUnits, isRealTask, stageName, columnsOf, isJobVisible, isProjectArchived } from './mcp/schedule.ts';
 import type { McpUser } from './mcp/schedule.ts';
-import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
+import { resolveUser } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 import type { KvStorage } from './room-storage.ts';
@@ -277,25 +278,21 @@ export async function progressRequest(storage: KvStorage, state: RoomState, me: 
   return { list };
 }
 
-export async function handleHubProgress(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
+export const handleHubProgress = checks('user+hub', async (request: Request, env: Env, cors: Record<string, string>): Promise<Response> => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
   const out: ProgressOut = { jobs: {}, phases: {}, tasks: {} };
   // The office PC (Bearer HUB_SYNC_TOKEN, as for /hub/sync) may read it too: for checking the
   // numbers and for the morning update. `names: true` adds each job's name to its entry.
-  const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   let me: McpUser;
   let names = false;
-  if (bearer) {
-    if (!secret || secret.length < 32 || !timingSafeEqualStr(bearer, secret)) return json({ error: 'unauthorized' }, 401);
+  if (bearerOf(request)) {
+    if (checkKey(request, env, 'hub') !== 'ok') return json({ error: 'unauthorized' }, 401);
     me = { username: 'office-pc', displayName: 'Office PC', role: 'admin', assignedProjectId: null };
     names = true;
   } else {
     let body: { token?: string };
     try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
-    const caller = await resolveCaller(env, body);
-    const user = caller ? await getUser(env, caller.username) : null;
+    const user = await resolveUser(env, body && body.token);
     if (!user) return json({ error: 'Invalid credentials' }, 401);
     if (!tierAtLeast(user.role, PROGRESS_MIN_TIER)) return json(out, 200);
     me = user as unknown as McpUser;
@@ -303,4 +300,4 @@ export async function handleHubProgress(request: Request, env: Env, cors: Record
   const res = await getRoomStub(env).fetch('https://internal/internal/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: { username: me.username, displayName: me.displayName, role: me.role, assignedProjectId: me.assignedProjectId || null }, names }) });
   if (!res.ok) return json(out, 200);
   return json(await res.json(), 200);
-}
+});

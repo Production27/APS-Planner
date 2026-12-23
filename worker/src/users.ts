@@ -168,7 +168,7 @@ export async function resolveIdentity(env: Env, username: string, password: stri
 // before iat existed are dated from their expiry. `lookup` is where the
 // account is read from: KV normally, the newest copy for admin rights and
 // for the room connection (which then lasts).
-export async function resolveIdentityFromToken(env: Env, token: string | null | undefined, lookup: (username: string) => Promise<UserRecord | null> = (u) => getUser(env, u)): Promise<Identity | null> {
+export async function resolveUser(env: Env, token: string | null | undefined, lookup: (username: string) => Promise<UserRecord | null> = (u) => getUser(env, u)): Promise<UserRecord | null> {
   const payload = await verifyRoomToken(env.ROOM_TOKEN_SECRET, token);
   if (!payload || !payload.username) return null;
   // Tickets for a half-finished sign-in (auth.ts) carry a purpose and are
@@ -178,10 +178,14 @@ export async function resolveIdentityFromToken(env: Env, token: string | null | 
   if (!user) return null;
   const issuedAt = typeof payload.iat === "number" ? payload.iat : payload.exp - DEFAULT_TOKEN_TTL_MS;
   if (typeof user.tokensValidAfter === "number" && issuedAt < user.tokensValidAfter) return null;
-  return { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: user.assignedProjectId || null };
+  return user;
+}
+export async function resolveIdentityFromToken(env: Env, token: string | null | undefined, lookup?: (username: string) => Promise<UserRecord | null>): Promise<Identity | null> {
+  const user = await resolveUser(env, token, lookup);
+  return user && { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: user.assignedProjectId || null };
 }
 
-// Single entry point every authenticated JSON-body endpoint uses.
+// For the few endpoints that don't go through signedIn() (route-auth.ts).
 // passwordStep() in auth.ts (used by the /auth login endpoint and the
 // Claude connector's sign-in page) is the only remaining place a raw
 // password is verified — everything past it runs on the token it leads to.

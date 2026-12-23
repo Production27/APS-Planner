@@ -16,11 +16,11 @@
 //                     Built page (built.ts); read only when that page asks
 // Every sync replaces the whole set. It is a copy of what the drive shows, so
 // losing it costs nothing: the next scan writes it again.
+import { signedIn, withKey } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { listAll } from './r2.ts';
 import type { Project, Job } from './types.ts';
 import type { KvStorage } from './room-storage.ts';
-import { timingSafeEqualStr, resolveCaller, getUser } from './users.ts';
-import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 import { jobUnits, isRealTask, isRealDay, stageName, columnsOf, customerOf, cardsOf, fmtDay, fmtRange, primaryCard } from './mcp/schedule.ts';
 
@@ -273,13 +273,8 @@ export async function readWalls(storage: KvStorage, hubId: string): Promise<Map<
 }
 
 // ---- POST /hub/sync (the office PC's scanner) ----
-export async function handleHubSync(request: Request, env: Env): Promise<Response> {
+export const handleHubSync = withKey('hub', 'hub sync is not set up', async (request: Request, env: Env) => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-  const secret = env.HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!secret || secret.length < 32) return json({ error: 'hub sync is not set up' }, 503);
-  if (!given || !timingSafeEqualStr(given, secret)) return json({ error: 'unauthorized' }, 401);
   const len = Number(request.headers.get('Content-Length') || 0);
   if (len > HUB_MAX_BODY) return json({ error: 'too large' }, 413);
   const text = await request.text();
@@ -293,7 +288,7 @@ export async function handleHubSync(request: Request, env: Env): Promise<Respons
   });
   if (!res.ok) return json({ error: 'not saved' }, 500);
   return json({ ok: true, jobs: clean.jobs.length }, 200);
-}
+});
 
 // ---- POST /hub/folders (the job window's link button) ----
 // The job folders the office PC last saw that have a Drive link, newest year first, for picking a job's
@@ -309,18 +304,12 @@ export async function hubFolders(storage: KvStorage): Promise<{ folders: ReturnT
   const snap = await readHub(storage, { plans: false });
   return { folders: folderList(snap.jobs), scannedAt: snap.meta ? snap.meta.scannedAt : '' };
 }
-export async function handleHubFolders(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
+export const handleHubFolders = signedIn('editor', async ({ env, cors }: Call<{ token?: string }>) => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
-  const caller = await resolveCaller(env, body);
-  const user = caller ? await getUser(env, caller.username) : null;
-  if (!user) return json({ error: 'Invalid credentials' }, 401);
-  if (!tierAtLeast(user.role, 'editor')) return json({ error: 'Only people who can change jobs can link a folder.' }, 403);
   const res = await getRoomStub(env).fetch('https://internal/internal/hub-folders', { method: 'POST' });
   if (!res.ok) return json({ error: 'not available' }, 500);
   return json(await res.json(), 200);
-}
+}, { denied: 'Only people who can change jobs can link a folder.' });
 
 // ---- Which job folders belong to a TeamSync job ----
 const STOP = new Set(['the', 'apartments', 'apartment', 'apts', 'and', 'phase', 'building', 'bldg']);

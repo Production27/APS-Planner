@@ -9,11 +9,11 @@
 // does nothing to stop a script from writing bad data while nobody's
 // watching; it only stops ordinary team members from using a half-
 // migrated app while one is running).
+import { checks, signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import { jsonResponse } from './http.ts';
 import { getRoomStub } from './room-stub.ts';
-import { resolveCaller } from './users.ts';
-import { requireAdmin } from './users-admin.ts';
 
 export const MAINTENANCE_KV_KEY = 'maintenance_mode';
 const DEFAULT_MESSAGE = "We're making some backend changes — back shortly.";
@@ -44,25 +44,20 @@ export async function getMaintenanceStatus(env: Env): Promise<MaintenanceStatus>
 // Public, no auth — a crash-prone or logged-out browser needs to see this
 // exactly as readily as a logged-in one, and there's nothing sensitive in
 // the response (just whether the team's being asked to wait, and why).
-export async function handleMaintenanceStatus(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
+export const handleMaintenanceStatus = checks('public', async (request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> => {
   const status = await getMaintenanceStatus(env);
   return jsonResponse(status, 200, corsHeaders);
-}
+});
 
 // Admin-only, re-checked fresh from KV via requireAdmin — this locks the
 // whole team out of ordinary use at once, a big enough blast radius that
 // it deliberately doesn't trust a stale role claim off the token.
-export async function handleSetMaintenanceStatus(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; active?: boolean; message?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  const admin = await requireAdmin(env, caller, corsHeaders);
-  if (admin.error) return admin.error;
+export const handleSetMaintenanceStatus = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; active?: boolean; message?: string }>) => {
 
   const status = normalizeMaintenanceStatus({ active: !!body.active, message: body.message });
   await env.USERS_KV.put(MAINTENANCE_KV_KEY, JSON.stringify(status));
   // Open apps hear about it at once; one that misses this finds out on its next check.
   try { await getRoomStub(env).fetch('https://internal/internal/maintenance', { method: 'POST', body: JSON.stringify(status) }); } catch (e) { console.error('Maintenance push failed:', e); }
-  await recordAudit(env, { user: admin.user!.username, role: 'admin', action: status.active ? 'Turned on maintenance mode' : 'Turned off maintenance mode', ip: clientIp(request) });
+  await recordAudit(env, { user: user.username, role: 'admin', action: status.active ? 'Turned on maintenance mode' : 'Turned off maintenance mode', ip: clientIp(request) });
   return jsonResponse({ success: true, status }, 200, corsHeaders);
-}
+});

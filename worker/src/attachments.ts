@@ -15,10 +15,11 @@
 // handleAttachmentPanelUpload()) minus svg+xml, rather than an arbitrary
 // allowlist, so real photo
 // attachments keep rendering as thumbnails exactly as before.
+import { checks, signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
-import { resolveIdentityFromToken, resolveCaller } from './users.ts';
+import { resolveIdentityFromToken } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
-import { requireAdmin } from './users-admin.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import { removeAttachment, openAttachment, listTrash, restoreFromTrash, CLEANUP_STATUS_KEY } from './attachment-files.ts';
 
@@ -29,7 +30,7 @@ export function isSafeInlineImageType(type: unknown): boolean {
   return typeof type === "string" && type.indexOf("image/") === 0 && type !== "image/svg+xml";
 }
 
-export async function handleAttachmentUpload(request: Request, env: Env, corsHeaders: Record<string, string>, url: URL): Promise<Response> {
+export const handleAttachmentUpload = checks('editor', async (request: Request, env: Env, corsHeaders: Record<string, string>, url: URL): Promise<Response> => {
   // Credentials via headers, not query params — this request's body IS
   // the raw file (streamed straight into R2 below), so there's no JSON
   // body to put them in the way every other POST endpoint does, and a
@@ -67,9 +68,9 @@ export async function handleAttachmentUpload(request: Request, env: Env, corsHea
 
   await env.BACKUP_BUCKET.put(key, request.body, { httpMetadata: { contentType: storedType } });
   return jsonResponse({ key, name }, 200, corsHeaders);
-}
+});
 
-export async function handleAttachmentDownload(request: Request, env: Env, corsHeaders: Record<string, string>, url: URL): Promise<Response> {
+export const handleAttachmentDownload = checks('user', async (request: Request, env: Env, corsHeaders: Record<string, string>, url: URL): Promise<Response> => {
   const identity = await resolveIdentityFromToken(env, url.searchParams.get("token"));
   if (!identity) return new Response("Unauthorized", { status: 401, headers: corsHeaders });
 
@@ -90,38 +91,29 @@ export async function handleAttachmentDownload(request: Request, env: Env, corsH
       "Content-Disposition": isSafeInlineImageType(storedType) ? "inline" : "attachment"
     })
   });
-}
+});
 
-export async function handleAttachmentDelete(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; key?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const identity = await resolveCaller(env, body);
-  if (!identity) return jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders);
+export const handleAttachmentDelete = signedIn('editor', async ({ env, cors: corsHeaders, body, user }: Call<{ token?: string; key?: string }>) => {
   // Same reasoning as handleAttachmentUpload above — deleting a shared
   // attachment is a content edit, gated the same as the WS content-edit
   // messages.
-  if (!tierAtLeast(identity.role, 'editor')) return jsonResponse({ error: "Insufficient permissions" }, 403, corsHeaders);
 
   const key = body.key || "";
   if (!key.startsWith("attachments/")) return jsonResponse({ error: "Bad key" }, 400, corsHeaders);
 
   // Kept when another card still uses it (a duplicated job shares its files).
-  await removeAttachment(env, key, identity.username);
+  await removeAttachment(env, key, user.username);
   return jsonResponse({ success: true }, 200, corsHeaders);
-}
+}, { denied: "Insufficient permissions" });
 
 // POST { token, restore? }, admins only. Lists the files in the trash and the
 // last count of unused ones (attachment-files.ts); with `restore`, one file's
 // key, puts that file back.
-export async function handleAttachmentTrash(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; restore?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleAttachmentTrash = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; restore?: string }>) => {
   if (body.restore === undefined) {
     return jsonResponse({ files: await listTrash(env), unused: JSON.parse((await env.USERS_KV.get(CLEANUP_STATUS_KEY)) || 'null') }, 200, corsHeaders);
   }
   if (!(await restoreFromTrash(env, String(body.restore)))) return jsonResponse({ error: "Not in the trash" }, 404, corsHeaders);
-  await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Restored an attachment', item: String(body.restore), ip: clientIp(request) });
+  await recordAudit(env, { user: user.username, role: 'admin', action: 'Restored an attachment', item: String(body.restore), ip: clientIp(request) });
   return jsonResponse({ success: true }, 200, corsHeaders);
-}
+});

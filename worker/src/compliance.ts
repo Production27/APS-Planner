@@ -3,10 +3,11 @@
 // "delete all our data". Admin actions re-check the caller's admin role
 // against the account itself (requireAdmin) and record themselves in the
 // audit trail.
+import { signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { getRoomStub } from './room-stub.ts';
-import { resolveCaller, listAllUsers, verifyCredentials } from './users.ts';
-import { requireAdmin } from './users-admin.ts';
+import { listAllUsers, verifyCredentials } from './users.ts';
 import { roomStateToAppFormat } from './backup.ts';
 import { SHOP_BACKUPS, AUDIT_BACKUPS, ACCOUNT_BACKUPS } from './backup-parts.ts';
 import { TRASH } from './attachment-files.ts';
@@ -18,11 +19,7 @@ import type { RoomState } from './types.ts';
 // POST { token, from, to, after? } -> { entries, cursor }. from/to are ms
 // timestamps (inclusive). Returns up to 5,000 entries, oldest first; pass
 // the returned cursor back as `after` for the next page (null when done).
-export async function handleAuditExport(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; from?: number; to?: number; after?: string | null };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleAuditExport = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; from?: number; to?: number; after?: string | null }>) => {
   const from = typeof body.from === "number" ? body.from : 0;
   const to = typeof body.to === "number" ? body.to : Date.now();
   if (!(to >= from)) return jsonResponse({ error: "Invalid date range" }, 400, corsHeaders);
@@ -34,11 +31,11 @@ export async function handleAuditExport(request: Request, env: Env, corsHeaders:
   const page = await res.json() as { entries: unknown[]; cursor: string | null };
   // One entry per download, not per page.
   if (!body.after) {
-    await recordAudit(env, { user: admin.user!.username, role: "admin", action: "Downloaded audit log", ip: clientIp(request),
+    await recordAudit(env, { user: user.username, role: "admin", action: "Downloaded audit log", ip: clientIp(request),
       details: new Date(from).toISOString().slice(0, 10) + " to " + new Date(to).toISOString().slice(0, 10) });
   }
   return jsonResponse(page, 200, corsHeaders);
-}
+});
 
 export const DATA_EXPORT_FORMAT = "teamsync-export-v1";
 
@@ -46,11 +43,7 @@ export const DATA_EXPORT_FORMAT = "teamsync-export-v1";
 // stored: every project (in the backup format, so it can also be restored
 // from), the user list (never password hashes or salts) and a list of the
 // attached files (downloadable individually; file contents aren't inlined).
-export async function handleDataExport(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleDataExport = signedIn('admin', async ({ request, env, cors: corsHeaders, user }: Call<{ token?: string }>) => {
 
   const res = await getRoomStub(env).fetch("https://internal/internal/export");
   if (!res.ok) return jsonResponse({ error: "Could not read project data" }, 500, corsHeaders);
@@ -69,11 +62,11 @@ export async function handleDataExport(request: Request, env: Env, corsHeaders: 
   } while (cursor);
 
   const exportedAt = new Date().toISOString();
-  await recordAudit(env, { user: admin.user!.username, role: "admin", action: "Exported all company data", ip: clientIp(request) });
+  await recordAudit(env, { user: user.username, role: "admin", action: "Exported all company data", ip: clientIp(request) });
   return new Response(JSON.stringify({
     format: DATA_EXPORT_FORMAT,
     exportedAt: exportedAt,
-    exportedBy: admin.user!.username,
+    exportedBy: user.username,
     notes: "projects uses the TeamSync backup format. users never includes password data. " +
       "attachments lists every uploaded file; download one with the attachment link in the app. " +
       "The audit log is exported separately (Settings > Security & data).",
@@ -84,7 +77,7 @@ export async function handleDataExport(request: Request, env: Env, corsHeaders: 
     status: 200,
     headers: { ...corsHeaders, "Content-Type": "application/json", "Content-Disposition": 'attachment; filename="teamsync-export-' + exportedAt.slice(0, 10) + '.json"' }
   });
-}
+});
 
 // ===== "Delete all our data" =====
 // Two steps, seven days apart, so a mistake or a compromised admin account
@@ -118,49 +111,38 @@ export async function getScheduledDeletion(env: Env): Promise<ScheduledDeletion 
 
 // POST { token } -> { scheduled: ScheduledDeletion | null }. Any signed-in
 // user: everyone should be able to see that deletion is pending.
-export async function handleDeletionStatus(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  if (!(await resolveCaller(env, body))) return jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders);
+export const handleDeletionStatus = signedIn('user', async ({ env, cors: corsHeaders }: Call<{ token?: string }>) => {
   return jsonResponse({ scheduled: await getScheduledDeletion(env) }, 200, corsHeaders);
-}
+});
 
 // POST { token, password, confirm } -> { scheduled }.
-export async function handleDeletionSchedule(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; password?: string; confirm?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleDeletionSchedule = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; password?: string; confirm?: string }>) => {
   if (body.confirm !== DELETION_CONFIRM_PHRASE) {
     return jsonResponse({ error: 'Type "' + DELETION_CONFIRM_PHRASE + '" exactly to confirm' }, 400, corsHeaders);
   }
-  if (!(await verifyCredentials(env, admin.user!.username, body.password))) {
+  if (!(await verifyCredentials(env, user.username, body.password))) {
     return jsonResponse({ error: "Password is incorrect" }, 403, corsHeaders);
   }
   const existing = await getScheduledDeletion(env);
   if (existing) return jsonResponse({ scheduled: existing }, 200, corsHeaders);
   const now = Date.now();
-  const scheduled: ScheduledDeletion = { requestedBy: admin.user!.username, requestedAt: now, executeAt: now + DELETION_DELAY_MS };
+  const scheduled: ScheduledDeletion = { requestedBy: user.username, requestedAt: now, executeAt: now + DELETION_DELAY_MS };
   await env.USERS_KV.put(DELETION_KV_KEY, JSON.stringify(scheduled));
-  await recordAudit(env, { user: admin.user!.username, role: "admin", action: "Scheduled deletion of all company data", ip: clientIp(request),
+  await recordAudit(env, { user: user.username, role: "admin", action: "Scheduled deletion of all company data", ip: clientIp(request),
     details: "deletes on " + new Date(scheduled.executeAt).toISOString() });
   return jsonResponse({ scheduled: scheduled }, 200, corsHeaders);
-}
+});
 
 // POST { token } -> { scheduled: null }. Any admin can cancel.
-export async function handleDeletionCancel(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleDeletionCancel = signedIn('admin', async ({ request, env, cors: corsHeaders, user }: Call<{ token?: string }>) => {
   const existing = await getScheduledDeletion(env);
   await env.USERS_KV.delete(DELETION_KV_KEY);
   if (existing) {
-    await recordAudit(env, { user: admin.user!.username, role: "admin", action: "Cancelled deletion of all company data", ip: clientIp(request),
+    await recordAudit(env, { user: user.username, role: "admin", action: "Cancelled deletion of all company data", ip: clientIp(request),
       details: "had been requested by " + existing.requestedBy });
   }
   return jsonResponse({ scheduled: null }, 200, corsHeaders);
-}
+});
 
 async function deleteR2Prefix(env: Env, prefix: string): Promise<number> {
   let n = 0;
