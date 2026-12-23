@@ -29,6 +29,7 @@ import { jsonResponse } from './http.ts';
 import { handleAuth, handleAuthMfa } from './auth.ts';
 import { handleSsoConfig, handleGoogleStart, handleGoogleCallback, handleSsoRedeem, handleSsoSettings, handleSsoLinkTicket } from './sso.ts';
 import { handleAccountMe, handleAccountEmail } from './account.ts';
+import { changeAccount } from './accounts.ts';
 import { handleMfaStatus, handleMfaSetup, handleMfaEnable, handleMfaDisable, handleMfaRecoveryCodes, handleUsersResetMfa, handleSecurityPolicy } from './mfa-handlers.ts';
 import { runBackup, handleTriggerBackup, handleListBackups, handleDownloadBackup, handleRestoreBackup } from './backup.ts';
 import {
@@ -340,7 +341,10 @@ export default {
     // A due "delete all our data" request runs here, instead of that run's
     // backup (see runDueDeletion() in compliance.ts).
     if (await runDueDeletion(env)) return;
-    await runBackup(env);
+    // Account changes KV refused earlier go first, so they are in the backup.
+    await changeAccount(env, { op: 'flush' });
+    const { failed } = await runBackup(env);
+    if (Object.keys(failed).length) throw new Error('Backup failed: ' + JSON.stringify(failed));
   },
 
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

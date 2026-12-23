@@ -19,6 +19,7 @@ import { writeSaw, readSaws } from './saw.ts';
 import { cutStarts } from './progress.ts';
 import { builtRequest } from './built.ts';
 import { centralDay } from './central-day.ts';
+import { backupRows } from './backup-rows.ts';
 import { AccountStore } from './accounts.ts';
 import type { AccountOp } from './accounts.ts';
 import type { SawJob } from './saw.ts';
@@ -240,6 +241,12 @@ export class ApsRoom {
     if (url.pathname === '/internal/account' && request.method === 'POST') {
       const out = await this.accounts.run(await request.json() as AccountOp);
       return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // The rows a backup keeps besides the projects (backup-rows.ts).
+    if (url.pathname === '/internal/backup-rows' && request.method === 'POST') {
+      const res = await backupRows(this.state.storage as unknown as KvStorage, await request.json());
+      return new Response(JSON.stringify(res.data), { status: res.status, headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/internal/audit' && request.method === 'POST') {

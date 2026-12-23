@@ -33,7 +33,7 @@ async function makeEnv() {
   room.roomState = { projects: { p1: p } };
   await state.storage.put({ 'p|p1|j|j1': { id: 'j1' }, meta: { v: 2 } });
   let backupsRun = 0;
-  return {
+  const env = {
     ROOM_TOKEN_SECRET: 'test-secret',
     USERS_KV: {
       async get(k) { return kv.has(k) ? kv.get(k) : null; },
@@ -53,11 +53,13 @@ async function makeEnv() {
         return { objects, truncated: false };
       },
       async delete(keys) { (Array.isArray(keys) ? keys : [keys]).forEach((k) => r2.delete(k)); },
-      async put(k, v) { r2.set(k, v); backupsRun++; },
+      async put(k, v) { r2.set(k, v); if (k.startsWith('backups/')) backupsRun++; },
     },
     APS_ROOM: { idFromName: (n) => ({ n }), get: () => ({ fetch: (url, init) => room.fetch(new Request(url, init)) }) },
     _kv: kv, _r2: r2, _state: state, _room: room, get _backupsRun() { return backupsRun; },
   };
+  room.accounts.kv = env.USERS_KV;
+  return env;
 }
 const tokenFor = (username, role) => signRoomToken('test-secret', { username, displayName: username, role, assignedProjectId: null });
 const req = (body) => ({ json: async () => body, headers: new Headers({ 'CF-Connecting-IP': '192.0.2.5' }) });

@@ -80,3 +80,38 @@ export async function answerAccount(env, url, init) {
   if (!accountStores.has(env.USERS_KV)) accountStores.set(env.USERS_KV, new AccountStore(makeFakeStorage().storage, env.USERS_KV, 0));
   return new Response(JSON.stringify(await accountStores.get(env.USERS_KV).run(JSON.parse(init.body))));
 }
+
+// A stand-in for the R2 bucket. `page` is how many names one list() returns
+// (R2 gives at most 1,000). Files are kept as text or bytes with their metadata.
+export function makeFakeR2(files = {}, { page = 1000 } = {}) {
+  const store = new Map();
+  const set = (key, body, o = {}) => store.set(key, { body, uploaded: o.uploaded || new Date(), httpMetadata: o.httpMetadata, customMetadata: o.customMetadata });
+  for (const [k, v] of Object.entries(files)) set(k, v);
+  const about = (key) => { const f = store.get(key); return { key, size: f.body.length, uploaded: f.uploaded, httpMetadata: f.httpMetadata, customMetadata: f.customMetadata }; };
+  const bucket = {
+    store, set, putFails: null,
+    async list({ prefix = '', cursor, limit = 1000 } = {}) {
+      const keys = [...store.keys()].filter((k) => k.startsWith(prefix) && (!cursor || k > cursor)).sort();
+      const n = Math.min(page, limit), got = keys.slice(0, n), truncated = keys.length > n;
+      return { objects: got.map(about), truncated, cursor: truncated ? got[n - 1] : undefined };
+    },
+    async head(key) { return store.has(key) ? about(key) : null; },
+    async get(key) {
+      if (!store.has(key)) return null;
+      const f = store.get(key);
+      const res = new Response(f.body);
+      return Object.assign(about(key), { body: res.body, text: () => res.text(), arrayBuffer: () => res.arrayBuffer() });
+    },
+    async put(key, body, o = {}) {
+      if (bucket.putFails && bucket.putFails(key)) throw new Error('R2 put failed');
+      set(key, typeof body === 'string' ? body : Buffer.from(await new Response(body).arrayBuffer()), o);
+      return about(key);
+    },
+    async delete(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      if (list.length > 1000) throw new Error('too many keys');
+      list.forEach((k) => store.delete(k));
+    },
+  };
+  return bucket;
+}
