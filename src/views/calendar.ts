@@ -460,7 +460,7 @@ function buildCalendarEventColorPresets(): void {
 // The activity line for a change to an event. One that not everyone may see is
 // never named: the line goes out before the change itself does.
 function logEvent(did: string, evt: CalendarEvent): void {
-  if ((evt.visibility || 'all') === 'all') logActivity(did + ' calendar event "' + evt.title + '"', String(evt.id));
+  if (evt.visibility !== 'private' && evt.visibility !== 'members') logActivity(did + ' calendar event "' + evt.title + '"', String(evt.id));
   else logActivity(did + ' a private calendar event');
 }
 

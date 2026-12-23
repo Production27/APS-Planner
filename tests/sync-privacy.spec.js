@@ -170,7 +170,7 @@ test('taken off a job with unsent card changes, or while typing in its form: one
 
   // Barn's form is open with something typed that hasn't been saved.
   await ed.page.evaluate(() => { document.querySelectorAll('.sync-notice').forEach((n) => n.remove()); editJob('job3'); });
-  await ed.page.evaluate(() => { cancelPendingJobAutosave(); const el = document.getElementById('f_job'); el.focus(); el.value = 'Barn 2'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await ed.page.evaluate(() => { const el = document.getElementById('f_job'); el.focus(); el.value = 'Barn 2'; el.dispatchEvent(new Event('input', { bubbles: true })); });
   await boss.page.evaluate(() => { boardCards.find((x) => x.id === 'card-job3').customFields = { members: [] }; saveBoardCards(); flushPendingRoomPush(); });
   await expect.poll(async () => (await has(ed)).jobs).toBe('');
   await expect.poll(() => ed.notices()).toEqual([lost('Barn')]);
