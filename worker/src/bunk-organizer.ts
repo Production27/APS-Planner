@@ -15,7 +15,7 @@
 import { checkKey, checks, signedIn } from './route-auth.ts';
 import type { Call } from './route-auth.ts';
 import { signRoomToken, verifyRoomToken } from './room-token.ts';
-import { getUser } from './users.ts';
+import { currentUser } from './accounts.ts';
 import { tierAtLeast } from './tiers.ts';
 
 // env.BUNK_ORGANIZER (the service binding) comes from wrangler.jsonc via `wrangler types`; missing = switched off.
@@ -58,7 +58,7 @@ export const handleBunkOrganizerProxy = checks('public', async (request: Request
   if (!pass || pass.purpose !== 'bunk-organizer' || typeof pass.username !== 'string') {
     return page(401, 'This Bunk Organizer link has run out. Open the Bunk Organizer again from TeamSync.');
   }
-  const user = await getUser(env, pass.username);
+  const user = await currentUser(env, pass.username);
   if (!user || !tierAtLeast(user.role, BO_MIN_ROLE)) return page(403, 'You can\'t open the Bunk Organizer any more. Ask an admin.');
   if (!env.BUNK_ORGANIZER) return page(503, 'The Bunk Organizer isn\'t switched on in TeamSync yet.');
   const rest = m[2];

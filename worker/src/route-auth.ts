@@ -12,7 +12,7 @@
 //   checks()    the handler does its own checking, for the few with another shape
 import { jsonResponse } from './http.ts';
 import { tierAtLeast } from './tiers.ts';
-import { getUser, resolveUser, timingSafeEqualStr } from './users.ts';
+import { resolveUser, timingSafeEqualStr } from './users.ts';
 import { currentUser } from './accounts.ts';
 import type { UserRecord } from './types.ts';
 
@@ -42,17 +42,13 @@ export function anyone<B>(fn: (call: OpenCall<B>) => Promise<Response>): Checked
 export interface SignedInOptions {
   // What someone below the role is told.
   denied?: string;
-  // Read the newest copy of the account rather than KV's, which can be a
-  // minute old (accounts.ts). Always so for 'admin'.
-  fresh?: boolean;
 }
 export function signedIn<A extends 'user' | 'editor' | 'admin', B>(auth: A, fn: (call: Call<B>) => Promise<Response>, opts: SignedInOptions = {}): Checked<A, AppHandler> {
-  const lookup = auth === 'admin' || opts.fresh ? currentUser : getUser;
   const denied = opts.denied || (auth === 'admin' ? 'Admin access required' : 'Insufficient permissions');
   return checks(auth, async (request: Request, env: Env, cors: Cors, ctx?: ExecutionContext) => {
     const got = await readJson<B & { token?: string }>(request, cors);
     if ('bad' in got) return got.bad;
-    const user = await resolveUser(env, got.body && got.body.token, (u) => lookup(env, u));
+    const user = await resolveUser(env, got.body && got.body.token, (u) => currentUser(env, u));
     if (!user) return jsonResponse({ error: 'Invalid credentials' }, 401, cors);
     if (auth !== 'user' && !tierAtLeast(user.role, auth)) return jsonResponse({ error: denied }, 403, cors);
     return fn({ request, env, cors, ctx, body: got.body, user });

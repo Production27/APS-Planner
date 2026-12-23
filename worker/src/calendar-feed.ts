@@ -24,10 +24,10 @@
 import { checks, signedIn } from './route-auth.ts';
 import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
-import { getUser, bytesToHex } from './users.ts';
+import { bytesToHex } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
-import { changeAccount } from './accounts.ts';
+import { changeAccount, currentUser } from './accounts.ts';
 import { accountProblem } from './users-admin.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import type { RoomState, Project, UserRecord } from './types.ts';
@@ -46,6 +46,12 @@ export function newFeedToken(): string {
   return bytesToHex(bytes);
 }
 
+// The account no longer names it, so it opens nothing even if this fails.
+async function forget(env: Env, feedToken: string): Promise<void> {
+  if (!feedToken) return;
+  try { await env.USERS_KV.delete(FEED_KEY_PREFIX + feedToken); } catch (e) { console.error('Old calendar link not cleared:', e); }
+}
+
 export const handleCalendarFeedLink = signedIn('user', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; action?: string }>) => {
   const action = body.action === 'reset' || body.action === 'off' ? body.action : 'get';
   const old = typeof user.calFeedToken === 'string' ? user.calFeedToken : '';
@@ -56,7 +62,7 @@ export const handleCalendarFeedLink = signedIn('user', async ({ request, env, co
   if (action === 'off') {
     const off = await changeAccount(env, { op: 'change', username: user.username, unset: ['calFeedToken'] });
     if (!off.ok) return accountProblem(off, corsHeaders);
-    if (old) await env.USERS_KV.delete(FEED_KEY_PREFIX + old);
+    await forget(env, old);
     if (old) await recordAudit(env, { user: user.username, role: user.role, action: 'Turned off calendar link', ip: clientIp(request), details: '' });
     return jsonResponse({ feedToken: null }, 200, corsHeaders);
   }
@@ -65,13 +71,13 @@ export const handleCalendarFeedLink = signedIn('user', async ({ request, env, co
   await env.USERS_KV.put(FEED_KEY_PREFIX + feedToken, JSON.stringify(rec));
   const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { calFeedToken: old || null }, set: { calFeedToken: feedToken } });
   if (!saved.ok) {
-    await env.USERS_KV.delete(FEED_KEY_PREFIX + feedToken);
+    await forget(env, feedToken);
     return accountProblem(saved, corsHeaders);
   }
-  if (old) await env.USERS_KV.delete(FEED_KEY_PREFIX + old);
+  await forget(env, old);
   await recordAudit(env, { user: user.username, role: user.role, action: old ? 'Reset calendar link' : 'Created calendar link', ip: clientIp(request), details: '' });
   return jsonResponse({ feedToken }, 200, corsHeaders);
-}, { fresh: true });
+});
 
 // Resolves a feed token to its (still valid) account, or null.
 export async function resolveFeedUser(env: Env, feedToken: string): Promise<UserRecord | null> {
@@ -80,7 +86,7 @@ export async function resolveFeedUser(env: Env, feedToken: string): Promise<User
   if (!raw) return null;
   let rec: FeedRecord;
   try { rec = JSON.parse(raw); } catch (e) { return null; }
-  const user = await getUser(env, rec.username);
+  const user = await currentUser(env, rec.username);
   if (!user || user.calFeedToken !== feedToken) return null;
   if (typeof user.tokensValidAfter === 'number' && rec.createdAt < user.tokensValidAfter) return null;
   return user;

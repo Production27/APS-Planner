@@ -8,7 +8,7 @@
 import { signedIn } from '../route-auth.ts';
 import type { Call } from '../route-auth.ts';
 import { jsonResponse } from '../http.ts';
-import { getUser } from '../users.ts';
+import { currentUser } from '../accounts.ts';
 import { recordAudit, clientIp } from '../audit.ts';
 import { oauthHelpers, grantUserId, LAST_USED_PREFIX } from './policy.ts';
 import type { GrantMetadata, OAuthHelpersLike } from './policy.ts';
@@ -53,7 +53,7 @@ export const handleConnectedApps = signedIn('user', async ({ request, env, cors:
   const helpers = oauthHelpers(env);
   if (!helpers) return jsonResponse({ available: false, apps: [] }, 200, corsHeaders);
   const userId = grantUserId(user.username);
-  const account = await getUser(env, user.username);
+  const account = await currentUser(env, user.username);
   const validAfter = Math.max(account && typeof account.tokensValidAfter === 'number' ? account.tokensValidAfter : 0, account && typeof account.createdAt === 'number' ? account.createdAt : 0);
 
   if (body.action === 'disconnect') {

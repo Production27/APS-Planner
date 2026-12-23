@@ -4,7 +4,7 @@
 // the grant and the account are loaded fresh, so a Disconnect, removing
 // someone, resetting their password, or changing their role or project
 // applies on the next call (as soon as KV has the change, usually at once).
-import { getUser } from '../users.ts';
+import { currentUser } from '../accounts.ts';
 import { getRoomStub } from '../room-stub.ts';
 import { getMaintenanceStatus } from '../maintenance.ts';
 import { handleMcpHttp } from './protocol.ts';
@@ -25,7 +25,7 @@ type ConnectorCtx = ExecutionContext & { props?: unknown; auth?: { token?: strin
 export async function currentConnectorUser(env: Env, props: unknown): Promise<McpUser | null> {
   const p = props as Partial<GrantProps> | null | undefined;
   if (!p || typeof p.username !== 'string' || !p.username) return null;
-  const user = await getUser(env, p.username);
+  const user = await currentUser(env, p.username);
   if (!user) return null;
   const grantedAt = typeof p.grantedAt === 'number' ? p.grantedAt : 0;
   if (typeof user.tokensValidAfter === 'number' && grantedAt < user.tokensValidAfter) return null;

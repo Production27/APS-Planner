@@ -16,10 +16,11 @@
 //        takes open items off those jobs' checklist for a stage (items = their texts; leave out
 //        for all of them), the same as removing them on the card. For jobs a step does not
 //        apply to: a parent-company job is not invoiced, a time-off entry is not a job.
+import { currentUser } from './accounts.ts';
 import { withKey } from './route-auth.ts';
 import type { Project } from './types.ts';
 import type { McpMessage } from './room-do.ts';
-import { listAllUsers, getUser } from './users.ts';
+import { listAllUsers } from './users.ts';
 import { roomGateway } from './mcp/handler.ts';
 import { columnsOf, cardsOf, findColumn, isProjectArchived } from './mcp/schedule.ts';
 import type { McpUser } from './mcp/schedule.ts';
@@ -147,7 +148,7 @@ export const handleHubStages = withKey('hub', 'hub sync is not set up', async (r
   if (body.action === 'assign') {
     const project = typeof body.projectId === 'string' ? state.projects[body.projectId] : undefined;
     if (!project || isProjectArchived(project)) return json({ error: 'no such project' }, 400);
-    const user = typeof body.username === 'string' ? await getUser(env, body.username) : null;
+    const user = typeof body.username === 'string' ? await currentUser(env, body.username) : null;
     if (!user) return json({ error: 'no TeamSync account named "' + body.username + '"' }, 400);
     const plan = assignStage(project, body.projectId, String(body.stage || ''), user.username, Date.now(), Array.isArray(body.only) ? body.only.map(String) : null);
     if ('error' in plan) return json({ error: plan.error }, 400);

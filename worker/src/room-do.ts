@@ -114,7 +114,9 @@ export class ApsRoom {
     this.state = state;
     this.env = env;
     this.roomState = null;
-    this.accounts = new AccountStore(state.storage as unknown as KvStorage, env.USERS_KV);
+    this.accounts = new AccountStore(state.storage as unknown as KvStorage, env.USERS_KV, (ms) => {
+      if (this.state.storage.setAlarm) this.state.storage.setAlarm(Date.now() + ms).catch((e) => console.error('Account retry not set:', e));
+    });
 
     if (typeof WebSocketRequestResponsePair !== 'undefined' && this.state.setWebSocketAutoResponse) {
       this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -218,6 +220,11 @@ export class ApsRoom {
     const rows = await this.state.storage.list<AuditEntry>(opts);
     const keys = Array.from(rows.keys());
     return { entries: Array.from(rows.values()), cursor: keys.length === n ? keys[keys.length - 1] : null };
+  }
+
+  // The only use of the alarm: account changes KV didn't take (accounts.ts).
+  async alarm(): Promise<void> {
+    await this.accounts.run({ op: 'flush' });
   }
 
   async fetch(request: Request): Promise<Response> {

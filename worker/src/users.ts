@@ -1,6 +1,6 @@
 // --- USER ACCOUNTS ---
 import { verifyRoomToken, DEFAULT_TOKEN_TTL_MS } from './room-token.ts';
-import { currentUser } from './accounts.ts';
+import { currentUser, currentUserByEmail } from './accounts.ts';
 import type { UserRecord, Identity } from './types.ts';
 
 export function bytesToHex(bytes: Uint8Array): string {
@@ -123,6 +123,7 @@ function emailKey(email: string): string {
 export async function findUserByEmail(env: Env, email: string): Promise<UserRecord | null> {
   const address = normalizeEmail(email);
   if (!address) return null;
+  try { return await currentUserByEmail(env, address); } catch (e) { console.error('Account lookup fell back to KV:', e); }
   const username = (await env.USERS_KV.get(emailKey(address))) || (await env.USERS_KV.get("sso-email:" + address));
   if (!username) return null;
   const user = await getUser(env, username);
@@ -165,10 +166,10 @@ export async function resolveIdentity(env: Env, username: string, password: stri
 // is refused, a changed role or project applies immediately, and a token
 // issued before the account's last password reset (tokensValidAfter) is
 // refused, so a reset signs out every existing session. Tokens from
-// before iat existed are dated from their expiry. `lookup` is where the
-// account is read from: KV normally, the newest copy for admin rights and
-// for the room connection (which then lasts).
-export async function resolveUser(env: Env, token: string | null | undefined, lookup: (username: string) => Promise<UserRecord | null> = (u) => getUser(env, u)): Promise<UserRecord | null> {
+// before iat existed are dated from their expiry. The account is read
+// through accounts.ts, since KV can be behind; `lookup` is for the room
+// object, which reads it there directly.
+export async function resolveUser(env: Env, token: string | null | undefined, lookup: (username: string) => Promise<UserRecord | null> = (u) => currentUser(env, u)): Promise<UserRecord | null> {
   const payload = await verifyRoomToken(env.ROOM_TOKEN_SECRET, token);
   if (!payload || !payload.username) return null;
   // Tickets for a half-finished sign-in (auth.ts) carry a purpose and are
@@ -198,20 +199,56 @@ export async function resolveCaller(env: Env, body: { token?: string } | null | 
 // even when a small team shares one office IP); per-IP is a blunter
 // secondary layer against a spray across many usernames from one source,
 // deliberately looser so it doesn't lock out the whole team over one
-// person's typos. KV's own expirationTtl handles cleanup — no cron job.
+// person's typos: every phone, tablet and PC in the shop comes from one
+// address, so it counts per username, forgets a person's misses once they
+// get in, and sits above what 20 people all locking themselves out add up to.
+// KV's own expirationTtl handles cleanup — no cron job.
 // Both "wrong password" and "unknown username" charge the same counter —
 // only charging the former would let someone enumerate valid usernames
 // for free by noticing which attempts don't count against the limit.
 export const AUTH_LOCKOUT_WINDOW_SECONDS = 900; // 15 minutes
 export const AUTH_MAX_FAILURES_PER_USERNAME = 10;
-export const AUTH_MAX_FAILURES_PER_IP = 30;
+export const AUTH_MAX_FAILURES_PER_IP = 300;
 
 export async function getAuthFailureCount(env: Env, key: string): Promise<number> {
   const raw = await env.USERS_KV.get(key);
   const n = raw ? parseInt(raw, 10) : 0;
   return isNaN(n) ? 0 : n;
 }
+// Never throws: a count that can't be kept must not turn an answer into an error.
 export async function bumpAuthFailure(env: Env, key: string): Promise<void> {
-  const n = (await getAuthFailureCount(env, key)) + 1;
-  await env.USERS_KV.put(key, String(n), { expirationTtl: AUTH_LOCKOUT_WINDOW_SECONDS });
+  try {
+    const n = (await getAuthFailureCount(env, key)) + 1;
+    await env.USERS_KV.put(key, String(n), { expirationTtl: AUTH_LOCKOUT_WINDOW_SECONDS });
+  } catch (e) { console.error('Failed sign-in not counted:', e); }
+}
+
+// One address's failures: { username: count }. (The plain number older
+// versions kept counts as none.)
+async function addressFailures(env: Env, key: string): Promise<Record<string, number>> {
+  try {
+    const v = JSON.parse((await env.USERS_KV.get(key)) || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch (e) { return {}; }
+}
+export async function getAddressFailureCount(env: Env, key: string): Promise<number> {
+  return Object.values(await addressFailures(env, key)).reduce((n, v) => n + v, 0);
+}
+export async function bumpAddressFailure(env: Env, key: string, username: string): Promise<void> {
+  try {
+    const who = await addressFailures(env, key), name = username.slice(0, 80);
+    who[name] = (Object.prototype.hasOwnProperty.call(who, name) ? who[name] : 0) + 1;
+    await env.USERS_KV.put(key, JSON.stringify(who), { expirationTtl: AUTH_LOCKOUT_WINDOW_SECONDS });
+  } catch (e) { console.error('Failed sign-in not counted:', e); }
+}
+// They got in after all: their misses count for nothing.
+export async function clearAuthFailures(env: Env, keys: { user: string; ip: string }, username: string): Promise<void> {
+  try {
+    await env.USERS_KV.delete(keys.user);
+    const who = await addressFailures(env, keys.ip), name = username.slice(0, 80);
+    if (!Object.prototype.hasOwnProperty.call(who, name)) return;
+    delete who[name];
+    if (Object.keys(who).length) await env.USERS_KV.put(keys.ip, JSON.stringify(who), { expirationTtl: AUTH_LOCKOUT_WINDOW_SECONDS });
+    else await env.USERS_KV.delete(keys.ip);
+  } catch (e) { console.error('Failed sign-ins not cleared:', e); }
 }

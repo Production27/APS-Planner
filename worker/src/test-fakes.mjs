@@ -34,6 +34,9 @@ export function makeFakeStorage(opts = {}) {
       }
       return out;
     },
+    alarm: null,
+    async setAlarm(at) { storage.alarm = at; },
+    async deleteAlarm() { storage.alarm = null; },
     async deleteAll() { store = new Map(); },
     async transaction(closure) {
       const snapshot = new Map([...store].map(([k, v]) => [k, clone(v)]));
@@ -77,7 +80,7 @@ const accountStores = new WeakMap();
 export async function answerAccount(env, url, init) {
   if (!String(url).endsWith('/internal/account')) return undefined;
   const { AccountStore } = await import('./accounts.ts');
-  if (!accountStores.has(env.USERS_KV)) accountStores.set(env.USERS_KV, new AccountStore(makeFakeStorage().storage, env.USERS_KV, 0));
+  if (!accountStores.has(env.USERS_KV)) accountStores.set(env.USERS_KV, new AccountStore(makeFakeStorage().storage, env.USERS_KV));
   return new Response(JSON.stringify(await accountStores.get(env.USERS_KV).run(JSON.parse(init.body))));
 }
 

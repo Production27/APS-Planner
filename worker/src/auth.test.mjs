@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleAuth } from './auth.ts';
-import { hashPasswordPBKDF2, genSaltHex, AUTH_MAX_FAILURES_PER_USERNAME, AUTH_MAX_FAILURES_PER_IP } from './users.ts';
+import { hashPasswordPBKDF2, genSaltHex, AUTH_MAX_FAILURES_PER_USERNAME, AUTH_MAX_FAILURES_PER_IP, getAddressFailureCount } from './users.ts';
 
 function makeFakeKV() {
   const store = new Map();
@@ -78,6 +78,25 @@ test('handleAuth locks out by IP across different usernames once AUTH_MAX_FAILUR
   }
   const res = await handleAuth(makeRequest({ username: 'alice', password: 'correct horse battery staple' }, 'shared-ip'), env, {}, undefined);
   assert.equal(res.status, 429);
+});
+
+test('one address for the whole shop: 20 people mistyping, tablets included, never shuts anyone out', async () => {
+  const env = await makeFakeEnv('alice', 'correct horse battery staple');
+  const signIn = async (username, password) => (await handleAuth(makeRequest({ username, password }, 'shop'), env, {}, undefined)).status;
+  // Twenty people all lock themselves out completely, and Alice misses a few times first.
+  for (let p = 0; p < 20; p++) for (let i = 0; i < AUTH_MAX_FAILURES_PER_USERNAME; i++) await signIn('person' + p, 'typo');
+  for (let i = 0; i < 5; i++) assert.equal(await signIn('alice', 'typo'), 401);
+  assert.equal(await signIn('alice', 'correct horse battery staple'), 200);
+  assert.equal(await signIn('person3', 'typo'), 429, 'the lockout per person stands');
+});
+
+test("someone's misses stop counting against the address once they sign in", async () => {
+  const env = await makeFakeEnv('alice', 'correct horse battery staple');
+  const count = () => getAddressFailureCount(env, 'authfail-ip:shop');
+  for (const [u, p] of [['alice', 'x'], ['alice', 'y'], ['bob', 'x']]) await handleAuth(makeRequest({ username: u, password: p }, 'shop'), env, {}, undefined);
+  assert.equal(await count(), 3);
+  await handleAuth(makeRequest({ username: 'alice', password: 'correct horse battery staple' }, 'shop'), env, {}, undefined);
+  assert.equal(await count(), 1);
 });
 
 test('handleAuth rejects a non-POST request', async () => {

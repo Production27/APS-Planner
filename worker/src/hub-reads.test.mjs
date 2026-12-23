@@ -75,7 +75,7 @@ test('/hub/progress is worked out in the room: same numbers, each person\'s own 
   const office = await t.post('/hub/progress', '', { Authorization: 'Bearer ' + HUB_TOKEN });
   assert.deepEqual(office.data.list.map((x) => [x.job, x.panel]), [['Howard', 40], ['Howard', 40]]);
   assert.equal((await t.post('/hub/progress', '')).status, 401);
-  assert.deepEqual([...new Set(t.asked)], ['/internal/progress']);
+  assert.deepEqual([...new Set(t.asked)].filter((p) => p !== '/internal/account'), ['/internal/progress']); // besides who is asking
   assert.ok(!t.listed.includes('hub|b|'), 'the bunk plans stay where they are');
 });
 

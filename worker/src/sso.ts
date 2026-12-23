@@ -40,8 +40,8 @@ import type { Call, OpenCall } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { base64UrlEncode, base64UrlDecode, signRoomToken } from './room-token.ts';
 import { recordAudit, clientIp } from './audit.ts';
-import { getUser, normalizeEmail, findUserByEmail } from './users.ts';
-import { changeAccount } from './accounts.ts';
+import { normalizeEmail, findUserByEmail } from './users.ts';
+import { changeAccount, currentUser } from './accounts.ts';
 import { issueSession, resolveTicket } from './auth.ts';
 import type { UserRecord } from './types.ts';
 
@@ -314,7 +314,7 @@ export async function redeemSsoCode(env: Env, code: unknown): Promise<{ user: Us
   if (!raw) return 'expired';
   await env.USERS_KV.delete('sso-code:' + c);
   const { username, email } = JSON.parse(raw) as { username: string; email: string };
-  const user = await getUser(env, username);
+  const user = await currentUser(env, username);
   if (!user || normalizeEmail(user.email) !== email || !user.emailConfirmed) return 'changed';
   return { user, email };
 }
