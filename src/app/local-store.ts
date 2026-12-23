@@ -92,9 +92,9 @@ export function mayKeepLocally(): boolean {
 // True only once the copy is seen to be gone. A database that couldn't be
 // opened or emptied may still hold the old jobs.
 async function emptyLocal(): Promise<boolean> {
-  const kept = KEPT.map(function (k) { return localStorage.getItem(k); });
-  localStorage.clear();
-  kept.forEach(function (v, i) { if (v !== null) localStorage.setItem(KEPT[i], v); });
+  // The sign-in is never taken out, not even for a moment: another open tab
+  // would see it gone and ask to sign in.
+  Object.keys(localStorage).forEach(function (k) { if (KEPT.indexOf(k) === -1) localStorage.removeItem(k); });
   if (typeof indexedDB === 'undefined') return true;
   dbPromise = null;   // an earlier try to open it may have failed
   const db = await openDb();
