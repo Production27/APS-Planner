@@ -5511,6 +5511,9 @@ var ganttFocusedTaskColumnId = null;
 // src/core/constants.ts, DEFAULT_TASK_DURATION_DAYS into src/views/board.ts
 // — all real module-owned exports now (none was ever reassigned anywhere).
 
+// `var`, not `let`: src/views/gantt.ts reads and writes this, and the tests wait on it.
+var ganttFirstRender = true;
+
 // ===== TRELLO-STYLE BOARD =====
 var BOARD_COLUMNS = [];
 // Named groups a board can be assigned to (col.workflowItemId, see the

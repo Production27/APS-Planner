@@ -84,6 +84,8 @@ declare global {
   var startDate: Date;
   // eslint-disable-next-line no-var
   var endDate: Date;
+  // eslint-disable-next-line no-var
+  var ganttFirstRender: boolean;
 }
 
 // Gantt row/bar sizing — threaded through renderGantt(), the drag/resize
@@ -2231,7 +2233,6 @@ function redrawConnectorLinesLive(jobBarMap: Record<string, JobBarMapEntry[]>, l
   });
 }
 
-let ganttFirstRender = true;
 function restoreScrollPosition(savedScrollTop: number, savedScrollLeft: number): void {
   requestAnimationFrame(() => {
     const tb = document.getElementById('timelineBody');

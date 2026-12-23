@@ -11,7 +11,7 @@ import {
 import { darkenColor, softenColor } from './utils/color';
 import { escapeHtml } from './utils/html';
 import { openModal, showToast, toggleMsDropdown, msSetAll } from './utils/ui';
-import './app/version-check';
+import { checkForNewerVersion } from './app/version-check';
 import './app/offline';
 import { checkMaintenanceStatus, toggleMaintenancePanel } from './app/maintenance';
 import { reportClientError } from './app/error-reporting';
@@ -181,4 +181,5 @@ Object.assign(window, {
   toggleJobRail, setMobileView, buildHomeOverdueRows, buildHomeStalledRows, buildHomeStageSummary,
   toggleJobChat, buildJobChatFeed, addChatReply, saveBoardColumns, createProject, deleteCardFromShared,
   saveCalendarEvents, deleteCalendarEventFromShared, logActivity, isFinishedColumn,
+  checkForNewerVersion,
 });
