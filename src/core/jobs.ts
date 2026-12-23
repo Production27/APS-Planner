@@ -9,12 +9,17 @@ import { getJobPhases, getPhaseSubUnits, getPhaseCard, getPrimaryPhaseCard, inva
 import { genId } from '../utils/id';
 import { getStoredUsername } from '../auth/session';
 import { hasMinTier } from '../auth/permissions';
-import { deleteCardFromShared, recordTombstone, logActivity } from '../sync/outbound';
+import { deletePhaseFromShared } from '../sync/outbound';
 import { serverCopy } from '../sync/server-copy';
+import { tidy } from '../sync/tidy';
+import { same } from '../sync/merge';
+import { centralDay } from '../../worker/src/central-day';
 import { getChecklistForStageInProject } from '../views/checklist';
 
 // ===== Section 1: Schema Lock — normalize tasks to the current board columns =====
-export function normalizeTasksToColumns(tasks: Task[] | undefined, fallbackColor: string | undefined): Task[] {
+// `unitId` (the job, phase or sub-phase they belong to): a missing row gets an
+// id made from it, so everyone's app fills in the same row.
+export function normalizeTasksToColumns(tasks: Task[] | undefined, fallbackColor: string | undefined, unitId?: string | null): Task[] {
   tasks = tasks || [];
   const colCount = BOARD_COLUMNS.length;
   if (colCount === 0) return tasks;
@@ -60,7 +65,7 @@ export function normalizeTasksToColumns(tasks: Task[] | undefined, fallbackColor
       newTasks.push(t);
     } else {
       newTasks.push({
-        id: genId(),
+        id: unitId ? freeId(unitId + '-' + col.id, function (id) { return tasks!.some(function (t) { return t.id === id; }); }) : genId(),
         name: colName,
         columnId: col.id,
         start: '',
@@ -89,21 +94,27 @@ export function normalizeTasksToColumns(tasks: Task[] | undefined, fallbackColor
   return newTasks;
 }
 
+function freeId(id: string, taken: (id: string) => boolean): string {
+  let free = id;
+  for (let n = 2; taken(free); n++) free = id + '-' + n;
+  return free;
+}
+
 export function ensureJobTasksMatchColumns(job: Job): void {
   if (job.phases && job.phases.length) {
     job.phases.forEach(function (phase) {
       if (phase.subPhases && phase.subPhases.length) {
         phase.subPhases.forEach(function (sub) {
-          sub.tasks = normalizeTasksToColumns(sub.tasks, (sub as any).color || (phase as any).color || job.color);
+          sub.tasks = normalizeTasksToColumns(sub.tasks, (sub as any).color || (phase as any).color || job.color, sub.id);
         });
       } else {
-        phase.tasks = normalizeTasksToColumns(phase.tasks, (phase as any).color || job.color);
+        phase.tasks = normalizeTasksToColumns(phase.tasks, (phase as any).color || job.color, phase.id);
       }
     });
     dedupeTaskIdsAcrossPhases(job);
     return;
   }
-  job.tasks = normalizeTasksToColumns(job.tasks, job.color);
+  job.tasks = normalizeTasksToColumns(job.tasks, job.color, job.id);
 }
 
 // Defensive repair: a task id must be unique within a job, never shared
@@ -116,13 +127,14 @@ export function ensureJobTasksMatchColumns(job: Job): void {
 // error anywhere. Confirmed on real production data. Runs on every load
 // (this function already does, via loadActiveProjectData()) so it
 // self-heals without needing a one-off migration script — keeps each
-// duplicate's own dates/notes/etc, just hands it a fresh id.
+// duplicate's own dates/notes/etc, just hands it another id, the same one
+// in everyone's app.
 export function dedupeTaskIdsAcrossPhases(job: Job): void {
   const seen = new Set<string>();
   job.phases!.forEach(function (phase) {
     getPhaseSubUnits(phase).forEach(function (unit) {
       (unit.tasks || []).forEach(function (t) {
-        if (seen.has(t.id)) t.id = genId();
+        if (seen.has(t.id)) t.id = freeId(unit.id + '-' + (t.columnId || t.id), function (id) { return seen.has(id); });
         seen.add(t.id);
       });
     });
@@ -135,9 +147,12 @@ export function makeBlankPhaseTasks(color: string | null | undefined): Task[] {
   });
 }
 
+// The id is made from the job's and phase's, so everyone's app fills in the
+// same card for a job without one; a number is added once that id was deleted.
 export function makePhaseCard(job: Job, phase: Phase): BoardCard {
+  const gone = (activeProjectId && projects[activeProjectId] && projects[activeProjectId].deletedIds) || {};
   const card: BoardCard = {
-    id: genId(),
+    id: freeId('card-' + job.id + (phase.id ? '-' + phase.id : ''), function (id) { return !!gone[id] || boardCards.some(function (c) { return c.id === id; }); }),
     title: job.name + (phase.isDefault ? '' : ' — ' + phase.name),
     description: '',
     due: '',
@@ -198,13 +213,12 @@ export function removeJobPhase(job: Job, phaseId: string): void {
   const card = getPhaseCard(job, phaseId);
   if (card) {
     boardCards = boardCards.filter(function (c) { return c !== card; });
-    deleteCardFromShared(activeProjectId, card.id);
   }
-  // Tombstoned like a deleted job/card/event — without this, another
-  // client's phase-orphan self-heal (see healOrphanedPhaseCards() in
-  // src/sync/inbound.ts) could resurrect this phase from a stale copy
-  // of its card.
-  recordTombstone(activeProjectId as string, phaseId);
+  // Its card goes with it, and its id is remembered as deleted like a job's
+  // or event's — without this, another client's phase-orphan self-heal (see
+  // healOrphanedPhaseCards() in src/sync/inbound.ts) could resurrect this
+  // phase from a stale copy of its card.
+  deletePhaseFromShared(activeProjectId as string, job.id, phaseId);
 }
 
 // Undoes splitJobIntoPhases() — only valid with exactly one phase left (the
@@ -226,7 +240,7 @@ export function unsplitJobFromPhases(job: Job): boolean {
     card.title = job.name;
   }
   job.phases = [];
-  recordTombstone(activeProjectId as string, phase.id as string);
+  deletePhaseFromShared(activeProjectId as string, job.id, phase.id as string);
   return true;
 }
 
@@ -269,6 +283,28 @@ export function unsplitPhaseFromSubPhases(phase: Phase): boolean {
   return true;
 }
 
+// A second card for the same job (two people made one at the same moment, or
+// an old mix-up) is only left out if nothing would be lost by it: every detail
+// on it is empty or on the first card too. Otherwise both stay, for a person to
+// sort out. It is never deleted for anyone else.
+const CARD_CONTENT = ['description', 'due', 'customFields', 'attachments', 'comments', 'checklists', 'checklistAssignees'];
+function addsNothing(card: any, to: any): boolean {
+  const blank = function (v: any): boolean {
+    return !v || (typeof v === 'object' && Object.keys(v).every(function (k) { return blank(v[k]); }));
+  };
+  const untouched = function (list: any, colId: string): boolean {
+    const col = BOARD_COLUMNS.find(function (c: BoardColumn) { return c.id === colId; });
+    const standard = ((col && col.defaultChecklist) || []).map(function (d) { return d.id; });
+    return Array.isArray(list) && list.every(function (i: any) { return i && standard.indexOf(i.id) !== -1 && !i.done && !i.removed && !i.required && blank(i.subItems); });
+  };
+  return CARD_CONTENT.every(function (k) {
+    if (blank(card[k]) || same(card[k], to[k])) return true;
+    return typeof card[k] === 'object' && !Array.isArray(card[k]) && Object.keys(card[k]).every(function (part) {
+      return blank(card[k][part]) || same(card[k][part], to[k] && to[k][part]) || (k === 'checklists' && untouched(card[k][part], part));
+    });
+  });
+}
+
 export function ensureJobHasCards(job: Job): void {
   // Archived jobs are hidden from the board (see renderBoard's
   // isCardFromArchivedJob filter) and shouldn't have their cards silently
@@ -304,25 +340,23 @@ export function ensureJobHasCards(job: Job): void {
         linked.sort(function (a, b) {
           return Number(known.has(String(b.id))) - Number(known.has(String(a.id))) || filled(b) - filled(a) || (String(a.id) < String(b.id) ? -1 : 1);
         });
-        for (let i = 1; i < linked.length; i++) {
-          const idx = boardCards.indexOf(linked[i]);
-          if (idx !== -1) boardCards.splice(idx, 1);
-          // Routine saves are upsert-only now (see pushProjectToShared) and no
-          // longer delete-by-absence, so a duplicate removed locally needs an
-          // explicit remote delete too or it'll just keep re-appearing.
-          deleteCardFromShared(activeProjectId, linked[i].id);
+        for (let i = linked.length - 1; i > 0; i--) {
+          if (!addsNothing(linked[i], linked[0])) continue;
+          boardCards.splice(boardCards.indexOf(linked[i]), 1);
+          linked.splice(i, 1);
         }
       }
-      const card = linked[0];
-      card.title = job.name + (phase.isDefault ? '' : ' — ' + phase.name);
-      // Cards have no independent color anymore — the card modal's own
-      // color picker was removed since it silently fought with this sync
-      // (see git history). job.color is the single source of truth now,
-      // re-applied on every load so changing a job's color updates its
-      // card(s) immediately instead of only at creation time.
-      card.color = job.color || '#3949ab';
-      if (!card.jobId) { card.jobId = job.id; invalidateCardIndex(); }
-      if ((card.phaseId || null) !== pid) { card.phaseId = pid; invalidateCardIndex(); }
+      linked.forEach(function (card) {
+        card.title = job.name + (phase.isDefault ? '' : ' — ' + phase.name);
+        // Cards have no independent color anymore — the card modal's own
+        // color picker was removed since it silently fought with this sync
+        // (see git history). job.color is the single source of truth now,
+        // re-applied on every load so changing a job's color updates its
+        // card(s) immediately instead of only at creation time.
+        card.color = job.color || '#3949ab';
+        if (!card.jobId) { card.jobId = job.id; invalidateCardIndex(); }
+        if ((card.phaseId || null) !== pid) { card.phaseId = pid; invalidateCardIndex(); }
+      });
     }
   });
 }
@@ -339,12 +373,11 @@ export function migrateOrphanedCards(): void {
     if (match) {
       card.jobId = match.id;
       invalidateCardIndex();
-      logActivity('linked orphaned card "' + card.title + '" to matching job');
     } else {
       // No job shares this card's title — adopt it as a new job so it
       // doesn't just vanish once every card is required to have one.
       const stubJob: Job = {
-        id: genId(),
+        id: 'job-' + card.id,
         name: card.title || 'Untitled',
         color: card.color || '#3949ab',
         archived: false,
@@ -354,7 +387,6 @@ export function migrateOrphanedCards(): void {
       jobs.push(stubJob);
       card.jobId = stubJob.id;
       invalidateCardIndex();
-      logActivity('created job for orphaned card "' + card.title + '"');
     }
   });
 }
@@ -406,8 +438,9 @@ export function deriveColumnForTasks(tasks: Task[], card?: BoardCard | null): st
     return card.manualColumn;
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  // The shop's day, not this computer's: with a clock or time zone that is off,
+  // the card would otherwise sit in another stage here than for everyone else.
+  const today = centralDay(Date.now());
 
   if (BOARD_COLUMNS.length === 0) return '';
 
@@ -427,10 +460,10 @@ export function deriveColumnForTasks(tasks: Task[], card?: BoardCard | null): st
     if (firstDatedIdx === -1) firstDatedIdx = i;
     lastDatedIdx = i;
 
-    if (today >= s && today <= f) {
+    if (today >= t.start && today <= t.finish) {
       activeIdx = i; // later overlapping tasks overwrite earlier ones
     }
-    if (today > f) {
+    if (today > t.finish) {
       lastFinishedIdx = i;
     }
   }
@@ -450,14 +483,11 @@ export function deriveColumnForTasks(tasks: Task[], card?: BoardCard | null): st
     return BOARD_COLUMNS[0] ? BOARD_COLUMNS[0].id : '';
   }
 
-  const firstStart = new Date(tasks[firstDatedIdx].start + 'T00:00:00');
-  const lastFinish = new Date(tasks[lastDatedIdx].finish + 'T00:00:00');
-
-  if (today < firstStart) {
+  if (today < tasks[firstDatedIdx].start) {
     return BOARD_COLUMNS[firstDatedIdx] ? BOARD_COLUMNS[firstDatedIdx].id : '';
   }
 
-  if (today > lastFinish) {
+  if (today > tasks[lastDatedIdx].finish) {
     return BOARD_COLUMNS[lastDatedIdx] ? BOARD_COLUMNS[lastDatedIdx].id : '';
   }
 
@@ -517,6 +547,9 @@ export function runColumnEntryActions(card: BoardCard, colId: string): void {
   }
 }
 
+// Follows from the dates, so it isn't sent as an edit (see src/sync/tidy.ts).
+// The server gets it with the next change to the job, and works out what only
+// the passing of a day changes by itself (worker/src/stage-day.ts).
 export function syncCardColumns(): void {
   // Was calling getPhaseCard() (a full boardCards.find() scan) once per
   // phase across every job -- an O(jobs x phases x boardCards) scan that
@@ -529,6 +562,7 @@ export function syncCardColumns(): void {
   // call instead of once per phase.
   const cardMap = new Map<string, BoardCard>();
   boardCards.forEach(function (c) { cardMap.set(c.jobId + '|' + (c.phaseId || ''), c); });
+  const moves: { card: BoardCard; to: string }[] = [];
   jobs.forEach(function (job) {
     getJobPhases(job).forEach(function (phase) {
       const card = cardMap.get(job.id + '|' + (phase.id || ''));
@@ -539,10 +573,12 @@ export function syncCardColumns(): void {
         // sub-phase's own dates, not a combined read across all of them
         // (confirmed with the user).
         const tasksForColumn = getPhaseSubUnits(phase)[0].tasks;
-        setCardColumn(card, deriveColumnForTasks(tasksForColumn, card));
+        const to = deriveColumnForTasks(tasksForColumn, card);
+        if (to !== card.column) moves.push({ card: card, to: to });
       }
     });
   });
+  if (moves.length) tidy(activeProjectId, function () { moves.forEach(function (m) { setCardColumn(m.card, m.to); }); }, 'boardCards');
 }
 
 export function ensureCardIds(arr: BoardCard[]): BoardCard[] {
@@ -590,7 +626,8 @@ export function isJobFinished(job: Job): boolean {
 export function ensureJobAndTaskIds(arr: Job[]): Job[] {
   (arr || []).forEach(function (job, i) {
     if (!job.id) job.id = genId();
-    if (typeof job.order !== 'number') job.order = i;
+    // After the one before it, so a place already given isn't given twice.
+    if (typeof job.order !== 'number') job.order = i ? Math.max(i, (arr[i - 1].order as number) + 1) : 0;
     if (typeof job.archived !== 'boolean') job.archived = false;
     if (!Array.isArray(job.comments)) {
       // The old single free-text notes field became a comment thread —

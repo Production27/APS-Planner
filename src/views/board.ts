@@ -70,6 +70,7 @@ import { fetchWithReauth } from '../app/worker-client';
 import { cardProgress, stagePct, designPct } from '../app/progress';
 import { offerUndo } from '../app/undo';
 import { pushProjectToShared } from '../sync/outbound';
+import { sendTidied } from '../sync/server-copy';
 import { archiveJob } from './job-list';
 import { redrawJobFormFields, refreshJobAttachmentsIfOpen } from './job-form';
 import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove } from './checklist';
@@ -1061,8 +1062,10 @@ function deleteCardFromModal(): void {
   if (card) logActivity('deleted card "' + card.title + '"');
   const cardId = editingCardId;
   boardCards = boardCards.filter((c) => c.id !== editingCardId);
-  saveBoardCards();
   deleteCardFromShared(activeProjectId, cardId);
+  saveBoardCards();
+  // The job gets a fresh card in its place.
+  if (activeProjectId && card && card.jobId) sendTidied(activeProjectId, new Set([String(card.jobId)]));
   renderBoard();
   closeCardModal();
   showToast('Card deleted', 'info');

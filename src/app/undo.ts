@@ -22,10 +22,15 @@
 //     Meanwhile the removed job and cards keep receiving other people's
 //     changes (heldDelete(), used by src/sync/inbound.ts), so Undo brings
 //     back the job as it is now, not as it was.
-import { pageOwner, signedInUser } from '../sync/outbox';
+import { pageOwner, signedInUser, restoreNumber } from '../sync/outbox';
 import { notify } from '../sync/notices';
-import type { SyncKind } from '../../worker/src/sync-wire';
-import { deleteJobFromShared, deleteCardFromShared } from '../sync/outbound';
+import type { SyncKind, DeletedWith } from '../../worker/src/sync-wire';
+import { deleteItem, jobCardsAsDeleted } from '../sync/outbound';
+import { copyVersion, serverCopy } from '../sync/server-copy';
+import { afterChanges } from '../sync/inbound';
+import { alignActiveProject } from './project';
+import { clone } from '../sync/merge';
+import { genId } from '../utils/id';
 
 export const UNDO_WINDOW_MS = 10000;
 const PENDING_DELETES_KEY = 'teamsync_pending_deletes_v1';
@@ -43,10 +48,18 @@ interface PendingJobDelete {
   // written before these were kept: those are finished right away.
   user?: string;
   until?: number;
+  op?: string;             // which delete this is
+  // What was deleted: the versions then, and the backup restore known then.
+  // If any of it changed by the time this is sent, nothing is deleted.
+  base?: number | null;
+  also?: DeletedWith[];
+  restore?: number;
+  undone?: boolean;        // only for a moment, so other open tabs hear of the Undo
 }
 
 interface HeldItem { projectId: string; kind: SyncKind; item: any; gone: boolean }
 let held: HeldItem[] = [];
+let heldOp = '';
 
 // The locally deleted, still undoable copy of an item, if it is one.
 // markGone: someone else deleted it for real in the meantime.
@@ -58,7 +71,7 @@ export function heldDelete(projectId: string, kind: SyncKind, id: string, markGo
 // Ids that must stay hidden here although the server still has them.
 export function heldDeleteIds(projectId: string): string[] {
   const user = pageOwner() || signedInUser();
-  return readPending().filter(function (p) { return p.projectId === projectId && (!p.user || p.user === user); }).flatMap(function (p) { return [p.jobId].concat(p.cardIds); });
+  return readPending().filter(function (p) { return p.projectId === projectId && !p.undone && (!p.user || p.user === user); }).flatMap(function (p) { return [p.jobId].concat(p.cardIds); });
 }
 
 let current: UndoableAction | null = null;
@@ -134,12 +147,24 @@ function writePending(list: PendingJobDelete[]): void {
   } catch (e) { /* storage unavailable — the in-memory commit still runs */ }
 }
 function samePending(a: PendingJobDelete, b: PendingJobDelete): boolean {
-  return a.projectId === b.projectId && a.jobId === b.jobId;
+  return a.projectId === b.projectId && a.jobId === b.jobId && a.user === b.user && a.op === b.op;
+}
+// This browser's own save from just before the delete was confirmed after it:
+// that is the version that was deleted.
+export function advancePendingDelete(projectId: string, kind: SyncKind, id: string, version: number): void {
+  if (!held.some(function (h) { return h.projectId === projectId && h.kind === kind && String(h.item.id) === id; })) return;
+  const list = readPending();
+  list.forEach(function (p) {
+    if (p.projectId !== projectId || p.op !== heldOp) return;
+    if (kind === 'jobs' && p.jobId === id) p.base = version;
+    (p.also || []).forEach(function (a) { if (a.kind === kind && a.id === id) a.base = version; });
+  });
+  writePending(list);
 }
 
 function sendJobDelete(p: PendingJobDelete): void {
-  deleteJobFromShared(p.projectId, p.jobId);
-  p.cardIds.forEach(function (id) { deleteCardFromShared(p.projectId, id); });
+  const now = readPending().find(function (x) { return samePending(x, p); }) || p;
+  deleteItem(p.projectId, 'jobs', p.jobId, { base: now.base === undefined ? null : now.base, also: now.also || [], restore: now.restore });
   writePending(readPending().filter(function (x) { return !samePending(x, p); }));
 }
 
@@ -166,6 +191,10 @@ export function holdBackJobDelete(pending: PendingJobDelete, removed: { job: any
   commitPendingUndo();
   pending.user = pageOwner() || signedInUser();
   pending.until = Date.now() + UNDO_WINDOW_MS;
+  pending.op = heldOp = genId();
+  pending.base = copyVersion(pending.projectId, 'jobs', pending.jobId);
+  pending.also = jobCardsAsDeleted(pending.projectId, pending.jobId);
+  pending.restore = restoreNumber();
   const holding: HeldItem[] = [{ projectId: pending.projectId, kind: 'jobs' as SyncKind, item: removed.job, gone: false }]
     .concat(removed.cards.map(function (c) { return { projectId: pending.projectId, kind: 'boardCards' as SyncKind, item: c, gone: false }; }));
   held = holding;
@@ -174,7 +203,9 @@ export function holdBackJobDelete(pending: PendingJobDelete, removed: { job: any
   offerUndo(message, {
     undo: function () {
       untombstoneLocally(pending.projectId, [pending.jobId].concat(pending.cardIds));
-      writePending(readPending().filter(function (x) { return !samePending(x, pending); }));
+      const rest = readPending().filter(function (x) { return !samePending(x, pending); });
+      if (!holding[0].gone) writePending(rest.concat([Object.assign({}, pending, { undone: true })]));
+      writePending(rest);
       held = [];
       if (holding[0].gone) {
         tombstoneLocally(pending.projectId, [pending.jobId].concat(pending.cardIds));
@@ -196,10 +227,18 @@ export function finishLeftoverJobDeletes(): void {
   const user = pageOwner() || signedInUser();
   readPending().forEach(function (p) {
     if (p.user && p.user !== user) return;
+    if (p.undone) { writePending(readPending().filter(function (x) { return !samePending(x, p); })); return; }
+    // Written by an older version of the app: go by what this browser had.
+    if (p.base === undefined) {
+      p.base = copyVersion(p.projectId, 'jobs', p.jobId);
+      p.also = jobCardsAsDeleted(p.projectId, p.jobId);
+      p.restore = restoreNumber();
+      writePending(readPending().map(function (x) { return samePending(x, p) ? p : x; }));
+    }
     tombstoneLocally(p.projectId, [p.jobId].concat(p.cardIds));
     const wait = p.until ? Math.min(p.until - Date.now(), UNDO_WINDOW_MS) + 5000 : 0;
     if (wait <= 0) { sendJobDelete(p); return; }
-    setTimeout(function () { if (readPending().some(function (x) { return samePending(x, p); })) sendJobDelete(p); }, wait);
+    setTimeout(function () { if (readPending().some(function (x) { return samePending(x, p) && !x.undone; })) sendJobDelete(p); }, wait);
   });
 }
 
@@ -207,4 +246,29 @@ export function finishLeftoverJobDeletes(): void {
 // is still open, rather than leave it for the next load.
 export function initUndo(): void {
   window.addEventListener('pagehide', commitPendingUndo);
+  window.addEventListener('storage', function (e) {
+    if (e.key !== PENDING_DELETES_KEY || !e.newValue) return;
+    let list: PendingJobDelete[] = [];
+    try { list = JSON.parse(e.newValue); } catch (err) { return; }
+    const user = pageOwner() || signedInUser();
+    if (Array.isArray(list)) list.forEach(function (p) { if (p && p.undone && p.user === user) undoneElsewhere(p); });
+  });
+}
+// Undo was pressed in another tab. The job was never deleted, so show it here
+// again too, as the server has it.
+function undoneElsewhere(p: PendingJobDelete): void {
+  const proj = projects[p.projectId];
+  const ids = [p.jobId].concat(p.cardIds);
+  if (!proj || !proj.deletedIds || !ids.some(function (id) { return proj.deletedIds[String(id)]; })) return;
+  untombstoneLocally(p.projectId, ids);
+  if (p.projectId === activeProjectId) alignActiveProject();
+  const known = serverCopy(p.projectId).items;
+  const back = function (kind: 'jobs' | 'boardCards', id: string) {
+    const item = known[kind].get(String(id));
+    if (item && !proj[kind].some(function (x: any) { return x && String(x.id) === String(id); })) proj[kind].push(clone(item));
+  };
+  back('jobs', p.jobId);
+  p.cardIds.forEach(function (id) { back('boardCards', id); });
+  proj.jobs.sort(function (a: any, b: any) { return (a.order || 0) - (b.order || 0); });
+  afterChanges(p.projectId, true);
 }

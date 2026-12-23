@@ -14,11 +14,12 @@
 import { isBusyEditing, connectionCaughtUp } from './connection';
 import { renderPresenceAvatars, PresenceUser } from './presence';
 import {
-  queueSharedSync, createProjectOnServer, pruneStrayEmptyProjects, deleteCardFromShared, keepUnsent, takeAnswered,
+  queueSharedSync, createProjectOnServer, deletePhaseFromShared, keepUnsent, takeAnswered, deletes, isUnanswered, ownSaveArrived, sendAgain,
   connectionReady, sendWaitingOps, retryLater, savedFine, pendingDeleteIds, dropProjectWrites, isReady, setAsideUnsaved, SentItem,
 } from './outbound';
-import { serverCopy, forgetProject, fieldValue, setFieldValue, itemKey, copyVersion, unsavedItems, unsavedFields } from './server-copy';
-import { adoptWaiting, isNewRestore } from './outbox';
+import { serverCopy, forgetProject, fieldValue, setFieldValue, itemKey, copyVersion, unsavedItems, unsavedFields, knownItem, forgetTidying, sameEdit } from './server-copy';
+import { tidy } from './tidy';
+import { adoptWaiting, isNewRestore, restoreNumber } from './outbox';
 import { merge3, clone, same, sameItem, patchInPlace, settleUnanswered, differences } from './merge';
 import { tellLost, visibleChanges, itemName, notify } from './notices';
 import { heldDelete, heldDeleteIds } from '../app/undo';
@@ -28,7 +29,6 @@ import type { SyncKind, FieldName, WireProject, WireProjectDelta, AckMessage, Er
 import { renderGantt, isGanttReorderAnimating, GANTT_REORDER_MS } from '../views/gantt';
 import { renderBoard } from '../views/board';
 import { renderCalendar, ensureCalendarEventIds } from '../views/calendar';
-import { genId } from '../utils/id';
 import { DEFAULT_THEME_COLOR, applyProjectBgVisual } from '../app/theme';
 import { ensureCardIds, ensureJobAndTaskIds } from '../core/jobs';
 import { Job } from '../core/types';
@@ -69,7 +69,7 @@ function handleRoomMessage(msg: any): void {
       if (isNewRestore(msg.restore)) { alignActiveProject(); setAsideUnsaved(); }
       applyRoomSnapshot(msg.projects || {}, isFirst);
       connectionReady(typeof msg.sync === 'number' ? msg.sync : 0);
-      connectionCaughtUp();
+      connectionCaughtUp(typeof msg.sync === 'number' ? msg.sync : 0);
       refreshNotifications();
       return;
     }
@@ -85,7 +85,7 @@ function handleRoomMessage(msg: any): void {
     case 'ack': handleAck(msg); return;
     // Someone changed the same field first. The snapshot right behind this
     // brings their version; ours is merged into it and sent again.
-    case 'rejected': takeAnswered(msg.msgId); return;
+    case 'rejected': forgetSent(takeAnswered(msg.msgId)); return;
     case 'error': handleError(msg); return;
   }
 }
@@ -103,6 +103,51 @@ function normalizeIncoming(kind: SyncKind, item: any): any {
   return item;
 }
 
+// The server answered: what was sent is no longer up in the air.
+function forgetSent(answered: ReturnType<typeof takeAnswered>): void {
+  const b = answered.batch, f = answered.field;
+  if (b && projects[b.projectId]) b.items.forEach(function (it) { serverCopy(b.projectId).unanswered.delete(itemKey(it.kind, it.id)); });
+  if (f && projects[f.projectId]) serverCopy(f.projectId).unanswered.delete(f.field);
+}
+
+// Projects where two people put the jobs in another order at the same time.
+const orderClash = new Set<string>();
+// Half of each would be nobody's order: the one already saved stays.
+// `before`: the places of the jobs that just went in with this browser's.
+function settleOrder(projectId: string, before?: Map<string, number>): boolean {
+  if (!orderClash.delete(projectId)) return false;
+  const known = serverCopy(projectId).items.jobs;
+  localList(projects[projectId], 'jobs').forEach(function (job) {
+    const id = String(job.id), copy = known.get(id);
+    const place = before && before.has(id) ? before.get(id) : copy && copy.order;
+    if (place !== undefined) job.order = place;
+  });
+  notify('Someone else rearranged the jobs at the same time, so their order was kept.');
+  return true;
+}
+
+// Phases made here that the job doesn't have now, because the other person
+// divided it up first (takeTheirLayout() in merge.ts). Their cards go too.
+function dropPhases(projectId: string, jobId: string, phaseIds: string[]): void {
+  const proj = projects[projectId], copy = serverCopy(projectId);
+  if (projectId === activeProjectId) alignActiveProject();
+  phaseIds.forEach(function (phaseId) {
+    localList(proj, 'boardCards').slice().forEach(function (card) {
+      if (!card || String(card.jobId) !== jobId || String(card.phaseId) !== phaseId) return;
+      const known = copy.items.boardCards.get(String(card.id));
+      // The job's own card goes where it is on the server.
+      if (known && String(known.phaseId) !== phaseId) { card.phaseId = known.phaseId || null; card.title = known.title; return; }
+      proj.boardCards.splice(proj.boardCards.indexOf(card), 1);
+      copy.localOnly.delete(itemKey('boardCards', card.id));
+    });
+  });
+  // One of those cards may have reached the server; let the rest of this
+  // message be dealt with first.
+  setTimeout(function () {
+    phaseIds.forEach(function (phaseId) { deletePhaseFromShared(projectId, jobId, phaseId); });
+  }, 0);
+}
+
 // Takes in the server's version of one item. True if anything here changed.
 function receiveItem(projectId: string, kind: SyncKind, incoming: any, at?: Map<string, any>): boolean {
   const proj = projects[projectId];
@@ -110,15 +155,21 @@ function receiveItem(projectId: string, kind: SyncKind, incoming: any, at?: Map<
   // A job deleted here a moment ago, still undoable: keep the held copy up
   // to date, so Undo brings back the current job.
   const held = heldDelete(projectId, kind, id);
-  if (!held && proj.deletedIds && proj.deletedIds[id]) return false;
   const theirs = normalizeIncoming(kind, clone(incoming));
   const copy = serverCopy(projectId);
   const key = itemKey(kind, id);
-  let base = copy.items[kind].get(id);
+  let base = knownItem(projectId, kind, id);
   const sent = copy.unanswered.get(key);
-  if (sent) { base = settleUnanswered(base, sent, theirs); copy.unanswered.delete(key); }
+  if (sent) {
+    base = settleUnanswered(base, sent, theirs);
+    if (sameItem(sent, theirs)) ownSaveArrived(projectId, kind, id, theirs.updatedAt || 0);
+    if (!isUnanswered(projectId, kind, id)) copy.unanswered.delete(key);
+  }
   copy.items[kind].set(id, theirs);
   copy.refused.delete(key);
+  forgetTidying(projectId, kind, id);
+  // Deleted here: the server's answer to that decides.
+  if (!held && proj.deletedIds && proj.deletedIds[id]) return false;
 
   const list = localList(proj, kind);
   const mine = held || (at ? at.get(id) : list.find(function (x) { return x && String(x.id) === id; }));
@@ -128,6 +179,8 @@ function receiveItem(projectId: string, kind: SyncKind, incoming: any, at?: Map<
     const result = merge3(kind, base, mine, theirs);
     next = result.merged;
     tellLost(projectId, kind, mine, result.lost);
+    if (kind === 'jobs' && result.lost.some(function (l) { return l.path.length === 1 && l.path[0] === 'order'; })) orderClash.add(projectId);
+    if (result.droppedPhases.length) dropPhases(projectId, id, result.droppedPhases);
   }
   const changed = !sameItem(mine, next);
   if (changed) patchInPlace(mine, next);
@@ -143,6 +196,7 @@ function receiveRemoval(projectId: string, kind: SyncKind, id: string): boolean 
   copy.items[kind].delete(id);
   copy.unanswered.delete(itemKey(kind, id));
   copy.refused.delete(itemKey(kind, id));
+  forgetTidying(projectId, kind, id);
   const held = heldDelete(projectId, kind, id);
   if (held) { heldDelete(projectId, kind, id, true); return false; }
   const list = localList(proj, kind);
@@ -163,7 +217,10 @@ function receiveField(projectId: string, field: FieldName, value: any, rev: numb
   const copy = serverCopy(projectId);
   let base = copy.fields[field].value;
   const sent = copy.unanswered.get(field);
-  if (sent !== undefined) { base = settleUnanswered(base, sent, value); copy.unanswered.delete(field); }
+  if (sent !== undefined) {
+    base = settleUnanswered(base, sent, value);
+    if (!isUnanswered(projectId, null, field)) copy.unanswered.delete(field);
+  }
   copy.fields[field] = { value: clone(value), rev: rev };
   const mine = fieldValue(proj, field);
   let next = value;
@@ -219,6 +276,7 @@ function sortJobs(proj: any): void {
 
 function handleAck(msg: AckMessage): void {
   const answered = takeAnswered(String(msg.msgId));
+  forgetSent(answered);
   if (answered.field) {
     const { projectId, field, value } = answered.field;
     if (projects[projectId]) {
@@ -235,19 +293,60 @@ function handleAck(msg: AckMessage): void {
     if (create) serverCopy(projectId).creating = false;
     if (projectId === activeProjectId) alignActiveProject();
     let changed = false;
+    const places = new Map<string, number>();
     items.forEach(function (it) {
       const result = msg.items && msg.items.find(function (r) { return r.kind === it.kind && String(r.id) === it.id; });
+      const was = it.kind === 'jobs' && serverCopy(projectId).items.jobs.get(it.id);
+      if (was && was.order !== undefined && result && result.status === 'saved') places.set(it.id, was.order);
       changed = settleItem(projectId, it, result, !msg.items) || changed;
     });
+    if (settleOrder(projectId, places)) { sortJobs(projects[projectId]); changed = true; }
     savedFine(projectId);
     if (create) {
       // The project exists now: its columns, options and activity can follow.
       const header = serverCopy(projectId).fields.header;
       if (!header.value) header.value = clone(fieldValue(projects[projectId], 'header'));
-      sendWaitingOps();
     }
     afterAnswer(projectId, changed);
-  } else keepUnsent();
+    // Deletes wait for the save before them.
+    sendWaitingOps();
+  } else {
+    if (answered.op && projects[String(answered.op.projectId)]) settleDelete(String(answered.op.projectId), answered.op, msg.items || []);
+    keepUnsent();
+  }
+}
+
+// The answer to a delete. If someone else changed any of it since, nothing
+// was deleted and it all comes back here, as it is now.
+function settleDelete(projectId: string, op: Record<string, unknown>, items: ItemResult[]): void {
+  if (op.type !== 'deleteFromMap' && op.type !== 'recordTombstone') return;
+  const proj = projects[projectId], copy = serverCopy(projectId);
+  if (projectId === activeProjectId) alignActiveProject();
+  const isPhase = op.type === 'recordTombstone';
+  const all = deletes(op).slice();
+  if (!isPhase) all.push({ kind: op.mapKey as SyncKind, id: String(op.id), base: null });
+  if (!items.some(function (r) { return r.status === 'conflict'; })) {
+    all.forEach(function (a) { copy.items[a.kind].delete(a.id); copy.unanswered.delete(itemKey(a.kind, a.id)); forgetTidying(projectId, a.kind, a.id); });
+    return;
+  }
+  let changed = false;
+  // A phase: the job as it is now decides, see readyPhaseDelete().
+  if (!isPhase && proj.deletedIds) {
+    all.map(function (a) { return a.id; }).concat(items.map(function (r) { return String(r.id); })).forEach(function (id) { delete proj.deletedIds[id]; });
+  }
+  items.forEach(function (r) { if (r.item && receiveItem(projectId, r.kind, r.item)) changed = true; });
+  if (isPhase) {
+    sendAgain(op);
+    sendWaitingOps();
+  } else {
+    const kind = op.mapKey as SyncKind;
+    const name = itemName(projectId, kind, copy.items[kind].get(String(op.id)));
+    notify(name + (op.restore !== restoreNumber()
+      ? ' was not deleted, because a backup was restored after you deleted it. Delete it again if it should go.'
+      : ' was not deleted, because someone else changed it. Delete it again if it should still go.'));
+  }
+  sortJobs(proj);
+  if (changed || isPhase) afterAnswer(projectId, true);
 }
 function afterAnswer(projectId: string, changed: boolean): void {
   if (changed) afterChanges(projectId, true);
@@ -271,11 +370,11 @@ function settleItem(projectId: string, it: SentItem, result: ItemResult | undefi
   switch (result.status) {
     case 'saved':
     case 'same':
-      if (!mine) return false;
       it.content.updatedAt = result.version;
-      mine.updatedAt = result.version;
+      if (mine) mine.updatedAt = result.version;
       copy.items[it.kind].set(it.id, it.content);
-      copy.lastSaved.set(itemKey(it.kind, it.id), it.content);
+      forgetTidying(projectId, it.kind, it.id);
+      ownSaveArrived(projectId, it.kind, it.id, result.version || 0);
       return false;
     case 'conflict':
     case 'stale':
@@ -308,13 +407,14 @@ function settleRefused(projectId: string, it: SentItem, result: ItemResult, mine
   }
   const theirs = normalizeIncoming(it.kind, clone(result.item));
   copy.items[it.kind].set(it.id, theirs);
+  forgetTidying(projectId, it.kind, it.id);
   if (!mine) return false;
+  if (sameEdit(it.kind, it.content, theirs)) { mine.updatedAt = theirs.updatedAt; copy.refused.set(itemKey(it.kind, it.id), it.content); return false; }
   const said = visibleChanges(projectId, it.kind, it.content, differences(it.kind, it.content, theirs));
-  if (!said.length) { mine.updatedAt = theirs.updatedAt; copy.refused.set(itemKey(it.kind, it.id), it.content); return false; }
   // Back to what the server has, keeping anything typed since.
   patchInPlace(mine, merge3(it.kind, it.content, mine, theirs).merged);
   mine.updatedAt = theirs.updatedAt;
-  notify(name + ': your account isn’t allowed to change the ' + said.slice(0, 3).join(', ') + ', so it was put back.');
+  notify(name + ': your account isn’t allowed to change ' + (said.length ? 'the ' + said.slice(0, 3).join(', ') : 'this') + ', so it was put back.');
   return true;
 }
 
@@ -322,6 +422,7 @@ function handleError(msg: ErrorMessage): void {
   console.error('Room reported an error processing a message', msg);
   if (msg.msgId === undefined) return;
   const answered = takeAnswered(String(msg.msgId));
+  forgetSent(answered);
   const projectId = answered.batch ? answered.batch.projectId : answered.field ? answered.field.projectId : answered.op ? String(answered.op.projectId) : '';
   if (!projectId) return;
   if (msg.retry || /failed to save/i.test(msg.message || '')) {
@@ -346,7 +447,7 @@ function handleError(msg: ErrorMessage): void {
     }
   } else if (answered.op && proj && (answered.op.type === 'deleteFromMap' || answered.op.type === 'recordTombstone')) {
     // The delete didn't happen: get the item back.
-    if (proj.deletedIds) delete proj.deletedIds[String(answered.op.id)];
+    if (proj.deletedIds) deletes(answered.op).map(function (a) { return a.id; }).concat(String(answered.op.id)).forEach(function (id) { delete proj.deletedIds[id]; });
     notify('That could not be deleted: ' + msg.message);
     if (roomSocket && roomSocket.reconnect) roomSocket.reconnect();
   }
@@ -379,8 +480,10 @@ function afterChanges(projectId: string, changed: boolean): void {
 // dates/notes/tasks were are gone (only the card survived); this recovers
 // the job's existence and its link back to the card, not its history.
 function synthesizeJobFromOrphanCard(card: any, boardColumns: { id: string; label: string; color?: string }[]): any {
+  // Ids made from the job's or phase's, so everyone's app makes the same.
+  const unit = card.phaseId || card.jobId;
   const tasks = (boardColumns || []).map(function (col, i) {
-    return { id: genId(), name: col.label, columnId: col.id, start: '', finish: '', notes: '', color: col.color || '#3949ab', order: i };
+    return { id: unit + '-' + col.id, name: col.label, columnId: col.id, start: '', finish: '', notes: '', color: col.color || '#3949ab', order: i };
   });
   return {
     id: card.jobId,
@@ -444,17 +547,18 @@ function scheduleOrphanRecovery(key: string, projectId: string, recheckFn: (proj
     delete pendingOrphanRecovery[key];
     const proj = projects[projectId];
     if (!proj) return;
+    if (projectId === activeProjectId) alignActiveProject();
     if (!recheckFn(proj)) return;
-    recoverFn(proj);
+    // Everyone's app fills this in; it is sent once someone changes the job.
+    tidy(projectId, function () { recoverFn(proj); });
     if (projectId === activeProjectId) refreshActiveProjectFromShared();
-    queueSharedSync(projectId);
   }, ORPHAN_RECOVERY_GRACE_MS);
 }
 
 // Self-heals the "card shows but job doesn't" sync gap: if the jobId is
 // tombstoned, the job was deliberately deleted and this card is a
-// leftover that should have gone with it — clean it up instead of
-// resurrecting a job nobody wants back. Otherwise it's the genuine sync
+// leftover that should have gone with it — leave it out here (it is never
+// deleted for everyone) instead of resurrecting a job nobody wants back. Otherwise it's the genuine sync
 // gap: reconstruct a minimal job shell from what the card still has and
 // re-link it, after a grace period in case the job is just still in
 // flight.
@@ -467,8 +571,6 @@ function healOrphanedJobCards(local: any, projectId: string): void {
   if (staleCards.length) {
     console.warn('applyRoomSnapshot: dropping ' + staleCards.length + ' card(s) whose job was deliberately deleted for project ' + projectId, staleCards.map(function (c: any) { return { cardId: c.id, title: c.title, jobId: c.jobId }; }));
     local.boardCards = local.boardCards.filter(function (c: any) { return staleCards.indexOf(c) === -1; });
-    staleCards.forEach(function (c: any) { deleteCardFromShared(projectId, c.id); });
-    queueSharedSync(projectId);
   }
 
   trulyOrphaned.forEach(function (card: any) {
@@ -503,8 +605,6 @@ function healOrphanedPhaseCards(local: any, projectId: string): void {
   if (stalePhaseCards.length) {
     console.warn('applyRoomSnapshot: dropping ' + stalePhaseCards.length + ' card(s) whose phase was deliberately deleted for project ' + projectId, stalePhaseCards.map(function (c: any) { return { cardId: c.id, title: c.title, phaseId: c.phaseId }; }));
     local.boardCards = local.boardCards.filter(function (c: any) { return stalePhaseCards.indexOf(c) === -1; });
-    stalePhaseCards.forEach(function (c: any) { deleteCardFromShared(projectId, c.id); });
-    queueSharedSync(projectId);
   }
 
   trulyPhaseOrphaned.forEach(function (card: any) {
@@ -586,10 +686,15 @@ function receiveProject(projectId: string, remote: WireProject): { changed: bool
       if (was !== list.map(function (x) { return x.id; }).join()) changed = true;
     }
   });
+  if (settleOrder(projectId)) changed = true;
   sortJobs(proj);
   const fields = receiveFields(projectId, remote);
   if (Array.isArray(remote.activityLog)) proj.activityLog = remote.activityLog;
-  copy.unanswered.clear();
+  // What isn't in here didn't arrive, unless its answer is still to come.
+  [...copy.unanswered.keys()].forEach(function (key) {
+    const at = key.indexOf(':');
+    if (!(at === -1 ? isUnanswered(projectId, null, key) : isUnanswered(projectId, key.slice(0, at) as SyncKind, key.slice(at + 1)))) copy.unanswered.delete(key);
+  });
   return { changed: changed || fields.changed, listChanged: listChanged || fields.listChanged };
 }
 
@@ -635,10 +740,6 @@ function applyRoomSnapshot(remoteProjects: Record<string, any>, isFirstSnapshot:
   // Changes kept from an earlier visit, for projects that weren't in this
   // browser's copy until now.
   adoptWaiting(true).forEach(function (id) { if (id === activeProjectId) activeChanged = true; });
-
-  // See pruneStrayEmptyProjects() — catches a stray empty "Untitled
-  // Project" before it shows up in the project list.
-  pruneStrayEmptyProjects();
 
   if (isFirstSnapshot) {
     // An empty room (a brand-new install) is started from this browser's
@@ -692,6 +793,7 @@ function applyRoomDelta(deltaProjects: Record<string, WireProjectDelta>): void {
         if (item && typeof item === 'object' && receiveItem(projectId, kind, item)) changed = true;
       });
     });
+    if (settleOrder(projectId)) changed = true;
     if (changed) sortJobs(proj);
     const fields = receiveFields(projectId, d);
     if (Array.isArray(d.activityLog)) { proj.activityLog = d.activityLog; logChanged = true; }

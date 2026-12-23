@@ -6,12 +6,17 @@
 //   - changed by one side only: that side's change is kept
 //   - changed by both: what is already saved on the server wins, and the
 //     change that lost is listed in `lost`, so the person can be told
+//   - deleted by one side and changed by the other: it stays, changed
 // Applied field by field, and list entry by list entry for anything with
 // ids: tasks, phases, comments, checklist items, attachments.
 
 export type MergeKind = 'jobs' | 'boardCards' | 'calendarEvents' | 'field';
 export interface Lost { path: string[]; mine: unknown; theirs: unknown }
-export interface MergeResult { merged: any; lost: Lost[] }
+// droppedPhases: phases made here that the merged job doesn't have, because
+// the other person divided the job up at the same time.
+export interface MergeResult { merged: any; lost: Lost[]; droppedPhases: string[] }
+// In a lost path: the order of a list.
+export const ORDER = '#order';
 
 type Obj = Record<string, any>;
 
@@ -99,7 +104,16 @@ function sameOrder(a: string[], b: string[]): boolean {
   return x.every(function (k, i) { return k === y[i]; });
 }
 
-interface Ctx { kind: MergeKind; lost: Lost[]; moved: Set<string> }
+interface Ctx { kind: MergeKind; lost: Lost[]; moved: Set<string>; droppedPhases: string[] }
+
+// Whether someone changed this entry; its place in the list, and what a task
+// takes over from its board, don't count.
+const FOLLOWS = ['order'], TASK_FOLLOWS = ['order', 'name', 'color', 'columnId'];
+function sameEntry(a: any, b: any): boolean {
+  if (!isObj(a) || !isObj(b)) return same(a, b);
+  const skip = typeof a.columnId === 'string' || typeof b.columnId === 'string' ? TASK_FOLLOWS : FOLLOWS;
+  return Object.keys(a).concat(Object.keys(b)).every(function (k) { return skip.indexOf(k) !== -1 || same(a[k], b[k]); });
+}
 
 function mergeList(base: any[], mine: any[], theirs: any[], path: string[], ctx: Ctx): any[] {
   const [b, m, t] = matchEntries([base, mine, theirs]);
@@ -111,13 +125,18 @@ function mergeList(base: any[], mine: any[], theirs: any[], path: string[], ctx:
       result.set(name, mergeValue(b.get(name), m.get(name), t.get(name), path.concat(id), ctx));
     } else if (!inBase) {
       result.set(name, inMine ? m.get(name) : t.get(name));
-    } else if (inMine && !ctx.moved.has(id) && !same(m.get(name), b.get(name))) {
-      // Deleted by someone else: it stays deleted, and my edit to it is lost.
-      ctx.lost.push({ path: path.concat(id), mine: m.get(name), theirs: undefined });
+    } else if ((inMine || inTheirs) && !ctx.moved.has(id)) {
+      const kept = inMine ? m.get(name) : t.get(name);
+      if (sameEntry(kept, b.get(name))) return;   // deleted, and nobody changed it
+      result.set(name, kept);
+      if (inTheirs) ctx.lost.push({ path: path.concat(id), mine: undefined, theirs: kept });
     }
   });
   // My order, unless the other side rearranged the list.
-  const iLead = sameOrder([...b.keys()], [...t.keys()]);
+  const was = [...b.keys()], iLead = sameOrder(was, [...t.keys()]);
+  if (!iLead && !sameOrder(was, [...m.keys()]) && !sameOrder([...m.keys()], [...t.keys()])) {
+    ctx.lost.push({ path: path.concat(ORDER), mine: [...m.keys()], theirs: [...t.keys()] });
+  }
   const order = [...(iLead ? m : t).keys()];
   let after: string | null = null;
   (iLead ? t : m).forEach(function (_el, name) {
@@ -169,19 +188,14 @@ function mergeValue(base: any, mine: any, theirs: any, path: string[], ctx: Ctx)
 interface TaskSpot { list: any[]; index: number; where: string }
 function taskSpots(job: Obj | undefined): Map<string, TaskSpot> {
   const spots = new Map<string, TaskSpot>();
-  const add = function (list: unknown, where: string) {
-    if (Array.isArray(list)) list.forEach(function (t, index) { if (isObj(t) && t.id && !spots.has(String(t.id))) spots.set(String(t.id), { list: list, index: index, where: where }); });
-  };
-  if (!job) return spots;
-  add(job.tasks, 'job');
-  (Array.isArray(job.phases) ? job.phases : []).forEach(function (p: any) {
-    add(p && p.tasks, 'p:' + (p && p.id));
-    (p && Array.isArray(p.subPhases) ? p.subPhases : []).forEach(function (s: any) { add(s && s.tasks, 's:' + (s && s.id)); });
+  if (job) eachTaskList(job, function (list, where) {
+    list.forEach(function (t, index) { if (isObj(t) && t.id && !spots.has(String(t.id))) spots.set(String(t.id), { list: list, index: index, where: where }); });
   });
   return spots;
 }
 function followMovedTasks(base: Obj, mine: Obj, theirs: Obj, ctx: Ctx): void {
   const m = taskSpots(mine), t = taskSpots(theirs);
+  let bothMoved = false;
   taskSpots(base).forEach(function (spot, id) {
     const a = m.get(id), b = t.get(id);
     if (!a || !b || a.where === b.where) return;
@@ -189,18 +203,99 @@ function followMovedTasks(base: Obj, mine: Obj, theirs: Obj, ctx: Ctx): void {
     a.list[a.index] = merged;
     b.list[b.index] = clone(merged);
     ctx.moved.add(id);
+    if (a.where !== spot.where && b.where !== spot.where) bothMoved = true;
+  });
+  if (bothMoved) takeTheirLayout(base, mine, theirs, ctx);
+}
+
+// Both divided the job up, each in their own way. A task can only be in one
+// place, so what is saved already stands: the tasks both have go where the
+// other person put them, and of the phases made here only what has something
+// of its own in it (dates or notes that were never in the job before) stays.
+function takeTheirLayout(base: Obj, mine: Obj, theirs: Obj, ctx: Ctx): void {
+  const m = taskSpots(mine), t = taskSpots(theirs);
+  const placed = function (list: any): any[] {
+    return (Array.isArray(list) ? list : []).map(function (task: any) {
+      const own = task && m.get(String(task.id));
+      return own ? clone(own.list[own.index]) : clone(task);
+    });
+  };
+  const unit = function (u: any): any {
+    const out = Object.assign({}, u, { tasks: placed(u.tasks) });
+    if (Array.isArray(u.subPhases)) out.subPhases = u.subPhases.map(unit);
+    return out;
+  };
+  const added = function (list: any[]): any[] {
+    return (Array.isArray(list) ? list : []).filter(function (task) { return isObj(task) && !t.has(String(task.id)); });
+  };
+  const hasSomething = function (u: any): boolean {
+    return (u.tasks || []).some(function (x: any) { return x.start || x.finish || x.notes; }) || (u.subPhases || []).some(hasSomething);
+  };
+  const known = function (units: any): Set<string> { return new Set((Array.isArray(units) ? units : []).map(function (u: any) { return String(u && u.id); })); };
+  const extra = function (units: any, before: any, now: any, dropped?: string[]): any[] {
+    const old = known(before), there = known(now), out: any[] = [];
+    (Array.isArray(units) ? units : []).forEach(function (u: any) {
+      if (!u || there.has(String(u.id)) || old.has(String(u.id))) return;
+      const left = Object.assign({}, u, { tasks: added(u.tasks) });
+      if (Array.isArray(u.subPhases)) left.subPhases = u.subPhases.map(function (s: any) { return Object.assign({}, s, { tasks: added(s.tasks) }); }).filter(hasSomething);
+      if (hasSomething(left)) out.push(left);
+      else if (dropped) dropped.push(String(u.id));
+    });
+    return out;
+  };
+  const basePhases = new Map<string, any>((base.phases || []).map(function (p: any) { return [String(p.id), p]; }));
+  const minePhases = new Map<string, any>((mine.phases || []).map(function (p: any) { return [String(p.id), p]; }));
+  ctx.lost.push({ path: ['phases'], mine: mine.phases, theirs: theirs.phases });
+  const phases = (theirs.phases || []).map(function (p: any) {
+    const out = unit(p), own = minePhases.get(String(p.id));
+    if (own) {
+      const more = extra(own.subPhases, (basePhases.get(String(p.id)) || {}).subPhases, p.subPhases);
+      if (more.length) out.subPhases = (out.subPhases || []).concat(more);
+    }
+    return out;
+  }).concat(extra(mine.phases, base.phases, theirs.phases, ctx.droppedPhases));
+  mine.tasks = placed(theirs.tasks);
+  if (phases.length || mine.phases || theirs.phases) mine.phases = phases;
+}
+
+// Nothing above may put one task in a job twice. (A job that already had one
+// twice, on either side, is left as it is.)
+function oneOfEach(merged: Obj, mine: Obj, theirs: Obj): void {
+  const count = function (job: Obj): Map<string, number> {
+    const n = new Map<string, number>();
+    eachTaskList(job, function (list) { list.forEach(function (x) { if (isObj(x) && x.id) n.set(String(x.id), (n.get(String(x.id)) || 0) + 1); }); });
+    return n;
+  };
+  const m = count(mine), t = count(theirs), seen = new Map<string, number>();
+  eachTaskList(merged, function (list) {
+    for (let i = 0; i < list.length; i++) {
+      const id = isObj(list[i]) && list[i].id ? String(list[i].id) : '';
+      if (!id) continue;
+      const n = (seen.get(id) || 0) + 1;
+      if (n > Math.max(m.get(id) || 0, t.get(id) || 0, 1)) list.splice(i--, 1);
+      else seen.set(id, n);
+    }
+  });
+}
+function eachTaskList(job: Obj, fn: (list: any[], where: string) => void): void {
+  if (Array.isArray(job.tasks)) fn(job.tasks, 'job');
+  (Array.isArray(job.phases) ? job.phases : []).forEach(function (p: any) {
+    if (p && Array.isArray(p.tasks)) fn(p.tasks, 'p:' + p.id);
+    (p && Array.isArray(p.subPhases) ? p.subPhases : []).forEach(function (s: any) { if (s && Array.isArray(s.tasks)) fn(s.tasks, 's:' + s.id); });
   });
 }
 
 // base undefined = no known common version (both sides created it).
 export function merge3(kind: MergeKind, base: any, mine: any, theirs: any): MergeResult {
-  const ctx: Ctx = { kind: kind, lost: [], moved: new Set() };
+  const ctx: Ctx = { kind: kind, lost: [], moved: new Set(), droppedPhases: [] };
   let m = mine, t = theirs;
   if (kind === 'jobs' && base) {
     m = clone(mine); t = clone(theirs);
     followMovedTasks(base, m, t, ctx);
   }
-  return { merged: clone(mergeValue(base, m, t, [], ctx)), lost: ctx.lost };
+  const merged = clone(mergeValue(base, m, t, [], ctx));
+  if (kind === 'jobs' && isObj(merged) && isObj(mine) && isObj(theirs)) oneOfEach(merged, mine, theirs);
+  return { merged: merged, lost: ctx.lost, droppedPhases: ctx.droppedPhases };
 }
 
 // Makes `target` equal to `next` while keeping its objects: a drag or an
@@ -250,6 +345,36 @@ export function settleUnanswered(base: any, sent: any, theirs: any): any {
     return out;
   }
   return base;
+}
+
+// Makes to `target` the same change that turned `before` into `after`,
+// wherever `target` still had what `before` had.
+export function applyChange(before: any, after: any, target: any): any {
+  if (same(before, after)) return target;
+  if (same(before, target)) return clone(after);
+  if (isObj(after) && isObj(target)) {
+    const b = isObj(before) ? before : {};
+    const out: Obj = Object.assign({}, target);
+    new Set(Object.keys(b).concat(Object.keys(after))).forEach(function (k) {
+      if (isUnsafeKey(k)) return;
+      const v = applyChange(b[k], after[k], target[k]);
+      if (v === undefined) delete out[k]; else out[k] = v;
+    });
+    return out;
+  }
+  if (Array.isArray(after) && Array.isArray(target)) {
+    const [b, a, t] = matchEntries([Array.isArray(before) ? before : [], after, target]);
+    const out = new Map<string, any>();
+    t.forEach(function (el, name) {
+      if (b.has(name) && !a.has(name)) { if (!same(el, b.get(name))) out.set(name, el); return; }
+      out.set(name, b.has(name) ? applyChange(b.get(name), a.get(name), el) : el);
+    });
+    a.forEach(function (el, name) { if (!b.has(name) && !t.has(name)) out.set(name, clone(el)); });
+    const order = [...a.keys()].filter(function (name) { return out.has(name); });
+    out.forEach(function (_el, name) { if (!a.has(name)) order.push(name); });
+    return order.map(function (name) { return out.get(name); });
+  }
+  return target;
 }
 
 // Every place where two versions of an item differ, in the same shape as

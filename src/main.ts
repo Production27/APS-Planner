@@ -122,9 +122,9 @@ import {
 } from './sync/connection';
 import {
   queueSharedSync, flushPendingRoomPush, flushPendingSync, logout, sendRoomMessage, armStuckWriteWatch,
-  clearPendingWrite, hasPendingWriteForProject, pushProjectToShared, removeProjectFromShared,
-  pruneStrayEmptyProjects, deleteFromSharedMap, deleteJobFromShared, deleteCardFromShared,
-  deleteCalendarEventFromShared, recordTombstone, pushFieldToShared, pushBoardColumnsToShared,
+  clearPendingWrite, hasPendingWriteForProject, pushProjectToShared,
+  deleteFromSharedMap, deleteJobFromShared, deleteCardFromShared,
+  deleteCalendarEventFromShared, deletePhaseFromShared, pushFieldToShared, pushBoardColumnsToShared,
   pushFieldOptionsToShared, pushWorkflowItemsToShared, pushHeaderToShared, logActivity, pushRoomState,
   pendingWrites,
 } from './sync/outbound';
@@ -688,13 +688,11 @@ declare global {
     clearPendingWrite: typeof clearPendingWrite;
     hasPendingWriteForProject: typeof hasPendingWriteForProject;
     pushProjectToShared: typeof pushProjectToShared;
-    removeProjectFromShared: typeof removeProjectFromShared;
-    pruneStrayEmptyProjects: typeof pruneStrayEmptyProjects;
     deleteFromSharedMap: typeof deleteFromSharedMap;
     deleteJobFromShared: typeof deleteJobFromShared;
     deleteCardFromShared: typeof deleteCardFromShared;
     deleteCalendarEventFromShared: typeof deleteCalendarEventFromShared;
-    recordTombstone: typeof recordTombstone;
+    deletePhaseFromShared: typeof deletePhaseFromShared;
     pushFieldToShared: typeof pushFieldToShared;
     pushBoardColumnsToShared: typeof pushBoardColumnsToShared;
     pushFieldOptionsToShared: typeof pushFieldOptionsToShared;
@@ -1260,13 +1258,11 @@ window.armStuckWriteWatch = armStuckWriteWatch;
 window.clearPendingWrite = clearPendingWrite;
 window.hasPendingWriteForProject = hasPendingWriteForProject;
 window.pushProjectToShared = pushProjectToShared;
-window.removeProjectFromShared = removeProjectFromShared;
-window.pruneStrayEmptyProjects = pruneStrayEmptyProjects;
 window.deleteFromSharedMap = deleteFromSharedMap;
 window.deleteJobFromShared = deleteJobFromShared;
 window.deleteCardFromShared = deleteCardFromShared;
 window.deleteCalendarEventFromShared = deleteCalendarEventFromShared;
-window.recordTombstone = recordTombstone;
+window.deletePhaseFromShared = deletePhaseFromShared;
 window.pushFieldToShared = pushFieldToShared;
 window.pushBoardColumnsToShared = pushBoardColumnsToShared;
 window.pushFieldOptionsToShared = pushFieldOptionsToShared;

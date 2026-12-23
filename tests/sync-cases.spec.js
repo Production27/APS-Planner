@@ -220,7 +220,7 @@ async function addProject(id, name) {
   await room.send({ type: 'upsertProjectBatch', projectId: id, msgId: 'p-' + id, create: true, name, header: { title: name }, base: { jobs: {}, boardCards: {}, calendarEvents: {} }, jobs: [], boardCards: [], calendarEvents: [] });
 }
 
-test('the repair of a card whose job never arrived is sent for its own project after a switch', async ({ browser }) => {
+test('the repair of a card whose job never arrived stays in its own project after a switch, and is sent once someone edits that job', async ({ browser }) => {
   await start();
   await addProject('project-two', 'Second Co');
   const alice = await room.join(browser, { username: 'alice' });
@@ -228,7 +228,14 @@ test('the repair of a card whose job never arrived is sent for its own project a
   await room.send({ type: 'upsertProjectBatch', projectId: PROJECT, msgId: 'orphan', base: { jobs: {}, boardCards: {}, calendarEvents: {} }, jobs: [], boardCards: [{ id: 'card-x', jobId: 'job-x', phaseId: null, title: 'Lost job', color: '#1e88e5', column: 'design', customFields: {}, checklists: {}, attachments: [] }], calendarEvents: [] });
   await expect.poll(() => alice.page.evaluate(() => boardCards.some((c) => c.id === 'card-x'))).toBe(true);
   await alice.page.evaluate(() => switchProject('project-two'));
-  await expect.poll(async () => !!(await room.project(PROJECT)).jobs['job-x'], { timeout: 12000 }).toBe(true);
+  await expect.poll(() => alice.page.evaluate((id) => projects[id].jobs.some((j) => j.id === 'job-x'), PROJECT), { timeout: 12000 }).toBe(true);
+  await alice.page.waitForTimeout(600);
+  // Nobody edited anything, so nothing was sent.
+  expect((await room.project(PROJECT)).jobs['job-x']).toBeUndefined();
+  expect(alice.batches()).toEqual([]);
+  await alice.page.evaluate((id) => switchProject(id), PROJECT);
+  await setJob(alice.page, 'job-x', { notes: 'Found it' });
+  await expect.poll(async () => ((await room.project(PROJECT)).jobs['job-x'] || {}).notes, { timeout: 12000 }).toBe('Found it');
   expect(Object.keys((await room.project('project-two')).jobs)).toEqual([]);
 });
 
@@ -238,8 +245,11 @@ test('the open project removed by someone else: forms close, nothing lands in th
   const alice = await room.join(browser, { username: 'alice' });
   await alice.page.evaluate((id) => { switchProject(id); editJob('job1'); }, PROJECT);
   await alice.page.locator('#f_job').fill('Half-typed name');
-  await room.send({ type: 'removeProject', projectId: PROJECT, msgId: 'rm' });
-  await expect(alice.page.locator('.sync-notice')).toContainText('The project “Test Co” was removed. You are now in “Second Co”.');
+  // The server refuses to remove a project with jobs in it, so it goes the one
+  // way left: a backup without it is restored.
+  expect((await room.send({ type: 'removeProject', projectId: PROJECT, msgId: 'rm' }))[0].type).toBe('error');
+  await room.restoreBackup({ 'project-two': await room.project('project-two') });
+  await expect(alice.page.locator('.sync-notice', { hasText: 'was removed' })).toContainText('The project “Test Co” was removed. You are now in “Second Co”.');
   expect(await alice.page.evaluate(() => ({ active: activeProjectId, editing: editingJobId, jobs: jobs.length }))).toEqual({ active: 'project-two', editing: null, jobs: 0 });
   await alice.page.waitForTimeout(600);
   await alice.live();

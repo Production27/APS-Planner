@@ -98,7 +98,8 @@ test('4. an edit made on an old cached copy sends only that job', async ({ brows
   const alice = await room.join(browser, { username: 'alice' });
   await alice.page.waitForTimeout(600);   // the local copy is written after a moment
   await alice.closeTab();
-  await room.send({ type: 'upsertProjectBatch', projectId: PROJECT, msgId: 'x1', base: { jobs: { job2: (await storedJob('job2')).updatedAt }, boardCards: {}, calendarEvents: {} }, jobs: [Object.assign(await storedJob('job2'), { name: 'Lake House, phase 2' })], boardCards: [], calendarEvents: [] });
+  const card2 = (await room.project(PROJECT)).boardCards['card-job2'];
+  await room.send({ type: 'upsertProjectBatch', projectId: PROJECT, msgId: 'x1', base: { jobs: { job2: (await storedJob('job2')).updatedAt }, boardCards: { 'card-job2': card2.updatedAt }, calendarEvents: {} }, jobs: [Object.assign(await storedJob('job2'), { name: 'Lake House, phase 2' })], boardCards: [Object.assign(card2, { title: 'Lake House, phase 2' })], calendarEvents: [] });
   alice.online = false;
   alice.sent = [];
   await alice.open({ waitForLive: false });

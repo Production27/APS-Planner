@@ -39,6 +39,7 @@ import { findJob, findTask } from '../core/models';
 import { openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownLabelText, onPanelResize, isPanelActive } from '../utils/ui';
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
+import { newFieldEdits, applyFieldEdits } from '../utils/autosave';
 import { whenUserRosterLoads } from '../app/user-roster';
 import { renderCalBarsInto, type CalBarProps, type CalBarContent, type CalBarSegmentBlock } from './calendar-bar';
 import { renderWeekHourLabelsInto, renderWeekHourColsInto, type HourLabel, type WeekHourColumn, type WeekTimedEvent } from './calendar-hourgrid';
@@ -360,7 +361,50 @@ function openEditCalendarEvent(eventId: string, sourceDate?: string): void {
   toggleRepeatUntilField();
   (document.getElementById('ce_visibility') as HTMLSelectElement).value = evt.visibility || 'all';
   toggleCalendarEventVisibilityFields(evt.visibleMembers || []);
+  calendarEventOpened = Object.assign(readCalendarEventForm(), { members: (evt.visibleMembers || []).slice() });
   openModal('calendarEventModal');
+}
+
+function readCalendarEventForm() {
+  const value = (id: string) => (document.getElementById(id) as HTMLInputElement).value;
+  return {
+    title: value('ce_title').trim(), start: value('ce_date'), time: value('ce_time'), duration: Math.max(1, parseInt(value('ce_duration'), 10) || 1),
+    repeat: value('ce_repeat'), repeatUntil: value('ce_repeat_until'), color: value('ce_color'), visibility: value('ce_visibility'),
+  };
+}
+// How the window looked when it opened. Saving writes only what was changed
+// in it, onto the event as it is by then: a teammate may have moved it.
+let calendarEventOpened: (ReturnType<typeof readCalendarEventForm> & { members: string[] }) | null = null;
+// Puts the window's changes on the event. False if there are none.
+function applyCalendarEventEdits(evt: CalendarEvent, form: ReturnType<typeof readCalendarEventForm>): boolean {
+  const was = calendarEventOpened;
+  if (!was) return false;
+  const target = evt as any;
+  let changed = false;
+  const set = (key: string, value: unknown) => { target[key] = value; changed = true; };
+  // A date, time and length only mean something together.
+  if (form.start !== was.start || form.time !== was.time || form.duration !== was.duration) {
+    set('start', form.start); set('time', form.time); set('duration', form.duration);
+  }
+  if (form.title !== was.title) set('title', form.title);
+  if (form.repeat !== was.repeat) set('repeat', form.repeat);
+  if (form.repeatUntil !== was.repeatUntil) set('repeatUntil', form.repeatUntil || null);
+  if (form.color !== was.color) set('color', form.color);
+  if (form.visibility !== was.visibility) set('visibility', form.visibility);
+  if (form.visibility !== 'members') {
+    if (form.visibility !== was.visibility) set('visibleMembers', []);
+  } else {
+    // Only names that were ticked or unticked; the list may not have loaded.
+    const edits = newFieldEdits();
+    edits.ticks.visibleMembers = {};
+    document.querySelectorAll('#ce_visibility_members_list input').forEach((el) => {
+      const box = el as HTMLInputElement;
+      if (box.checked !== (was.members.indexOf(box.value) !== -1)) edits.ticks.visibleMembers[box.value] = box.checked;
+    });
+    const next = applyFieldEdits({ visibleMembers: target.visibleMembers || [] }, edits);
+    if (Object.keys(edits.ticks.visibleMembers).length && JSON.stringify(next.visibleMembers) !== JSON.stringify(target.visibleMembers || [])) set('visibleMembers', next.visibleMembers);
+  }
+  return changed;
 }
 
 function closeCalendarEventModal(): void {
@@ -440,49 +484,29 @@ function buildCalendarEventColorPresets(): void {
 }
 
 function saveCalendarEventFromModal(): void {
-  const title = (document.getElementById('ce_title') as HTMLInputElement).value.trim();
+  const form = readCalendarEventForm();
+  const title = form.title;
   if (!title) {
     (document.getElementById('ce_title_hint') as HTMLElement).style.display = 'block';
     return;
   }
-  const date = (document.getElementById('ce_date') as HTMLInputElement).value;
-  if (!date) { showToast('Date is required', 'error'); return; }
-  const time = (document.getElementById('ce_time') as HTMLInputElement).value;
-  const duration = Math.max(1, parseInt((document.getElementById('ce_duration') as HTMLInputElement).value, 10) || 1);
-  const repeat = (document.getElementById('ce_repeat') as HTMLSelectElement).value;
-  const repeatUntil = (document.getElementById('ce_repeat_until') as HTMLInputElement).value;
-  const color = (document.getElementById('ce_color') as HTMLInputElement).value;
-  const visibility = (document.getElementById('ce_visibility') as HTMLSelectElement).value;
-  let visibleMembers = visibility === 'members' ? collectCalendarEventVisibilityMembers() : [];
-  // The member list hasn't loaded, so nothing on it was drawn or ticked:
-  // keep who the event was already shared with instead of saving "nobody".
-  if (visibility === 'members' && !cachedUserRoster) {
-    const stored = editingCalendarEventId ? calendarEvents.find((e) => e.id === editingCalendarEventId) : null;
-    visibleMembers = (stored && stored.visibleMembers) || [];
-  }
+  if (!form.start) { showToast('Date is required', 'error'); return; }
 
   if (editingCalendarEventId) {
     const evt = calendarEvents.find((e) => e.id === editingCalendarEventId);
     if (!evt) return;
-    evt.title = title;
-    evt.start = date;
-    evt.time = time;
-    evt.duration = duration;
-    evt.repeat = repeat;
-    evt.repeatUntil = repeatUntil || null;
-    evt.color = color;
-    evt.visibility = visibility;
-    evt.visibleMembers = visibleMembers;
-    // Backfill only — an event created before this feature (or by someone
-    // else) keeps whoever actually made it; never overwritten by a later
-    // editor just saving other changes.
-    if (!evt.createdBy) evt.createdBy = getStoredUsername();
-    logActivity('updated calendar event "' + title + '"');
+    if (applyCalendarEventEdits(evt, form)) {
+      // Backfill only — an event created before this feature (or by someone
+      // else) keeps whoever actually made it; never overwritten by a later
+      // editor just saving other changes.
+      if (!evt.createdBy) evt.createdBy = getStoredUsername();
+      logActivity('updated calendar event "' + evt.title + '"');
+    }
   } else {
     calendarEvents.push({
-      id: genId(), title: title, start: date, time: time, duration: duration,
-      repeat: repeat, repeatUntil: repeatUntil || null, color: color, exceptions: {},
-      visibility: visibility, visibleMembers: visibleMembers, createdBy: getStoredUsername(),
+      id: genId(), title: title, start: form.start, time: form.time, duration: form.duration,
+      repeat: form.repeat, repeatUntil: form.repeatUntil || null, color: form.color, exceptions: {},
+      visibility: form.visibility, visibleMembers: form.visibility === 'members' ? collectCalendarEventVisibilityMembers() : [], createdBy: getStoredUsername(),
     });
     logActivity('added calendar event "' + title + '"');
   }

@@ -7,8 +7,10 @@
 //   - when someone else's version arrives, the copy is the common ancestor
 //     for the merge (src/sync/merge.ts)
 // Copies are never handed out to be edited: always clone.
+//
+// What the app tidies up by itself (src/sync/tidy.ts) is written into the
+// copy too, so it is never mistaken for an edit.
 import { sameItem, same, clone, differences } from './merge';
-import { visibleChanges } from './notices';
 import { SYNC_KINDS, FIELD_NAMES } from '../../worker/src/sync-wire';
 import type { SyncKind, FieldName } from '../../worker/src/sync-wire';
 
@@ -26,9 +28,12 @@ interface ProjectCopy {
   creating: boolean;                 // made here, not on the server yet
   // What the server refused, so the same content isn't sent over and over.
   refused: Map<ItemKey, any>;
-  lastSaved: Map<ItemKey, any>;      // what this browser itself last got saved
-  // Sent just before the connection dropped; not known whether it arrived.
+  // Sent, and no answer yet (also after the connection dropped: then it isn't
+  // known whether it arrived).
   unanswered: Map<ItemKey | FieldName, any>;
+  tidied: Set<ItemKey>;              // the copy has tidying in it that the server doesn't
+  localOnly: Map<ItemKey, any>;      // made by the tidying: the server doesn't have it at all
+  sendAnyway: Set<ItemKey>;          // tidied or local only, but wanted on the server now
 }
 
 const copies: Record<string, ProjectCopy> = {};
@@ -39,7 +44,7 @@ export function serverCopy(projectId: string): ProjectCopy {
     copies[projectId] = {
       items: { jobs: new Map(), boardCards: new Map(), calendarEvents: new Map() },
       fields: { boardColumns: field(), fieldOptions: field(), header: field(), workflowItems: field() },
-      editedFields: new Set(), creating: false, refused: new Map(), lastSaved: new Map(), unanswered: new Map(),
+      editedFields: new Set(), creating: false, refused: new Map(), unanswered: new Map(), tidied: new Set(), localOnly: new Map(), sendAnyway: new Set(),
     };
   }
   return copies[projectId];
@@ -83,9 +88,48 @@ export function confirmLoadedProjects(): void {
   });
 }
 
-export function isUnsaved(projectId: string, kind: SyncKind, item: any): boolean {
-  return !sameItem(item, serverCopy(projectId).items[kind].get(String(item.id)));
+// The item as it is without anyone's edits; undefined = it is new.
+export function knownItem(projectId: string, kind: SyncKind, id: string | number): any {
+  const copy = serverCopy(projectId);
+  return copy.items[kind].get(String(id)) || copy.localOnly.get(itemKey(kind, id));
 }
+// The server's own word on an item is in: whatever was tidied is out of date.
+export function forgetTidying(projectId: string, kind: SyncKind, id: string | number): void {
+  const copy = serverCopy(projectId), key = itemKey(kind, id);
+  copy.tidied.delete(key); copy.localOnly.delete(key); copy.sendAnyway.delete(key);
+}
+// The server should have what was tidied now: someone changed the Boards, or
+// the job these cards belong to.
+export function sendTidied(projectId: string, jobIds?: Set<string>): void {
+  const copy = serverCopy(projectId);
+  const proj = projects[projectId];
+  if (!proj) return;
+  SYNC_KINDS.forEach(function (kind) {
+    if (jobIds && kind !== 'boardCards') return;
+    (proj[kind] || []).forEach(function (item: any) {
+      if (!item || (jobIds && !jobIds.has(String(item.jobId)))) return;
+      const key = itemKey(kind, item.id);
+      if (copy.tidied.has(key) || copy.localOnly.has(key)) copy.sendAnyway.add(key);
+    });
+  });
+}
+
+// Do two versions differ only in what the app works out by itself? (A card's
+// title and color come from its job, its stage and since when from the dates.)
+const APP_MAKES: Record<SyncKind, string[]> = {
+  jobs: ['order'], calendarEvents: [],
+  boardCards: ['title', 'color', 'jobId', 'phaseId', 'column', 'columnEnteredAt', 'manualColumnUntil'],
+};
+const APP_MAKES_IN_TASKS = ['id', 'name', 'color', 'order', 'columnId'];
+export function sameEdit(kind: SyncKind, a: any, b: any): boolean {
+  return sameItem(a, b) || differences(kind, a, b).every(function (d) {
+    const last = d.path[d.path.length - 1];
+    if (last === 'updatedAt') return true;
+    if (d.path.length === 1) return APP_MAKES[kind].indexOf(last) !== -1;
+    return kind === 'jobs' && d.path.indexOf('tasks') !== -1 && APP_MAKES_IN_TASKS.indexOf(last) !== -1;
+  });
+}
+
 // Everything in the project that still has to be sent.
 export function unsavedItems(projectId: string): { kind: SyncKind; item: any }[] {
   const proj = projects[projectId];
@@ -94,18 +138,28 @@ export function unsavedItems(projectId: string): { kind: SyncKind; item: any }[]
   const copy = serverCopy(projectId);
   SYNC_KINDS.forEach(function (kind) {
     (proj[kind] || []).forEach(function (item: any) {
-      if (!item || item.id === undefined || !isUnsaved(projectId, kind, item)) return;
+      if (!item || item.id === undefined) return;
       const key = itemKey(kind, item.id);
-      const no = copy.refused.get(key), last = copy.lastSaved.get(key);
-      if (no && sameItem(no, item)) return;
-      // Someone else's browser changed what the app here works out by
-      // itself (their clock is a day off, say). Saying it once is enough,
-      // or the two would go back and forth forever.
-      if (last && sameItem(last, item)) {
-        const theirs = copy.items[kind].get(String(item.id));
-        if (theirs && !visibleChanges(projectId, kind, item, differences(kind, item, theirs)).length) return;
-      }
+      if (!copy.sendAnyway.has(key) && sameItem(item, knownItem(projectId, kind, item.id))) return;
+      const no = copy.refused.get(key);
+      if (no && sameEdit(kind, no, item)) return;
       out.push({ kind: kind, item: item });
+    });
+  });
+  return out;
+}
+// The same, plus what is back to how the server had it while another version
+// is still on its way there: that one is not what the person wants any more.
+export function unconfirmedItems(projectId: string): { kind: SyncKind; item: any }[] {
+  const out = unsavedItems(projectId);
+  const copy = serverCopy(projectId);
+  if (!copy.unanswered.size) return out;
+  const listed = new Set(out.map(function (u) { return itemKey(u.kind, u.item.id); }));
+  SYNC_KINDS.forEach(function (kind) {
+    ((projects[projectId] && projects[projectId][kind]) || []).forEach(function (item: any) {
+      if (!item) return;
+      const key = itemKey(kind, item.id), sent = copy.unanswered.get(key);
+      if (sent && !listed.has(key) && !sameItem(sent, item)) out.push({ kind: kind, item: item });
     });
   });
   return out;
@@ -115,7 +169,7 @@ export function unsavedFields(projectId: string): FieldName[] {
   if (!proj) return [];
   const copy = serverCopy(projectId);
   copy.editedFields.forEach(function (field) {
-    if (same(fieldValue(proj, field), copy.fields[field].value)) copy.editedFields.delete(field);
+    if (!copy.unanswered.has(field) && same(fieldValue(proj, field), copy.fields[field].value)) copy.editedFields.delete(field);
   });
   return FIELD_NAMES.filter(function (f) { return copy.editedFields.has(f); });
 }
