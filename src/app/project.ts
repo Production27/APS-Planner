@@ -30,7 +30,7 @@ import { ensureCardIds, ensureJobTasksMatchColumns, ensureJobHasCards, migrateOr
 import { renderActivityLogSidebar } from './activity-log';
 import { DEFAULT_JOBS } from './seed-data';
 import { renderReportsIfActive } from '../views/reports';
-import { readIdbProjects, writeIdbProjects } from './local-store';
+import { readIdbProjects, writeIdbProjects, mayKeepLocally } from './local-store';
 import { commitPendingUndo } from './undo';
 import { ensureProgressLoaded } from './progress';
 import { refreshStagePages, refreshVisibleStage } from './stage-today';
@@ -186,6 +186,7 @@ export function saveProjects(): void {
 let idbUsable: boolean | null = null;
 export function flushProjectsToLocalCache(opts?: { closing?: boolean }): void {
   if (saveProjectsTimer !== null) { clearTimeout(saveProjectsTimer); saveProjectsTimer = null; }
+  if (!mayKeepLocally()) return;
   try { localStorage.setItem(ACTIVE_PROJECT_KEY, activeProjectId as string); } catch (e) { /* see below */ }
   const text = JSON.stringify(projects);
   const savedAt = Date.now();

@@ -64,6 +64,16 @@ class TestRoom {
     });
   }
 
+  // "Delete all company data" (worker/src/compliance.ts), as far as the room goes.
+  deleteEverything() {
+    return this.run(async () => {
+      const step = async (s, body) => { const r = await this.room.fetch(new Request('https://internal/internal/wipe' + s, { method: 'POST', body })); expect(r.status).toBe(200); };
+      await step('?step=close');
+      await step('');
+      await step('?step=open', JSON.stringify({ at: Date.now(), user: 'admin', action: 'Deleted all company data' }));
+    });
+  }
+
   // One message at a time, like a Durable Object.
   run(fn) {
     const next = this.queue.then(fn);
@@ -154,7 +164,7 @@ class TestClient {
     ws.onClose(() => this.disconnect(server));
     room.run(async () => {
       room.sockets.push(server);
-      const who = { username: this.username, displayName: this.username, role: this.role, assignedProjectId: this.assignedProjectId, connId: 'c' + (++connections), proto: 2 };
+      const who = { username: this.username, displayName: this.username, role: this.role, assignedProjectId: this.assignedProjectId, connId: 'c' + (++connections), proto: 2, wiped: Number(new URL(ws.url()).searchParams.get('wiped')) || 0 };
       if (room.room.welcome) await room.room.welcome(server, who);
       else { server.serializeAttachment(who); server.send(JSON.stringify({ type: 'snapshot', projects: (await room.room.loadRoomState()).projects })); }
     });

@@ -8,7 +8,7 @@ import {
 } from './compliance.ts';
 import { AUDIT_PREFIX } from './audit.ts';
 import { blankProject } from './room-state.ts';
-import { hashPasswordPBKDF2 } from './users.ts';
+import { hashPasswordPBKDF2, resolveIdentityFromToken } from './users.ts';
 import { signRoomToken } from './room-token.ts';
 import { ApsRoom } from './room-do.ts';
 import worker from './index.ts';
@@ -132,7 +132,7 @@ test('once due, everything is deleted: project data, audit trail, backups, attac
   assert.equal(env._kv.size, 0, 'accounts, lockout counters and the schedule itself gone');
   assert.equal(env.ACCOUNTS_BUCKET.store.size, 0);
   const left = [...env._state._store];
-  assert.equal(left.length, 1, 'only the final audit entry remains in room storage');
+  assert.deepEqual(left.map(([k]) => k.startsWith(AUDIT_PREFIX) ? 'audit' : k), ['audit', 'wiped-at'], 'only the final audit entry remains in room storage, and when it happened');
   assert.equal(left[0][1].action, 'Deleted all company data');
   assert.equal(left[0][1].user, 'boss');
   assert.equal(ws._closed.code, 4002, 'connected users are disconnected');
@@ -157,6 +157,9 @@ test('a deletion that fails half-way stays scheduled and finishes on the next ru
   assert.deepEqual(wiped.slice(0, 2), ['aps-production-room', 'aps-claude-mail']);
 });
 
+// What an app older than sync version 3 sends, and today's.
+const OLD_BATCH = { type: 'upsertProjectBatch', projectId: 'p1', msgId: 'm1', name: 'Advanced', jobs: [{ id: 'j1', name: 'Smith House', updatedAt: 5 }], boardCards: [], calendarEvents: [] };
+const NEW_BATCH = { ...OLD_BATCH, base: { jobs: { j1: 3 }, boardCards: {}, calendarEvents: {} } };
 const due = () => Date.now() + DELETION_DELAY_MS + 1000;
 const hook = (obj, name, fn) => { const real = obj[name].bind(obj); obj[name] = (...a) => fn(real, ...a); return () => { obj[name] = real; }; };
 
@@ -181,6 +184,11 @@ test('from the start of a deletion until it has finished, nobody gets in and not
       assert.equal((await env._room.fetch(new Request('https://internal/room?token=' + token, { headers: { Upgrade: 'websocket' } }))).status, 503);
       await env._room.webSocketMessage(ws, JSON.stringify({ type: 'upsertJob', projectId: 'p1', job: { id: 'late' } }));
       assert.equal(ws._closed.code, 4002);
+      for (const msg of [OLD_BATCH, NEW_BATCH, { ...NEW_BATCH, create: true }]) {
+        const late = makeFakeWs({ username: 'boss', role: 'admin', proto: 2 });
+        await env._room.webSocketMessage(late, JSON.stringify(msg));
+        assert.deepEqual([late._closed.code, late._sent], [4002, []], 'no answer, so nobody takes it for saved');
+      }
       let refused = '';
       await worker.email({ setReject: (m) => { refused = m; } }, env, ctx);
       assert.ok(refused);
@@ -190,7 +198,7 @@ test('from the start of a deletion until it has finished, nobody gets in and not
   assert.equal(await runDueDeletion(env, due()), true);
   unhook();
   assert.ok(tried);
-  assert.equal(env._state._store.size, 1, 'only the final audit entry');
+  assert.equal(env._state._store.size, 2, 'only the final audit entry and when it happened');
   // Open again for whoever starts over.
   assert.equal((await env._room.fetch(new Request('https://internal/internal/export'))).status, 200);
 });
@@ -243,4 +251,59 @@ test('the scheduled job runs a due deletion instead of that run\'s backup, and b
   try { await worker.scheduled({}, env, { waitUntil() {} }); } finally { Date.now = realNow; }
   assert.equal(env._backupsRun, 1, 'no backup written on the deletion run');
   assert.equal(env._kv.size, 0);
+});
+
+test('after a deletion, nothing an app held from before it can fill the room again; an app that started clean can', async () => {
+  const env = await makeEnv();
+  await schedule(env);
+  assert.equal(await runDueDeletion(env, due()), true);
+  const room = new ApsRoom(env._state, env); // restarted since
+  const send = async (wiped, msg, r = room) => {
+    const ws = makeFakeWs({ username: 'boss', displayName: 'boss', role: 'admin', assignedProjectId: null, proto: 2, wiped });
+    await r.webSocketMessage(ws, JSON.stringify(msg));
+    return ws._sent.find((m) => m.type !== 'presence' && m.type !== 'delta') || null;
+  };
+  const wipedAt = env._state._store.get('wiped-at');
+  const old = [OLD_BATCH, NEW_BATCH, { ...NEW_BATCH, create: true }, { type: 'upsertJob', projectId: 'p1', msgId: 'm2', job: { id: 'j1', name: 'Smith House' } },
+    { type: 'setHeader', projectId: 'p1', msgId: 'm3', value: { title: 'Advanced' }, baseFieldRevision: 0 }, { type: 'renameProject', projectId: 'p1', msgId: 'm4', name: 'Advanced' },
+    { type: 'logActivity', projectId: 'p1', msgId: 'm5', who: 'boss', what: 'x', when: 1 }];
+  for (const wiped of [undefined, 0, wipedAt - 1]) for (const msg of old) {
+    const answer = await send(wiped, msg);
+    assert.equal(answer && answer.type, 'error', msg.type);
+    assert.equal(answer.msgId, msg.msgId);
+    assert.match(answer.message, /deleted.*Reload/);
+  }
+  assert.deepEqual(Object.keys((await room.loadRoomState()).projects), []);
+  // Every app is told, so it can start clean.
+  const joined = makeFakeWs({});
+  await room.welcome(joined, { username: 'boss', displayName: 'boss', role: 'admin', assignedProjectId: null, view: null, projectId: null });
+  assert.equal(joined._sent[0].wiped, wipedAt);
+  assert.equal((await send(wipedAt, { ...NEW_BATCH, base: { jobs: {}, boardCards: {}, calendarEvents: {} }, create: true })).type, 'ack');
+  assert.deepEqual(Object.keys((await room.loadRoomState()).projects), ['p1']);
+});
+
+test('a room that was never emptied says nothing about it and takes changes from every app', async () => {
+  const env = await makeEnv();
+  await schedule(env);
+  const unhook = hook(env.USERS_KV, 'put', async (real, k, v) => { await real(k, v); if (k === DELETION_KV_KEY) env._kv.delete(k); });
+  assert.equal(await runDueDeletion(env, due()), false, 'cancelled as it starts');
+  unhook();
+  const ws = makeFakeWs({});
+  await env._room.welcome(ws, { username: 'boss', displayName: 'boss', role: 'admin', assignedProjectId: null, view: null, projectId: null });
+  assert.equal('wiped' in ws._sent[0], false);
+  await env._room.webSocketMessage(ws, JSON.stringify({ ...OLD_BATCH, jobs: [{ id: 'j9', name: 'New', updatedAt: 5 }] }));
+  assert.ok(ws._sent.some((m) => m.type === 'ack'));
+});
+
+test('a sign-in from before the deletion does not count for an account made again under the same name', async () => {
+  const env = await makeEnv();
+  await schedule(env);
+  env._room.env = env;
+  const before = await tokenFor('boss', 'admin');
+  assert.equal(await runDueDeletion(env, due()), true);
+  await new Promise((r) => setTimeout(r, 5));
+  env._kv.set('user:boss', JSON.stringify({ ...await user('boss', 'admin', 'new-password'), createdAt: Date.now() }));
+  assert.equal(await resolveIdentityFromToken(env, before), null);
+  assert.equal((await env._room.fetch(new Request('https://internal/room?token=' + before, { headers: { Upgrade: 'websocket' } }))).status, 401);
+  assert.equal((await resolveIdentityFromToken(env, await tokenFor('boss', 'admin'))).username, 'boss');
 });

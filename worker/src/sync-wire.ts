@@ -115,6 +115,7 @@ export interface WireProjectDelta extends WireProject {
   projectRemoved?: boolean;
 }
 export interface SnapshotMessage { type: 'snapshot'; sync?: number; restore?: number; // 0 = never restored
+  wiped?: number; // when all company data was last deleted; the app sends it back as "wiped" when it connects
   projects: Record<string, WireProject> }
 export interface DeltaMessage { type: 'delta'; projects: Record<string, WireProjectDelta> }
 export interface PresenceMessage { type: 'presence'; users: unknown[] }

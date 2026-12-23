@@ -156,6 +156,11 @@ export async function resolveIdentity(env: Env, username: string, password: stri
   return { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: user.assignedProjectId || null };
 }
 
+// Nothing signed in before this counts.
+export function sessionsValidFrom(user: UserRecord): number {
+  return Math.max(...[user.tokensValidAfter, user.createdAt].map((t) => (typeof t === "number" ? t : 0)));
+}
+
 // Resolves identity from a signed room token (see signRoomToken/
 // verifyRoomToken in room-token.ts) instead of re-verifying a password
 // against KV. Returns the same shape as resolveIdentity() so every
@@ -165,7 +170,8 @@ export async function resolveIdentity(env: Env, username: string, password: stri
 // it's also checked against the account as it is NOW. A removed account
 // is refused, a changed role or project applies immediately, and a token
 // issued before the account's last password reset (tokensValidAfter) is
-// refused, so a reset signs out every existing session. Tokens from
+// refused, so a reset signs out every existing session. So is one from
+// before the account was made: that was someone else's, removed since. Tokens from
 // before iat existed are dated from their expiry. The account is read
 // through accounts.ts, since KV can be behind; `lookup` is for the room
 // object, which reads it there directly.
@@ -178,7 +184,7 @@ export async function resolveUser(env: Env, token: string | null | undefined, lo
   const user = await lookup(payload.username as string);
   if (!user) return null;
   const issuedAt = typeof payload.iat === "number" ? payload.iat : payload.exp - DEFAULT_TOKEN_TTL_MS;
-  if (typeof user.tokensValidAfter === "number" && issuedAt < user.tokensValidAfter) return null;
+  if (issuedAt < sessionsValidFrom(user)) return null;
   return user;
 }
 export async function resolveIdentityFromToken(env: Env, token: string | null | undefined, lookup?: (username: string) => Promise<UserRecord | null>): Promise<Identity | null> {

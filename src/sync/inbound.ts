@@ -22,6 +22,7 @@ import { adoptWaiting, isNewRestore } from './outbox';
 import { merge3, clone, same, sameItem, patchInPlace, settleUnanswered, differences } from './merge';
 import { tellLost, visibleChanges, itemName, notify } from './notices';
 import { heldDelete, heldDeleteIds } from '../app/undo';
+import { startCleanAfterWipe } from '../app/local-store';
 import { SYNC_KINDS, FIELD_NAMES } from '../../worker/src/sync-wire';
 import type { SyncKind, FieldName, WireProject, WireProjectDelta, AckMessage, ErrorMessage, ItemResult } from '../../worker/src/sync-wire';
 import { renderGantt, isGanttReorderAnimating, GANTT_REORDER_MS } from '../views/gantt';
@@ -61,6 +62,8 @@ function handleRoomMessage(msg: any): void {
   if (!msg || typeof msg.type !== 'string') return;
   switch (msg.type) {
     case 'snapshot': {
+      // Everything here is from before all company data was deleted: merge and send nothing.
+      if (startCleanAfterWipe(msg.wiped)) { if (roomSocket) roomSocket.close(); return; }
       const isFirst = !roomEverConnected;
       roomEverConnected = true;
       if (isNewRestore(msg.restore)) { alignActiveProject(); setAsideUnsaved(); }

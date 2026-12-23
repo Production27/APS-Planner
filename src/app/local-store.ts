@@ -71,3 +71,50 @@ export async function writeIdbProjects(copy: LocalCopy): Promise<boolean> {
     }
   });
 }
+
+// ---- After "Delete all company data" ----
+// The server says when everything was last deleted (sync-wire.ts,
+// SnapshotMessage.wiped). A page that was loaded before that still holds the
+// old jobs: it saves nothing more, empties what this browser kept, and loads
+// again. Until then the server takes no changes from it, because it tells the
+// server on every connect which deletion it was loaded after.
+const WIPED_KEY = 'aps-planner:wiped';
+const KEPT = ['gantt_session_token_v1', 'gantt_username_v1', 'gantt_display_name_v1', 'gantt_dark_mode_v1'];
+function storedWipe(): number {
+  try { return Number(localStorage.getItem(WIPED_KEY)) || 0; } catch (e) { return 0; }
+}
+export const loadedAfterWipe = storedWipe();
+let startingClean = false;
+// False once this page's data is from before a deletion, also when another tab found out first.
+export function mayKeepLocally(): boolean {
+  return !startingClean && storedWipe() === loadedAfterWipe;
+}
+async function emptyLocal(): Promise<void> {
+  const kept = KEPT.map(function (k) { return localStorage.getItem(k); });
+  localStorage.clear();
+  kept.forEach(function (v, i) { if (v !== null) localStorage.setItem(KEPT[i], v); });
+  const db = await openDb();
+  if (!db) return;
+  await new Promise<void>(function (resolve) {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).clear();
+    tx.oncomplete = tx.onerror = tx.onabort = function () { resolve(); };
+  });
+}
+// True if this page has to start clean; it reloads by itself.
+export function startCleanAfterWipe(wiped: unknown): boolean {
+  if (startingClean) return true;
+  if (typeof wiped !== 'number' || !wiped || wiped === loadedAfterWipe) return false;
+  startingClean = true;
+  (async function () {
+    try {
+      await emptyLocal();
+      localStorage.setItem(WIPED_KEY, String(wiped));
+      // Again: another tab may have saved its copy in between.
+      await emptyLocal();
+      localStorage.setItem(WIPED_KEY, String(wiped));
+      window.location.reload();
+    } catch (e) { console.error('This browser could not be emptied after all company data was deleted', e); }
+  })();
+  return true;
+}
