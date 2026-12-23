@@ -41,6 +41,7 @@ async function open(page, data, tab, role = 'admin', reply = () => ({})) {
     socket = ws;
     ws.send(JSON.stringify({ type: 'snapshot', projects: { p1: data } }));
     ws.onMessage(raw => {
+      if (raw === 'ping') { ws.send('pong'); return; }
       const msg = JSON.parse(raw);
       sent.push(msg);
       if (msg.msgId) ws.send(JSON.stringify({ type: 'ack', msgId: msg.msgId }));

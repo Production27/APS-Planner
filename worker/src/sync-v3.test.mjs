@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApsRoom } from './room-do.ts';
-import { applyMessage, handleUpsertJob } from './room-state.ts';
+import { applyMessage, handleUpsertJob, restoredState } from './room-state.ts';
 import { makeFakeState, makeFakeWs } from './test-fakes.mjs';
 
 const admin = { username: 'a', displayName: 'Ann', role: 'admin', assignedProjectId: null };
@@ -151,4 +151,46 @@ test('a precondition on the card is checked as well as the one on the job', asyn
   const edit = (expect) => r.commitAsUser([{ type: 'upsertCard', projectId: 'p1', card: { id: 'c1', jobId: 'j1', due: 'x', updatedAt: Date.now() }, expect }], admin, { expect: true });
   assert.equal((await edit({ projectId: 'p1', jobId: 'j1', updatedAt: 100, cardId: 'c1', cardUpdatedAt: 49 })).rejected.reason, 'stale');
   assert.equal((await edit({ projectId: 'p1', jobId: 'j1', updatedAt: 100, cardId: 'c1', cardUpdatedAt: 50 })).ok, true);
+});
+
+// ── Restoring a backup ──
+
+test('restore: everything put back outranks every copy an app may still hold, by version and by timestamp', () => {
+  const future = Date.now() + 5e8;
+  const now = room({ jobs: { j1: { id: 'j1', name: 'Wrecked', updatedAt: future }, added: { id: 'added', name: 'Added later', updatedAt: 200 } }, deletedIds: { back: Date.now() } });
+  const backup = { projects: { p1: project({ jobs: { j1: { id: 'j1', name: 'Good', comments: [], updatedAt: 90 }, back: { id: 'back', name: 'Deleted later', updatedAt: 80 } }, fieldRevisions: { boardColumns: 1, fieldOptions: 0, header: 0, workflowItems: 0 } }) } };
+  const state = restoredState(now, backup);
+  const p = state.projects.p1;
+  assert.ok(state.restoredAt > 0);
+  assert.equal(p.jobs.j1.updatedAt, future + 1);
+  assert.equal(p.fieldRevisions.boardColumns, 3);
+  assert.deepEqual(Object.keys(p.deletedIds), ['added']);
+  assert.equal(backup.projects.p1.jobs.j1.updatedAt, 90, 'the backup itself is not changed');
+  // An older app pushes back what it had: edited job, unedited job, a job added after the backup.
+  const pushed = applyMessage(state, { type: 'upsertProjectBatch', projectId: 'p1', msgId: 'o', jobs: [{ id: 'j1', name: 'Wrecked', updatedAt: Date.now() }, { id: 'added', name: 'Added later', updatedAt: Date.now() }], boardCards: [], calendarEvents: [] }, admin);
+  assert.deepEqual(Object.values(pushed.state.projects.p1.jobs).map((j) => j.name), ['Good', 'Deleted later']);
+  // A new one with the version it knew.
+  const known = applyMessage(state, batch([{ id: 'j1', name: 'Wrecked again' }], { j1: future }), admin);
+  assert.equal(one(known).status, 'conflict');
+  assert.equal(one(known).item.name, 'Good');
+  assert.equal(applyMessage(state, { type: 'setBoardColumns', projectId: 'p1', msgId: 'f', value: [], baseFieldRevision: 2, exact: true }, admin).changed, false);
+  // Restoring the safety copy afterwards undoes it all again.
+  const undone = restoredState(state, now);
+  assert.deepEqual(Object.keys(undone.projects.p1.jobs), ['j1', 'added']);
+  assert.deepEqual(Object.keys(undone.projects.p1.deletedIds), ['back']);
+  assert.ok(undone.restoredAt > state.restoredAt);
+});
+
+test('restore: the mark survives a server restart and is in every snapshot', async () => {
+  const state = makeFakeState();
+  const first = new ApsRoom(state, {});
+  const put = (r, name) => r.fetch(new Request('https://internal/internal/import', { method: 'POST', body: JSON.stringify({ projects: { p1: project({ header: { title: name } }) } }) }));
+  await put(first, 'one');
+  await put(first, 'two');
+  const again = new ApsRoom(state, {});
+  const ws = makeFakeWs({});
+  await again.welcome(ws, admin);
+  const snapshot = ws._sent.find((m) => m.type === 'snapshot');
+  assert.ok(snapshot.restore > 0);
+  assert.equal(snapshot.restore, (await first.loadRoomState()).restoredAt);
 });

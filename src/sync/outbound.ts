@@ -20,9 +20,10 @@ import { USERNAME_KEY, DISPLAY_NAME_KEY, getStoredDisplayName, setStoredSessionT
 import { renderActivityLogSidebar } from '../app/activity-log';
 import { hasMinTier } from '../auth/permissions';
 import { alignActiveProject } from '../app/project';
-import { clone, same } from './merge';
-import { serverCopy, unsavedItems, unsavedFields, copyVersion, fieldValue, startCreating, itemKey } from './server-copy';
-import { openOutbox, saveUnsent } from './outbox';
+import { clone, same, patchInPlace } from './merge';
+import { serverCopy, unsavedItems, unsavedFields, copyVersion, fieldValue, setFieldValue, startCreating, itemKey } from './server-copy';
+import { openOutbox, saveUnsent, setAsideWaiting } from './outbox';
+import { tellSetAside } from './notices';
 import { genId } from '../utils/id';
 import type { SyncKind, FieldName, SaveItemsMessage, SetFieldMessage } from '../../worker/src/sync-wire';
 
@@ -301,6 +302,36 @@ export function savedFine(projectId: string): void {
   if (r && !r.timer) retries.delete(projectId);
 }
 export function isRetrying(): boolean { return retries.size > 0; }
+
+// A backup was restored: what was changed here before that and isn't saved
+// yet goes back to what the server had, so the snapshot replaces it, and the
+// person is told. Items and projects that are new stay and are sent.
+export function setAsideUnsaved(): void {
+  const items: { projectId: string; kind: SyncKind; mine: any; base: any }[] = [];
+  let other = false;
+  Object.keys(projects).forEach(function (projectId) {
+    const copy = serverCopy(projectId);
+    if (copy.creating) return;
+    unsavedItems(projectId).forEach(function (u) {
+      const base = copy.items[u.kind].get(String(u.item.id));
+      if (!base) return;
+      items.push({ projectId: projectId, kind: u.kind, mine: clone(u.item), base: base });
+      patchInPlace(u.item, base);
+    });
+    unsavedFields(projectId).forEach(function (f) { other = true; setFieldValue(projects[projectId], f, copy.fields[f].value); });
+    copy.editedFields.clear();
+    copy.unanswered.clear();
+  });
+  pendingWrites.forEach(function (entry, id) {
+    // Already sent: it reached the server before the restore, or is
+    // answered like any other.
+    if (entry.sentAt > 0 || serverCopy(entry.msg.projectId as string).creating) return;
+    if (entry.msg.type !== 'logActivity') other = true;
+    pendingWrites.delete(id);
+  });
+  tellSetAside(items, other);
+  setAsideWaiting();
+}
 
 // A project that no longer exists has nothing left to send.
 export function dropProjectWrites(projectId: string): void {

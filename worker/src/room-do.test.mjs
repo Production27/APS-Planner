@@ -180,7 +180,8 @@ test('fetch /internal/export then /internal/import round-trips the room state', 
   }));
   const importBody = await importRes.json();
   assert.equal(importBody.success, true);
-  assert.deepEqual(room.roomState, { projects: { p2: { name: 'Imported' } } });
+  assert.deepEqual(room.roomState.projects, { p2: { name: 'Imported' } });
+  assert.ok(room.roomState.restoredAt > 0, 'open apps are told a restore happened');
 });
 
 test('fetch /internal/import returns 500 and rolls back roomState when storage.put() fails', async () => {

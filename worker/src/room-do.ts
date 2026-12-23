@@ -6,7 +6,7 @@ import { tierAtLeast } from './tiers.ts';
 import {
   emptyRoomState, MESSAGE_TIER_REQUIREMENTS,
   filterRoomStateForAttachment, filterUpsertProjectBatchByTier, applyMessage,
-  computeRoomDelta, filterRoomDeltaForAttachment
+  computeRoomDelta, filterRoomDeltaForAttachment, restoredState
 } from './room-state.ts';
 import { readItemizedRoom, writeFullRoom, writeRoomChange, migrateLegacyRoom, LEGACY_KEY } from './room-storage.ts';
 import type { KvStorage } from './room-storage.ts';
@@ -88,7 +88,7 @@ function snapshotPayload(state: RoomState, attachment: Attachment | null): strin
   const scoped = filterRoomStateForAttachment(state, attachment);
   const projects: RoomState['projects'] = {};
   Object.keys(scoped.projects).forEach((pid) => { projects[pid] = Object.assign({}, scoped.projects[pid], { recentMsgIds: undefined }); });
-  return JSON.stringify({ type: 'snapshot', sync: SYNC_VERSION, projects });
+  return JSON.stringify({ type: 'snapshot', sync: SYNC_VERSION, restore: state.restoredAt || 0, projects });
 }
 function deltaPayload(delta: RoomDelta, attachment: Attachment | null): string | null {
   const scoped = filterRoomDeltaForAttachment(delta, attachment);
@@ -347,9 +347,9 @@ export class ApsRoom {
         return new Response(JSON.stringify({ error: 'expected { projects: {...} }' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       const previousState = await this.loadRoomState();
-      this.roomState = imported;
+      this.roomState = restoredState(previousState, imported);
       try {
-        await this.persist(previousState);
+        await this.persist(null);
       } catch (e) {
         this.roomState = previousState;
         console.error('Failed to persist imported room state:', e);

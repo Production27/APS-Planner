@@ -206,7 +206,7 @@ export function checkConnection(): void {
 function watchConnection(): void {
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkConnection(); });
   window.addEventListener('online', checkConnection);
-  window.addEventListener('pageshow', checkConnection);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) checkConnection(); });
   setInterval(function () {
     // A tick much later than planned: the computer was asleep.
     const slept = Date.now() - lastTick > 3000 + TICK_MS;

@@ -11,7 +11,7 @@
 // up while that same person is signed in; anyone else leaves it alone.
 import { merge3, clone, sameItem, same, settleUnanswered } from './merge';
 import { serverCopy, unsavedItems, unsavedFields, fieldValue, setFieldValue, itemKey, startCreating } from './server-copy';
-import { tellLost } from './notices';
+import { tellLost, tellSetAside } from './notices';
 import { getStoredSessionToken, getStoredUsername, decodeSessionTokenPayload } from '../auth/session';
 import { PROJECTS_KEY } from '../app/project';
 import { genId } from '../utils/id';
@@ -21,7 +21,7 @@ const PREFIX = 'aps-planner:unsent:';
 
 interface UnsentItem { p: string; k: SyncKind; mine: any; base: any; sent?: any }
 interface UnsentField { p: string; f: FieldName; mine: any; base: any; rev: number; sent?: any }
-interface Unsent { user: string; items: UnsentItem[]; fields: UnsentField[]; ops: Record<string, unknown>[]; creating: string[] }
+interface Unsent { user: string; items: UnsentItem[]; fields: UnsentField[]; ops: Record<string, unknown>[]; creating: string[]; restore?: number | null }
 
 export function signedInUser(): string {
   const payload = decodeSessionTokenPayload(getStoredSessionToken());
@@ -34,6 +34,29 @@ const tabId = genId();
 // Changes picked up for a project this browser hasn't loaded yet.
 let waiting: { items: UnsentItem[]; fields: UnsentField[] } = { items: [], fields: [] };
 
+// ---- Backups ----
+// Which restore of a backup this browser last knew about (sync-wire.ts,
+// SnapshotMessage.restore); null = never told. Changes made before a newer
+// one are not sent: they would quietly undo part of it.
+const RESTORE_KEY = 'aps-planner:restore';
+let knownRestore: number | null = null;
+// True if a backup was restored since the last snapshot this page had.
+export function isNewRestore(restore: unknown): boolean {
+  if (typeof restore !== 'number') return false;
+  const isNew = knownRestore !== null && restore !== knownRestore;
+  if (restore !== knownRestore) {
+    knownRestore = restore;
+    try { localStorage.setItem(RESTORE_KEY, String(restore)); } catch (e) { /* full: asked again next time */ }
+  }
+  return isNew;
+}
+// Only what the server had is set aside. Something new that was never sent
+// undoes nothing, so it stays.
+export function setAsideWaiting(): void {
+  tellSetAside(waiting.items.filter(function (e) { return e.base; }).map(function (e) { return { projectId: e.p, kind: e.k, mine: e.mine, base: e.base }; }), waiting.fields.length > 0);
+  waiting = { items: waiting.items.filter(function (e) { return !e.base; }), fields: [] };
+}
+
 let unsentCount = 0;
 export function unsentChangeCount(): number { return unsentCount; }
 export function pageOwner(): string { return owner; }
@@ -42,7 +65,7 @@ export function pageOwner(): string { return owner; }
 // activity lines).
 export function saveUnsent(ops: Record<string, unknown>[], canSend: boolean): void {
   if (!owner) return;
-  const box: Unsent = { user: owner, items: waiting.items.slice(), fields: waiting.fields.slice(), ops: ops, creating: [] };
+  const box: Unsent = { user: owner, items: waiting.items.slice(), fields: waiting.fields.slice(), ops: ops, creating: [], restore: knownRestore };
   if (canSend) {
     Object.keys(projects).forEach(function (p) {
       const copy = serverCopy(p);
@@ -146,6 +169,13 @@ function adoptRecord(key: string, isConnected: () => boolean, done: (a: Adopted)
   try { box = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { /* unreadable: drop it below */ }
   if (box && box.user !== owner) return;
   const adopted: Adopted = { projectIds: [], ops: [] };
+  if (box && typeof box.restore === 'number' && box.restore !== knownRestore) {
+    // From before a backup was restored.
+    tellSetAside((box.items || []).filter(function (e) { return e.base; }).map(function (e) { return { projectId: e.p, kind: e.k, mine: e.mine, base: e.base }; }), !!(box.fields || []).length || !!(box.ops || []).length);
+    box.items = (box.items || []).filter(function (e) { return !e.base; });
+    box.fields = [];
+    box.ops = [];
+  }
   if (box) {
     const connected = isConnected();
     const touched = new Set<string>();
@@ -165,6 +195,7 @@ function adoptRecord(key: string, isConnected: () => boolean, done: (a: Adopted)
 // record).
 export function openOutbox(isConnected: () => boolean, done: (a: Adopted) => void): void {
   owner = signedInUser();
+  try { const r = localStorage.getItem(RESTORE_KEY); knownRestore = r === null ? null : Number(r); } catch (e) { /* storage unavailable */ }
   const locks = typeof navigator !== 'undefined' && navigator.locks;
   if (locks) locks.request(PREFIX + tabId, function () { return new Promise(function () { /* held until the tab closes */ }); }).catch(function () { /* page closing */ });
   const pickUp = function (key: string) {

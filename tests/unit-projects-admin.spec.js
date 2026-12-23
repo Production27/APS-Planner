@@ -51,7 +51,8 @@ test('projects: an admin adds a project (copying stages), renames it, archives a
   expect(created.jobs).toBe(0);
   expect(created.columns).toEqual(first.columns);
   await expect.poll(() => sent.some((m) => m.type === 'upsertProjectBatch' && m.projectId === created.id && m.name === 'Cedar Homes')).toBe(true);
-  expect(sent.some((m) => m.type === 'setBoardColumns' && m.projectId === created.id)).toBe(true);
+  // Its columns follow once the server has answered that the project exists.
+  await expect.poll(() => sent.some((m) => m.type === 'setBoardColumns' && m.projectId === created.id)).toBe(true);
 
   // Rename.
   await openProjects(page);

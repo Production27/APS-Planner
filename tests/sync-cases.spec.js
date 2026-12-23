@@ -352,3 +352,95 @@ test('tidying up old data on load never beats a teammate’s change', async ({ b
   expect([stored.name, stored.tasks.length, stored.tasks[1].start]).toEqual(['Renamed by a teammate', 4, '2035-03-20']);
   expect(alice.batches()).toEqual([]);
 });
+
+// ===== A full snapshot behind an open form; restoring a backup =====
+const dueOnly = async (client, value) => { await client.page.locator('#c_due').fill(value); await client.page.evaluate(() => closeCardModal()); };
+const cut = (job) => job.tasks.find((t) => t.columnId === 'cut');
+async function remoteCard(id, fields) {
+  const card = (await room.project(PROJECT)).boardCards[id];
+  return room.send({ type: 'upsertProjectBatch', projectId: PROJECT, msgId: 'c' + Math.random(), base: { jobs: {}, boardCards: { [id]: card.updatedAt }, calendarEvents: {} }, jobs: [], boardCards: [Object.assign(card, fields)], calendarEvents: [] });
+}
+
+test('card window open through a reconnect: changing the due date sends the due date, not the old P.O. or another job’s old dates', async ({ browser }) => {
+  await start();
+  const alice = await room.join(browser, { username: 'alice' });
+  await alice.page.evaluate(() => openEditCard('card-job1'));
+  alice.drop();
+  await remoteCard('card-job1', { customFields: { poNumber: '9999' } });
+  const job2 = await storedJob('job2');
+  Object.assign(cut(job2), { start: '2035-06-01', finish: '2035-06-05' });
+  await remoteJob('job2', { tasks: job2.tasks });
+  await alice.restore();
+  alice.sent = [];
+  await dueOnly(alice, '2035-09-09');
+  await alice.settled();
+  await expectSame(room, [alice], PROJECT);
+  const p = await room.project(PROJECT);
+  expect(p.boardCards['card-job1']).toMatchObject({ due: '2035-09-09', customFields: { poNumber: '9999' } });
+  expect(cut(p.jobs.job2)).toMatchObject({ start: '2035-06-01', finish: '2035-06-05' });
+  expect(alice.batches().flatMap((b) => b.jobs.concat(b.boardCards).map((i) => i.id))).toEqual(['card-job1']);
+});
+
+test('a backup restored while a card window is open: nothing from before it is pushed back', async ({ browser }) => {
+  await start();
+  const backup = (await room.state()).projects;
+  const alice = await room.join(browser, { username: 'alice' });
+  await setJob(alice.page, 'job2', { notes: 'Wrecked' });
+  await alice.settled();
+  await remoteCard('card-job1', { customFields: { poNumber: 'WRONG' } });
+  await room.send({ type: 'upsertProjectBatch', projectId: PROJECT, msgId: 'add', base: { jobs: { late: null }, boardCards: {}, calendarEvents: {} }, jobs: [Object.assign(await storedJob('job3'), { id: 'late', name: 'Added after the backup' })], boardCards: [], calendarEvents: [] });
+  await expect.poll(() => alice.page.evaluate(() => jobs.length)).toBe(4);
+  await alice.page.evaluate(() => openEditCard('card-job1'));
+  await room.restoreBackup(backup);
+  await expect.poll(() => alice.page.evaluate(() => [jobs.length, findJob('job2').job.notes, JSON.stringify(boardCards.find((c) => c.id === 'card-job1').customFields)])).toEqual([3, '', '{}']);
+  await dueOnly(alice, '2035-09-09');
+  await alice.settled();
+  await expectSame(room, [alice], PROJECT);
+  const p = await room.project(PROJECT);
+  expect(Object.keys(p.jobs)).toEqual(['job1', 'job2', 'job3']);
+  expect(p.jobs.job2.notes).toBe('');
+  expect(p.boardCards['card-job1']).toMatchObject({ due: '2035-09-09', customFields: {} });
+  expect(await alice.notices()).toEqual([]);
+});
+
+test('changes made offline before a backup was restored are set aside and listed; new jobs and later changes go in', async ({ browser }) => {
+  await start();
+  const backup = (await room.state()).projects;
+  const alice = await room.join(browser, { username: 'alice' });
+  const bob = await room.join(browser, { username: 'bob' });
+  await setJob(alice.page, 'job3', { notes: 'Saved, then undone by the restore' });
+  await expectSame(room, [alice, bob], PROJECT);
+  // Alice keeps her tab open offline; Bob closes his.
+  alice.drop(); bob.drop();
+  await setJob(alice.page, 'job1', { notes: 'Alice, before the restore' });
+  await alice.page.evaluate(() => {
+    const mine = JSON.parse(JSON.stringify(findJob('job3').job));
+    mine.id = 'alice-new'; mine.name = 'New from Alice'; mine.tasks.forEach((t) => { t.id = 'n-' + t.id; });
+    jobs.push(mine); saveJobs();
+    deleteCardFromShared(activeProjectId, 'card-job2');
+  });
+  await push(alice.page);
+  await setJob(bob.page, 'job2', { notes: 'Bob, before the restore' });
+  await push(bob.page);
+  await bob.closeTab();
+  await room.restoreBackup(backup);
+  await alice.restore();
+  bob.online = true;
+  await bob.open();
+  await expectSame(room, [alice, bob], PROJECT);
+  const p = await room.project(PROJECT);
+  expect(['job1', 'job2', 'job3'].map((id) => p.jobs[id].notes)).toEqual(['', '', '']);
+  expect(p.jobs['alice-new'].name).toBe('New from Alice');
+  expect(p.boardCards['card-job2']).toBeTruthy();
+  await expect(alice.page.locator('.sync-notice')).toContainText('A backup was restored.');
+  await expect(alice.page.locator('.sync-notice')).toContainText('“Smith Garage” (notes)');
+  await expect(bob.page.locator('.sync-notice')).toContainText('“Lake House” (notes)');
+  // Afterwards everything works as usual, also after a reload.
+  await setJob(alice.page, 'job1', { notes: 'After' });
+  await alice.settled();
+  await alice.page.reload();
+  await alice.live();
+  await expectSame(room, [alice, bob], PROJECT);
+  expect((await storedJob('job1')).notes).toBe('After');
+  expect(await alice.notices()).toEqual([]);
+});

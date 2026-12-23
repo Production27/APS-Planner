@@ -16,6 +16,10 @@
 //   - Board columns, field options, workflow items and the header work the
 //     same way with their own revision numbers (project.fieldRevisions).
 //
+// After a backup is restored, every item gets a new version (nothing edited
+// before it can match) and snapshots carry a new `restore` number: changes
+// an app made before that and hadn't sent are set aside, and it says so.
+//
 // Mixed versions: a server that understands this says `sync: 3` in every
 // snapshot. An older server says nothing and ignores `base`/`exact`; an
 // older app sends no `base`, and its items are accepted by timestamp as
@@ -110,7 +114,8 @@ export interface WireProjectDelta extends WireProject {
   replace?: WireProject;
   projectRemoved?: boolean;
 }
-export interface SnapshotMessage { type: 'snapshot'; sync?: number; projects: Record<string, WireProject> }
+export interface SnapshotMessage { type: 'snapshot'; sync?: number; restore?: number; // 0 = never restored
+  projects: Record<string, WireProject> }
 export interface DeltaMessage { type: 'delta'; projects: Record<string, WireProjectDelta> }
 export interface PresenceMessage { type: 'presence'; users: unknown[] }
 export type ServerMessage = SnapshotMessage | DeltaMessage | PresenceMessage | AckMessage | RejectedMessage | ErrorMessage;

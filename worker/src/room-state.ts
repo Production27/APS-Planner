@@ -773,6 +773,52 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
   };
 }
 
+// A backup put back over the current room. Open and offline apps still hold
+// what was here before, so what comes back has to win over all of it:
+//   - every item, and every field revision, gets a version above anything
+//     handed out so far, so an edit made from an older copy is out of date
+//     (also one from an app that only goes by timestamps)
+//   - what was added after the backup is remembered as deleted, so no app
+//     brings it back; what was deleted after it is no longer deleted
+export function restoredState(previous: RoomState, imported: RoomState, now: number = Date.now()): RoomState {
+  const old = (previous && previous.projects) || {};
+  if (!Object.keys(old).length) return imported;
+  const out: RoomState = { projects: {}, restoredAt: Math.max(now, (previous.restoredAt || 0) + 1) };
+  Object.keys(imported.projects).forEach(function (pid) {
+    const was: Partial<Project> = old[pid] || {};
+    const next = { ...imported.projects[pid] } as Project;
+    const gone: Record<string, number> = {};
+    const back = new Set<string>();
+    SYNC_KINDS.forEach(function (kind) {
+      const before = (was[kind] || {}) as Record<string, WireItem>;
+      const items = next[kind] as Record<string, WireItem> | undefined;
+      if (items) {
+        const restored: Record<string, WireItem> = {};
+        Object.keys(items).forEach(function (id) {
+          back.add(id);
+          const version = Math.max(now, nextVersion(before[id]), nextVersion(items[id]));
+          restored[id] = isPlainObject(items[id]) ? { ...items[id], updatedAt: version } : items[id];
+        });
+        (next as Record<string, unknown>)[kind] = restored;
+      }
+      Object.keys(before).forEach(function (id) { if (!items || !(id in items)) gone[id] = now; });
+    });
+    const deletedIds = Object.assign({}, was.deletedIds, next.deletedIds, gone) as Record<string, number>;
+    back.forEach(function (id) { delete deletedIds[id]; });
+    if (next.deletedIds || Object.keys(deletedIds).length) next.deletedIds = deletedIds;
+    if (was.fieldRevisions || next.fieldRevisions) {
+      const a = (was.fieldRevisions || {}) as unknown as Record<string, number>, b = (next.fieldRevisions || {}) as unknown as Record<string, number>;
+      const revisions: Record<string, number> = {};
+      ['boardColumns', 'fieldOptions', 'header', 'workflowItems'].forEach(function (f) { revisions[f] = Math.max(a[f] || 0, b[f] || 0) + 1; });
+      next.fieldRevisions = revisions as unknown as Project['fieldRevisions'];
+    }
+    // Messages already handled stay handled.
+    if (was.recentMsgIds) next.recentMsgIds = was.recentMsgIds;
+    out.projects[pid] = next;
+  });
+  return out;
+}
+
 export interface RemoveProjectResult {
   state: RoomState;
   changed: boolean;

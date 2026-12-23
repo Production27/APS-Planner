@@ -1,6 +1,7 @@
 // Telling someone, in plain words, that a change of theirs didn't go in:
 // someone else had already saved the same thing, deleted the job, or this
 // account isn't allowed to change it.
+import { differences } from './merge';
 import type { Lost, MergeKind } from './merge';
 import { formatDate } from '../utils/date';
 
@@ -103,6 +104,18 @@ export function tellLost(projectId: string, kind: MergeKind, item: any, lost: Lo
     if (values.length) yours = ' Yours was ' + values.join(' to ') + '.';
   }
   notify((what || itemName(projectId, kind, item)) + ': someone else changed the ' + listText(parts) + ' at the same time, so theirs was kept.' + yours);
+}
+
+// Changes made before a backup was restored, which are not sent any more.
+// `other`: something without a job's name on it was among them.
+export function tellSetAside(items: { projectId: string; kind: Exclude<MergeKind, 'field'>; mine: any; base: any }[], other: boolean): void {
+  const parts: string[] = [];
+  items.forEach(function (i) {
+    const what = visibleChanges(i.projectId, i.kind, i.mine, differences(i.kind, i.mine, i.base));
+    if (what.length) parts.push(itemName(i.projectId, i.kind, i.mine) + ' (' + listText(what) + ')');
+  });
+  if (!parts.length && !other) return;
+  notify('A backup was restored. Changes you made before that and that were not saved yet were not added' + (parts.length ? ': ' + parts.slice(0, 8).join(', ') + (parts.length > 8 ? ' and more' : '') : '') + '. Make them again if they are still needed.');
 }
 
 // Stays up long enough to read; click to dismiss. Plain text only: it

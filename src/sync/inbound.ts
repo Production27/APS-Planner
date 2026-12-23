@@ -15,10 +15,10 @@ import { isBusyEditing, connectionCaughtUp } from './connection';
 import { renderPresenceAvatars, PresenceUser } from './presence';
 import {
   queueSharedSync, createProjectOnServer, pruneStrayEmptyProjects, deleteCardFromShared, keepUnsent, takeAnswered,
-  connectionReady, sendWaitingOps, retryLater, savedFine, pendingDeleteIds, dropProjectWrites, isReady, SentItem,
+  connectionReady, sendWaitingOps, retryLater, savedFine, pendingDeleteIds, dropProjectWrites, isReady, setAsideUnsaved, SentItem,
 } from './outbound';
 import { serverCopy, forgetProject, fieldValue, setFieldValue, itemKey, copyVersion, unsavedItems, unsavedFields } from './server-copy';
-import { adoptWaiting } from './outbox';
+import { adoptWaiting, isNewRestore } from './outbox';
 import { merge3, clone, same, sameItem, patchInPlace, settleUnanswered, differences } from './merge';
 import { tellLost, visibleChanges, itemName, notify } from './notices';
 import { heldDelete, heldDeleteIds } from '../app/undo';
@@ -63,6 +63,7 @@ function handleRoomMessage(msg: any): void {
     case 'snapshot': {
       const isFirst = !roomEverConnected;
       roomEverConnected = true;
+      if (isNewRestore(msg.restore)) { alignActiveProject(); setAsideUnsaved(); }
       applyRoomSnapshot(msg.projects || {}, isFirst);
       connectionReady(typeof msg.sync === 'number' ? msg.sync : 0);
       connectionCaughtUp();

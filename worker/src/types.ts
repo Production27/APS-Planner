@@ -80,6 +80,9 @@ export interface Project {
 
 export interface RoomState {
   projects: Record<string, Project>;
+  // When a backup was last restored over this room. Sent with every
+  // snapshot, so an app knows its older unsent changes no longer apply.
+  restoredAt?: number;
 }
 
 // The WebSocket connection's own server-verified identity (see

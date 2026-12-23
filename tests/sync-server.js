@@ -55,6 +55,15 @@ class TestRoom {
   // The server restarts: memory gone, storage and connections kept.
   restart() { return this.run(async () => { this.room = this.newRoom(); }); }
 
+  // An admin restores a backup: `projects` as the backup file has them
+  // (worker/src/backup.ts sends them to this same address).
+  restoreBackup(projects) {
+    return this.run(async () => {
+      const res = await this.room.fetch(new Request('https://internal/internal/import', { method: 'POST', body: JSON.stringify({ projects }) }));
+      expect(res.status).toBe(200);
+    });
+  }
+
   // One message at a time, like a Durable Object.
   run(fn) {
     const next = this.queue.then(fn);
@@ -126,7 +135,7 @@ class TestClient {
       send(text) {
         if (!server.open) throw new Error('socket closed');
         let msg = JSON.parse(text);
-        if (room.olderServer) { delete msg.sync; delete msg.items; delete msg.retry; text = JSON.stringify(msg); }
+        if (room.olderServer) { delete msg.sync; delete msg.restore; delete msg.items; delete msg.retry; text = JSON.stringify(msg); }
         if (client.lose && client.lose('down', msg)) return;
         client.received.push(msg);
         ws.send(text);
@@ -162,10 +171,10 @@ class TestClient {
   batches() { return this.sent.filter((m) => m.type === 'upsertProjectBatch'); }
   label() { return this.page.locator('#syncDot .sync-pill-label').innerText(); }
   notices() { return this.page.locator('.sync-notice').allInnerTexts(); }
-  // Nothing queued, sent-and-unanswered, or still kept on the device (also
+  // Nothing of this person's queued, sent-and-unanswered, or still kept on the device (also
   // not by a tab closed a moment ago, which is picked up once it's gone).
   async settled() {
-    await expect.poll(() => this.page.evaluate(() => { flushPendingRoomPush(); return !hasPendingWriteForProject(activeProjectId) && !Object.keys(localStorage).some((k) => k.startsWith('aps-planner:unsent:')); }), { timeout: 15000, intervals: [50, 100, 200] }).toBe(true);
+    await expect.poll(() => this.page.evaluate((me) => { flushPendingRoomPush(); return !hasPendingWriteForProject(activeProjectId) && !Object.keys(localStorage).some((k) => k.startsWith('aps-planner:unsent:') && JSON.parse(localStorage.getItem(k)).user === me); }, this.username), { timeout: 15000, intervals: [50, 100, 200] }).toBe(true);
     await this.live();
   }
 }
