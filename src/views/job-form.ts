@@ -1011,13 +1011,12 @@ function shownPhaseCardId(): string | null {
 
 // The dates to save or show: the one that was changed here with the stored
 // other one, which may have moved meanwhile (a teammate, or a drag on the
-// Gantt), unless the two don't make a pair.
+// Gantt).
 function editedDates(task: Task, edit: TaskEdit): { start: string; finish: string } {
-  const mixed = {
+  return {
     start: edit.touched.start ? edit.start : (task.start || ''),
     finish: edit.touched.finish ? edit.finish : (task.finish || ''),
   };
-  return isBadDatePair(edit) || isBadDatePair(mixed) ? { start: edit.start, finish: edit.finish } : mixed;
 }
 
 function isBadDatePair(e: { start: string; finish: string }): boolean {
@@ -1085,9 +1084,11 @@ export function autoSaveJobForm(): void {
   // in the other half saves both.
   const warnings: string[] = [];
   const goodTasks: Record<string, TaskEdit> = {};
+  if (job && Object.keys(edits.tasks).length) ensureJobTasksMatchColumns(job);
   Object.keys(edits.tasks).forEach(function (taskId) {
     const edit = edits.tasks[taskId];
-    if (!isBadDatePair(edit)) { goodTasks[taskId] = edit; return; }
+    const task = job ? findEditedTask(job, taskId, edit) : null;
+    if (!isBadDatePair(task ? editedDates(task, edit) : edit)) { goodTasks[taskId] = edit; return; }
     jobEdits.tasks[taskId] = edit;
     const col = BOARD_COLUMNS.find(function (c) { return c.id === edit.columnId; });
     warnings.push(col ? col.label : 'A task');
@@ -1099,7 +1100,6 @@ export function autoSaveJobForm(): void {
     if (name && name !== job.name) { job.name = name; changed = true; } // never blank an existing job's name
     if (edits.color !== undefined && edits.color !== job.color) { job.color = edits.color; changed = true; }
 
-    if (Object.keys(goodTasks).length) ensureJobTasksMatchColumns(job);
     Object.keys(goodTasks).forEach(function (taskId) {
       const edit = goodTasks[taskId];
       const task = findEditedTask(job!, taskId, edit);

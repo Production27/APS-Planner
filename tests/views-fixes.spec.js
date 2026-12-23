@@ -482,12 +482,13 @@ test('A a cancelled board move puts the board back; a drop on a board\'s cards c
 
 test('A the team list arriving mid-drag does not redraw the board under the card', async ({ page }) => {
   await open(page, project(), 'board');
-  await page.evaluate(() => { cachedUserRoster = null; renderBoard(); });
   await page.evaluate(() => {
+    cachedUserRoster = null;
+    renderBoard(); // asks for the list; it can't answer before this returns
     const card = document.querySelector('.board-card[data-id="c1"]');
     const init = { bubbles: true, cancelable: true, dataTransfer: new DataTransfer(), clientY: 0 };
     card.dispatchEvent(new DragEvent('dragstart', init));
-    findJob('j2').job.name = 'Redrawn';
+    boardCards.find(c => c.id === 'c2').title = 'Redrawn';
   });
   await page.waitForFunction(() => !!cachedUserRoster);
   await page.waitForTimeout(100);
