@@ -24,7 +24,7 @@
 import { checks, signedIn } from './route-auth.ts';
 import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
-import { bytesToHex } from './users.ts';
+import { bytesToHex, isFromBefore } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 import { changeAccount, currentUser } from './accounts.ts';
@@ -88,7 +88,7 @@ export async function resolveFeedUser(env: Env, feedToken: string): Promise<User
   try { rec = JSON.parse(raw); } catch (e) { return null; }
   const user = await currentUser(env, rec.username);
   if (!user || user.calFeedToken !== feedToken) return null;
-  if (typeof user.tokensValidAfter === 'number' && rec.createdAt < user.tokensValidAfter) return null;
+  if (isFromBefore(user, rec.createdAt)) return null;
   return user;
 }
 

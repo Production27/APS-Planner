@@ -12,6 +12,7 @@
 //   POST /hub/saw/files/done  Bearer HUB_SYNC_TOKEN   { keys } - collected, delete them
 //
 // The saws' key can add a file and nothing else: it cannot list, read, replace or delete.
+import { removeIfDeleted } from './closing.ts';
 import { withKey } from './route-auth.ts';
 import { recordAudit } from './audit.ts';
 
@@ -46,6 +47,7 @@ export const handleSawFilePut = withKey('saw', 'not set up', async (request: Req
   if (size < 0 || offset < 0 || offset > size) return json({ error: 'X-Size / X-Offset' }, 400);
   if (length <= 0 || !request.body) return json({ error: 'empty' }, 400);
   if (length > MAX_BYTES) return json({ error: 'too large' }, 413);
+  const began = Date.now();
   // the time first, so a listing comes in the order sent
   const key = SAW_FILES_PREFIX + new Date().toISOString() + '-' + crypto.randomUUID();
   try {
@@ -59,6 +61,7 @@ export const handleSawFilePut = withKey('saw', 'not set up', async (request: Req
     console.error('saw file:', e);
     return json({ error: 'not stored' }, 500);
   }
+  if (await removeIfDeleted(env, key, began)) return json({ error: 'closed' }, 503);
   return json({ ok: true }, 200);
 });
 

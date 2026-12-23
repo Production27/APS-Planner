@@ -138,10 +138,8 @@ test('restoring a backup never removes audit entries', async () => {
 function makeEnv(users) {
   const kv = new Map(users.map((u) => ['user:' + u.username, JSON.stringify(u)]));
   const state = makeFakeState([]);
-  const doRoom = new ApsRoom(state, {});
-  doRoom.roomState = room();
   const objects = new Map([['attachments/a1.pdf', { size: 1234, uploaded: new Date(5000) }]]);
-  return {
+  const env = {
     ROOM_TOKEN_SECRET: 'test-secret',
     USERS_KV: {
       async get(k) { return kv.has(k) ? kv.get(k) : null; }, async put(k, v) { kv.set(k, v); }, async delete(k) { kv.delete(k); },
@@ -151,6 +149,9 @@ function makeEnv(users) {
     BACKUP_BUCKET: { async list() { return { objects: [...objects].map(([key, o]) => ({ key, size: o.size, uploaded: o.uploaded })), truncated: false }; } },
     _state: state,
   };
+  const doRoom = new ApsRoom(state, env);
+  doRoom.roomState = room();
+  return env;
 }
 const bossUser = { username: 'boss', displayName: 'Boss', role: 'admin', assignedProjectId: null, passwordHash: 'SECRET-HASH', salt: 'SECRET-SALT', createdAt: 1 };
 const eddieUser = { username: 'eddie', displayName: 'Eddie', role: 'editor', assignedProjectId: null, passwordHash: 'SECRET-HASH-2', salt: 'SECRET-SALT-2', createdAt: 2 };

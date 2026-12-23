@@ -13,7 +13,8 @@
 import { jsonResponse } from './http.ts';
 import { tierAtLeast } from './tiers.ts';
 import { resolveUser, timingSafeEqualStr } from './users.ts';
-import { currentUser } from './accounts.ts';
+import { confirmedUser, currentUser } from './accounts.ts';
+import { CLOSED_MESSAGE, deletion } from './closing.ts';
 import type { UserRecord } from './types.ts';
 
 export type Auth = 'public' | 'user' | 'editor' | 'admin' | 'hub' | 'saw' | 'user+hub';
@@ -39,6 +40,13 @@ export function anyone<B>(fn: (call: OpenCall<B>) => Promise<Response>): Checked
   });
 }
 
+// The room object didn't answer who this is: it is closed (closing.ts), or
+// something is wrong for the moment.
+export async function cannotCheck(env: Env, cors: Cors): Promise<Response> {
+  const res = await deletion(env, { op: 'get' }).catch(() => null);
+  return jsonResponse({ error: res && res.scheduled && res.scheduled.startedAt ? CLOSED_MESSAGE : "TeamSync can't check who is an admin right now. Try again in a moment." }, 503, cors);
+}
+
 export interface SignedInOptions {
   // What someone below the role is told.
   denied?: string;
@@ -48,7 +56,13 @@ export function signedIn<A extends 'user' | 'editor' | 'admin', B>(auth: A, fn: 
   return checks(auth, async (request: Request, env: Env, cors: Cors, ctx?: ExecutionContext) => {
     const got = await readJson<B & { token?: string }>(request, cors);
     if ('bad' in got) return got.bad;
-    const user = await resolveUser(env, got.body && got.body.token, (u) => currentUser(env, u));
+    // What only an admin may do is never decided on an old copy of the account.
+    let user: UserRecord | null;
+    try { user = await resolveUser(env, got.body && got.body.token, (u) => (auth === 'admin' ? confirmedUser : currentUser)(env, u)); } catch (e) {
+      if (auth !== 'admin') throw e;
+      console.error('Admin rights could not be checked:', e);
+      return cannotCheck(env, cors);
+    }
     if (!user) return jsonResponse({ error: 'Invalid credentials' }, 401, cors);
     if (auth !== 'user' && !tierAtLeast(user.role, auth)) return jsonResponse({ error: denied }, 403, cors);
     return fn({ request, env, cors, ctx, body: got.body, user });

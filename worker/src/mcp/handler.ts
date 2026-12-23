@@ -5,6 +5,7 @@
 // someone, resetting their password, or changing their role or project
 // applies on the next call (as soon as KV has the change, usually at once).
 import { currentUser } from '../accounts.ts';
+import { isFromBefore } from '../users.ts';
 import { getRoomStub } from '../room-stub.ts';
 import { getMaintenanceStatus } from '../maintenance.ts';
 import { handleMcpHttp } from './protocol.ts';
@@ -27,9 +28,7 @@ export async function currentConnectorUser(env: Env, props: unknown): Promise<Mc
   if (!p || typeof p.username !== 'string' || !p.username) return null;
   const user = await currentUser(env, p.username);
   if (!user) return null;
-  const grantedAt = typeof p.grantedAt === 'number' ? p.grantedAt : 0;
-  if (typeof user.tokensValidAfter === 'number' && grantedAt < user.tokensValidAfter) return null;
-  if (typeof user.createdAt === 'number' && grantedAt < user.createdAt) return null;
+  if (isFromBefore(user, p.grantedAt)) return null;
   return { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: user.assignedProjectId || null };
 }
 

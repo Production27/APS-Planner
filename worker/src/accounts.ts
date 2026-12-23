@@ -20,7 +20,7 @@
 //     edit. That counts. If a change of ours was still waiting to be sent, the
 //     two are combined field by field (combine()), theirs winning where both
 //     changed the same thing.
-import { getUser, normalizeUserRecord, normalizeUsername, normalizeEmail, isValidEmail } from './users.ts';
+import { getUser, isFromBefore, pastTime, normalizeUserRecord, normalizeUsername, normalizeEmail, isValidEmail } from './users.ts';
 import { getRoomStub } from './room-stub.ts';
 import type { UserRecord } from './types.ts';
 
@@ -39,9 +39,10 @@ interface AccountRow {
   known: string[];        // hashes of what KV held or was sent before: an old copy, not news
   pending?: boolean;      // KV hasn't confirmed `json` yet
   drop?: string[];        // addresses whose "email:" index entry is to go
+  op?: string;            // the id of the change that made this row (changeAccount())
 }
 // An account as read: the newest copy, and what the next row builds on.
-interface Current { user: UserRecord | null; rev: number; kv: string | null; kvAt: number; known: string[]; pending: boolean; drop: string[]; elsewhere: boolean }
+interface Current { user: UserRecord | null; rev: number; kv: string | null; kvAt: number; known: string[]; pending: boolean; drop: string[]; elsewhere: boolean; unread?: boolean }
 
 export interface AccountChange {
   op: 'change';
@@ -49,7 +50,8 @@ export interface AccountChange {
   // The admin making the change, checked against the newest copy of their account.
   actor?: string;
   // Refused ("changed") unless the account is still what the caller checked it against.
-  expect?: { passwordHash?: string; mfaSecret?: string | null; pendingSecret?: string; calFeedToken?: string | null };
+  // `since`: not signed out or made again since then (isFromBefore(), users.ts).
+  expect?: { since?: number; passwordHash?: string; mfaSecret?: string | null; pendingSecret?: string; calFeedToken?: string | null };
   set?: Partial<UserRecord>;
   unset?: string[];
   // Replaces the recovery codes and leaves the rest of the two-step settings alone.
@@ -64,7 +66,7 @@ export interface EmailChange {
   // Never taken from another account, not even an unconfirmed one.
   onlyIfFree?: boolean;
 }
-export type AccountOp = AccountChange
+export type AccountOp = { id?: string } & (AccountChange
   | { op: 'get'; username: string }
   | { op: 'list' }
   | { op: 'byEmail'; email: string }
@@ -72,15 +74,19 @@ export type AccountOp = AccountChange
   | { op: 'remove'; username: string; actor?: string }
   // Uses up a two-step code (its time step) or a recovery code, once.
   | { op: 'spendCode'; username: string; mfaSecret: string; step?: number; recovery?: string }
+  // Who has a change KV hasn't taken yet (docs/rollback.md). Changes nothing.
+  | { op: 'waiting' }
   // Sends anything KV didn't take last time.
-  | { op: 'flush' };
+  | { op: 'flush' });
 
 export type AccountProblem = 'not-admin' | 'missing' | 'taken' | 'changed' | 'last-admin' | 'email' | 'unsaved';
 export interface AccountResult {
   account: true;   // how the caller tells a real answer from anything else
   ok: boolean;
   user?: UserRecord | null;
+  // Missing when the answer to the first try got lost and this is the second.
   before?: UserRecord;
+  waiting?: string[];
   users?: UserRecord[];
   problem?: AccountProblem;
   error?: string;
@@ -112,20 +118,24 @@ async function changedElsewhere(row: AccountRow, raw: string | null, now: number
   // account we have never written).
   if (revOf(raw) >= revOf(row.kv)) return true;
   const u = parse(raw)!;
-  const newest = Math.max(...[u.createdAt, u.tokensValidAfter, u.acctRestored, u.mfa && u.mfa.enabledAt].map((t) => (typeof t === 'number' ? t : 0)));
+  const newest = Math.max(...[u.createdAt, u.tokensValidAfter, u.acctRestored, u.mfa && u.mfa.enabledAt].map(pastTime));
   return settled || newest > row.kvAt;
 }
 
 // Fields that only make sense together.
 const GROUPS = [['passwordHash', 'salt'], ['email', 'emailConfirmed', 'googleEmail'], ['mfa', 'mfaPending']];
+// The same account, not one made again under the same name.
+const sameAccount = (a: UserRecord | null, b: UserRecord | null) => !!a && !!b && same(a.createdAt, b.createdAt) && same(a.acctRestored, b.acctRestored);
 // Our change that KV never took, and a change made to KV elsewhere meanwhile,
-// both made to `base`.
+// both made to `base`. Fields are only mixed within one and the same account.
 function combine(base: UserRecord | null, ours: UserRecord | null, theirs: UserRecord | null): UserRecord | null {
   if (!theirs) return null;
   // We removed it: that stands, unless the account was added again or put back
   // since. (Just signing in writes to an account that has two-step on.)
-  if (!ours) return base && theirs.createdAt === base.createdAt && theirs.acctRestored === base.acctRestored ? null : theirs;
-  if (!base) return theirs;
+  if (!ours) return sameAccount(base, theirs) ? null : theirs;
+  // We had replaced the one they changed.
+  if (!sameAccount(base, ours)) return sameAccount(base, theirs) ? ours : theirs;
+  if (!base || !sameAccount(base, theirs)) return theirs;
   const out = Object.assign({}, theirs), grouped = GROUPS.flat();
   const singles = Object.keys(Object.assign({}, base, ours, theirs)).filter((k) => !grouped.includes(k)).map((k) => [k]);
   for (const group of [...GROUPS, ...singles]) {
@@ -172,21 +182,23 @@ export class AccountStore {
     const name = normalizeUsername(username), now = Date.now();
     if (!name) return { user: null, rev: 0, kv: null, kvAt: now, known: [], pending: false, drop: [], elsewhere: false };
     const row = await this.storage.get<AccountRow>(ACCOUNT_PREFIX + name);
-    let raw: string | null;
+    let raw: string | null, unread = false;
     try { raw = await this.kv.get('user:' + name); } catch (e) {
       if (!row) throw e;
       console.error('KV could not be read, using our own copy:', e);
       raw = row.kv;
+      unread = true;
     }
     if (!row) return { user: parse(raw), rev: revOf(raw), kv: raw, kvAt: now, known: [await hash(raw)], pending: false, drop: [], elsewhere: false };
     const ours = parse(row.json);
     if (!(await changedElsewhere(row, raw, now))) {
       const landed = raw === row.json;
-      return { user: ours, rev: row.rev, kv: landed ? raw : row.kv, kvAt: landed && row.kv !== raw ? now : row.kvAt, known: row.known, pending: !!row.pending, drop: row.drop || [], elsewhere: false };
+      return { user: ours, rev: row.rev, kv: landed ? raw : row.kv, kvAt: landed && row.kv !== raw ? now : row.kvAt, known: row.known, pending: !!row.pending, drop: row.drop || [], elsewhere: false, unread };
     }
-    const user = row.pending ? combine(parse(row.kv), ours, parse(raw)) : parse(raw);
+    // Made to our latest (it carries that counter): ours did arrive, and theirs came after.
+    const user = row.pending && revOf(raw) < row.rev ? combine(parse(row.kv), ours, parse(raw)) : parse(raw);
     // A forced sign-out is never taken back.
-    if (user && ours && ours.tokensValidAfter) user.tokensValidAfter = Math.max(ours.tokensValidAfter, user.tokensValidAfter || 0);
+    if (user && ours && sameAccount(user, ours) && pastTime(ours.tokensValidAfter)) user.tokensValidAfter = Math.max(pastTime(ours.tokensValidAfter), pastTime(user.tokensValidAfter));
     return { user, rev: Math.max(row.rev, revOf(raw)), kv: raw, kvAt: now, known: row.known.concat(await hash(raw)), pending: !!row.pending, drop: row.drop || [], elsewhere: true };
   }
 
@@ -220,20 +232,22 @@ export class AccountStore {
   }
 
   // The rows of one change, stored together; then a first try at KV.
-  private async save(changes: { was: Current; name: string; user: UserRecord | null; drop?: string[] }[]): Promise<boolean> {
+  // Stored = done: nothing after that may say otherwise.
+  private async save(changes: { was: Current; name: string; user: UserRecord | null; drop?: string[] }[], op?: string): Promise<boolean> {
     const rows: Record<string, AccountRow> = {};
     for (const { was, name, user, drop } of changes) {
       const rev = was.rev + 1, json = user ? JSON.stringify(Object.assign({}, user, { acctRev: rev })) : null;
       const keep = user ? normalizeEmail(user.email) : '';
       rows[ACCOUNT_PREFIX + name] = {
-        rev, json, kv: was.kv, kvAt: was.kvAt, pending: true,
+        rev, json, kv: was.kv, kvAt: was.kvAt, pending: true, op,
         known: Array.from(new Set(was.known.concat(await hash(was.kv), await hash(json)))).slice(-KNOWN_MAX),
         drop: Array.from(new Set(was.drop.concat(drop || []))).filter((e) => e && e !== keep),
       };
     }
     await this.storage.put(rows);
     let sent = true;
-    for (const { name } of changes) if (!(await this.send(name))) sent = false;
+    // If KV couldn't be read it may hold something newer: flush() looks first.
+    for (const { was, name } of changes) if (was.unread || !(await this.send(name))) sent = false;
     this.retry(sent);
     return sent;
   }
@@ -244,21 +258,21 @@ export class AccountStore {
   // Copies one pending row to KV, with the "email:<address>" index that lets a
   // sign-in find an account by its address (users.ts).
   private async send(name: string): Promise<boolean> {
-    const key = ACCOUNT_PREFIX + name, row = await this.storage.get<AccountRow>(key);
-    if (!row || !row.pending) return true;
     try {
+      const key = ACCOUNT_PREFIX + name, row = await this.storage.get<AccountRow>(key);
+      if (!row || !row.pending) return true;
       const email = normalizeEmail(parse(row.json)?.email);
       if (row.json === null) await this.kv.delete('user:' + name); else await this.kv.put('user:' + name, row.json);
       for (const address of row.drop || []) {
         for (const k of ['email:' + address, 'sso-email:' + address]) if ((await this.kv.get(k)) === name) await this.kv.delete(k);
       }
       if (email && (await this.kv.get('email:' + email)) !== name) await this.kv.put('email:' + email, name);
+      await this.storage.put({ [key]: { rev: row.rev, json: row.json, kv: row.json, kvAt: Date.now(), known: row.known, op: row.op } });
+      return true;
     } catch (e) {
       console.error('Account change not in KV yet, will be sent again:', name, e);
       return false;
     }
-    await this.storage.put({ [key]: { rev: row.rev, json: row.json, kv: row.json, kvAt: Date.now(), known: row.known } });
-    return true;
   }
 
   // Sends what KV hasn't taken, after looking at what KV holds by now.
@@ -269,7 +283,8 @@ export class AccountStore {
       const name = key.slice(ACCOUNT_PREFIX.length);
       try {
         const now = await this.current(name);
-        if (now.elsewhere) {
+        if (now.unread) ok = false;
+        else if (now.elsewhere) {
           // An address someone else has been given since stays theirs.
           const address = normalizeEmail(now.user?.email), owner = address ? await this.kv.get('email:' + address) : null;
           if (owner && owner !== name && normalizeEmail((await this.current(owner)).user?.email) === address) { delete now.user!.email; delete now.user!.emailConfirmed; delete now.user!.googleEmail; }
@@ -285,9 +300,13 @@ export class AccountStore {
     const no = (problem: AccountProblem, error?: string): AccountResult => ({ account: true, ok: false, problem, error });
     const yes = (user: UserRecord | null, before?: UserRecord): AccountResult => ({ account: true, ok: true, user, before });
     if (op.op === 'flush') return (await this.flush()) ? yes(null) : no('unsaved');
+    if (op.op === 'waiting') return { account: true, ok: true, waiting: Array.from(await this.storage.list<AccountRow>({ prefix: ACCOUNT_PREFIX })).filter(([, row]) => row.pending).map(([k]) => k.slice(ACCOUNT_PREFIX.length)) };
     if (op.op === 'list') return { account: true, ok: true, users: await this.all() };
     if (op.op === 'get') return yes((await this.current(op.username)).user);
     if (op.op === 'byEmail') return yes(await this.byEmail(op.email));
+    // Asked a second time because the first answer got lost.
+    const target = normalizeUsername(op.op === 'create' ? op.record.username : op.username);
+    if (op.id && (await this.storage.get<AccountRow>(ACCOUNT_PREFIX + target))?.op === op.id) return yes((await this.current(target)).user);
     if ('actor' in op && op.actor !== undefined) {
       const actor = (await this.current(op.actor)).user;
       if (!actor || actor.role !== 'admin') return no('not-admin');
@@ -301,7 +320,7 @@ export class AccountStore {
       const record = Object.assign({}, op.record);
       const mail = await this.setEmail(record, op.email);
       if (mail.error) return no('email', mail.error);
-      await this.save([...mail.others, { was, name, user: record, drop: mail.drop }]);
+      await this.save([...mail.others, { was, name, user: record, drop: mail.drop }], op.id);
       return yes(record);
     }
 
@@ -312,7 +331,7 @@ export class AccountStore {
 
     if (op.op === 'remove') {
       if (user.role === 'admin' && await lastAdmin()) return no('last-admin');
-      await this.save([{ was, name, user: null, drop: [normalizeEmail(user.email)] }]);
+      await this.save([{ was, name, user: null, drop: [normalizeEmail(user.email)] }], op.id);
       return yes(null, before);
     }
 
@@ -326,11 +345,12 @@ export class AccountStore {
         if (typeof op.step !== 'number' || op.step <= user.mfa.lastStep) return no('changed');
         user.mfa.lastStep = op.step;
       }
-      await this.save([{ was, name, user }]);
+      await this.save([{ was, name, user }], op.id);
       return yes(user, before);
     }
 
     const e = op.expect || {};
+    if (e.since !== undefined && isFromBefore(user, e.since)) return no('changed');
     if (e.passwordHash !== undefined && user.passwordHash !== e.passwordHash) return no('changed');
     if (e.mfaSecret !== undefined && ((user.mfa && user.mfa.secret) || null) !== e.mfaSecret) return no('changed');
     if (e.pendingSecret !== undefined && (user.mfaPending && user.mfaPending.secret) !== e.pendingSecret) return no('changed');
@@ -339,13 +359,13 @@ export class AccountStore {
     if (user.role === 'admin' && set.role !== undefined && set.role !== 'admin' && await lastAdmin()) return no('last-admin');
     const mail = await this.setEmail(user, op.email);
     if (mail.error) return no('email', mail.error);
-    const signedOut = user.tokensValidAfter;
+    const signedOut = pastTime(user.tokensValidAfter);
     Object.assign(user, set);
     // A forced sign-out is never taken back.
-    if (typeof signedOut === 'number') user.tokensValidAfter = Math.max(signedOut, user.tokensValidAfter || 0);
+    if (set.tokensValidAfter !== undefined) user.tokensValidAfter = Math.max(signedOut, set.tokensValidAfter);
     (op.unset || []).forEach((k) => { delete user[k]; });
     if (op.recovery && user.mfa) user.mfa.recovery = op.recovery;
-    await this.save([...mail.others, { was, name, user, drop: mail.drop }]);
+    await this.save([...mail.others, { was, name, user, drop: mail.drop }], op.id);
     return yes(user, before);
   }
 
@@ -406,9 +426,12 @@ function standIn(env: Env): AccountStore {
 }
 
 const SAVE_FAILED = "Couldn't save the account change. Try again in a moment.";
-export async function changeAccount(env: Env, op: Exclude<AccountOp, { op: 'get' | 'list' | 'byEmail' }>): Promise<AccountResult> {
+export async function changeAccount(env: Env, op: Exclude<AccountOp, { op: 'get' | 'list' | 'byEmail' | 'waiting' }>): Promise<AccountResult> {
+  // No answer doesn't mean it didn't happen: ask again under the same id, and
+  // the object knows whether it had already done it.
+  const named = Object.assign({ id: crypto.randomUUID() }, op);
   try {
-    const r = await call(env, op);
+    const r = await call(env, named).catch((e) => { console.error('Account change not answered, asking again:', e); return call(env, named); });
     return r.problem === 'unsaved' ? Object.assign(r, { error: SAVE_FAILED }) : r;
   } catch (e) {
     console.error('Account change failed:', e);
@@ -416,15 +439,22 @@ export async function changeAccount(env: Env, op: Exclude<AccountOp, { op: 'get'
   }
 }
 
-// The account as it is right now, for the checks that must not run on an old
-// copy (signing in, admin rights). Falls back to KV, so signing in still
-// works if the room can't answer.
+// The account as it is right now. Falls back to KV, so signing in still works
+// if the room can't answer; KV may not have heard of a demotion or a password
+// reset yet, so for what only an admin may do, use confirmedUser().
 export async function currentUser(env: Env, username: string): Promise<UserRecord | null> {
   if (!normalizeUsername(username)) return null;
   try { return (await call(env, { op: 'get', username })).user || null; } catch (e) {
     console.error('Account read fell back to KV:', e);
     return getUser(env, username);
   }
+}
+// The same without the fallback: throws when the room can't answer.
+export async function confirmedUser(env: Env, username: string): Promise<UserRecord | null> {
+  return normalizeUsername(username) ? (await call(env, { op: 'get', username })).user || null : null;
+}
+export async function waitingAccounts(env: Env): Promise<string[]> {
+  return (await call(env, { op: 'waiting' })).waiting || [];
 }
 // Someone signing in with their address.
 export async function currentUserByEmail(env: Env, email: string): Promise<UserRecord | null> {

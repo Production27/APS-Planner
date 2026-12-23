@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AccountStore } from './accounts.ts';
 import { ApsRoom } from './room-do.ts';
-import { handleUsersUpdate, handleUsersRemove, handleUsersList } from './users-admin.ts';
+import { handleUsersUpdate, handleUsersRemove, handleUsersList, handleUsersResetPassword } from './users-admin.ts';
 import { handleAccountMe } from './account.ts';
 import { handleMfaSetup, handleMfaEnable } from './mfa-handlers.ts';
 import { handleAuth } from './auth.ts';
@@ -272,6 +272,73 @@ test('a new object sends what an earlier one left waiting, from its first reques
   await next.accounts.run({ op: 'get', username: 'bob' });
   await new Promise((r) => setTimeout(r, 5));
   assert.ok(t.state.storage.alarm);
+});
+
+test('a failed note that KV has it, or a lost answer: still reported as done, the person disconnected', async () => {
+  for (const kind of ['note', 'answer']) {
+    const t = await liveRoom([person('ann', 'admin'), person('bob', 'admin')]);
+    const bob = makeFakeWs({ username: 'bob', role: 'admin' });
+    t.state.getWebSockets = () => [bob];
+    const put = t.state.storage.put.bind(t.state.storage), get = t.env.APS_ROOM.get;
+    let lost = 0;
+    if (kind === 'note') t.state.storage.put = async (e, v) => { if (e['acct|bob'] && !e['acct|bob'].pending) throw new Error('storage'); return put(e, v); };
+    else t.env.APS_ROOM.get = () => ({ fetch: async (u, i) => { const r = await get().fetch(u, i); if (/"op":"change"/.test(i && i.body) && !lost++) throw new Error('lost'); return r; } });
+    assert.equal((await t.post(handleUsersUpdate, 'ann', { targetUsername: 'bob', newRole: 'viewer', newAssignedProjectId: null })).status, 200, kind);
+    assert.equal(bob._closed && bob._closed.code, 4001, kind);
+    assert.deepEqual(t.actions(), ['Changed user account']);
+    assert.equal((await t.room.accounts.current('bob')).user.role, 'viewer');
+  }
+});
+
+test('an odd date on an account locks nobody out, and a forced sign-out still works on it', async () => {
+  const salt = genSaltHex(), passwordHash = await hashPasswordPBKDF2('pw-ann-12', salt), now = Date.now();
+  for (const odd of [undefined, null, 'x', '2024-05-01T00:00:00Z', String(now), Math.floor(now / 1000), now * 1000, now + 15 * 60e3, 1e300]) {
+    const t = await liveRoom([person('ann', 'admin', { salt, passwordHash, createdAt: odd, tokensValidAfter: odd }), person('bob', 'admin')]);
+    const { token } = await (await handleAuth(new Request('https://x/auth', { method: 'POST', body: JSON.stringify({ username: 'ann', password: 'pw-ann-12' }) }), t.env, {})).json();
+    const list = () => handleUsersList(new Request('https://x/', { method: 'POST', body: JSON.stringify({ token }) }), t.env, {});
+    assert.equal((await list()).status, 200, String(odd));
+    await new Promise((r) => setTimeout(r, 3));
+    assert.equal((await t.post(handleUsersResetPassword, 'bob', { targetUsername: 'ann', newPassword: 'another-1' })).status, 200);
+    assert.equal((await list()).status, 401, 'signed out: ' + odd);
+  }
+});
+
+test('pending + rollback: nothing of the old account passes to one made again under the same name', async () => {
+  const { kv, store } = setup([person('ann', 'admin'), person('bob', 'viewer')]);
+  kv.down = true;
+  await store.run(change('bob', { role: 'admin', isLead: true }));
+  kv.down = false;
+  kv.live.set('user:bob', JSON.stringify(person('bob', 'viewer', { createdAt: Date.now() + 5, passwordHash: 'new' })));
+  await store.run({ op: 'flush' });
+  assert.deepEqual([saved(kv, 'bob').role, saved(kv, 'bob').isLead, saved(kv, 'bob').passwordHash], ['viewer', undefined, 'new']);
+});
+
+test('a change waiting for KV is not sent while KV cannot be read: it may hold something newer', async () => {
+  const { kv, store } = setup([person('bob', 'viewer')]);
+  kv.down = true;
+  await store.run(change('bob', { isLead: true }));
+  kv.down = false;
+  oldWorker(kv, 'bob', { displayName: 'Theirs' });
+  const get = kv.get;
+  kv.get = async () => { throw new Error('KV read'); };
+  assert.equal((await store.run({ op: 'flush' })).ok, false);
+  await store.run(change('bob', { role: 'editor' }));
+  assert.equal(saved(kv, 'bob').displayName, 'Theirs');
+  assert.deepEqual((await store.run({ op: 'waiting' })).waiting, ['bob']);
+  kv.get = get;
+  await store.run({ op: 'flush' });
+  assert.deepEqual([saved(kv, 'bob').displayName, saved(kv, 'bob').isLead, saved(kv, 'bob').role], ['Theirs', true, 'editor']);
+});
+
+test('while the room cannot say who is an admin, signing in works but admin actions are refused', async () => {
+  const salt = genSaltHex();
+  const t = await liveRoom([person('ann', 'admin', { salt, passwordHash: await hashPasswordPBKDF2('pw-ann-12', salt) })]);
+  t.env.APS_ROOM.get = () => ({ fetch: async () => { throw new Error('room down'); } });
+  assert.equal((await handleAuth(new Request('https://x/auth', { method: 'POST', body: JSON.stringify({ username: 'ann', password: 'pw-ann-12' }) }), t.env, {})).status, 200);
+  assert.equal((await t.post(handleAccountMe, 'ann', {})).status, 200);
+  const res = await t.post(handleUsersList, 'ann', {});
+  assert.equal(res.status, 503);
+  assert.match(res.data.error, /Try again/);
 });
 
 test('a confirmed email moves from an account that only typed it in', async () => {

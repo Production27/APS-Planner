@@ -11,6 +11,7 @@ import { blankProject } from './room-state.ts';
 import { hashPasswordPBKDF2, resolveIdentityFromToken } from './users.ts';
 import { signRoomToken } from './room-token.ts';
 import { ApsRoom } from './room-do.ts';
+import { handleAttachmentUpload } from './attachments.ts';
 import worker from './index.ts';
 import { makeFakeState, makeFakeWs, makeFakeR2 } from './test-fakes.mjs';
 
@@ -30,11 +31,8 @@ async function makeEnv() {
   const r2 = new Map([['backups/teamsync-1.json', 'b1'], ['backups/teamsync-2.json', 'b2'], ['attachments/x.pdf', 'x'], ['other/keep.txt', 'k'],
     ...['backups-shop/a.json', 'backups-audit/2026-12-01.json', 'backups-accounts/latest.json', 'trash/attachments/y.pdf', 'sawfiles/1', 'bunk-organizer/saved_jobs/x.json'].map((k) => [k, 'x'])]);
   const state = makeFakeState([]);
-  const room = new ApsRoom(state, {});
-  const mail = new ApsRoom(makeFakeState([]), {});
   const p = blankProject('Advanced');
   p.jobs = { j1: { id: 'j1', name: 'Smith House' } };
-  room.roomState = { projects: { p1: p } };
   await state.storage.put({ 'p|p1|j|j1': { id: 'j1' }, meta: { v: 2 } });
   let backupsRun = 0;
   const env = {
@@ -59,11 +57,14 @@ async function makeEnv() {
       async delete(keys) { (Array.isArray(keys) ? keys : [keys]).forEach((k) => r2.delete(k)); },
       async put(k, v) { r2.set(k, v); if (k.startsWith('backups/')) backupsRun++; },
     },
-    APS_ROOM: { idFromName: (n) => ({ n }), get: ({ n }) => ({ fetch: (url, init) => (n === 'aps-claude-mail' ? mail : room).fetch(new Request(url, init)) }) },
+    APS_ROOM: { idFromName: (n) => ({ n }), get: ({ n }) => ({ fetch: (url, init) => (n === 'aps-claude-mail' ? env._mail : env._room).fetch(new Request(url, init)) }) },
     ACCOUNTS_BUCKET: makeFakeR2({ 'backups-accounts/latest.json': 'x', 'anything else': 'x' }),
-    _kv: kv, _r2: r2, _state: state, _room: room, _mail: mail, get _backupsRun() { return backupsRun; },
+    _kv: kv, _r2: r2, _state: state, get _backupsRun() { return backupsRun; },
   };
-  room.accounts.kv = env.USERS_KV;
+  const room = new ApsRoom(state, env), mail = new ApsRoom(makeFakeState([]), env);
+  room.roomState = { projects: { p1: p } };
+  env._room = room;
+  env._mail = mail;
   return env;
 }
 const tokenFor = (username, role) => signRoomToken('test-secret', { username, displayName: username, role, assignedProjectId: null });
@@ -221,24 +222,110 @@ test('a store that will not empty: the schedule stays, TeamSync stays closed aft
   assert.ok(JSON.parse(env._kv.get(DELETION_KV_KEY)).startedAt);
   const restarted = new ApsRoom(env._state, env);
   assert.equal((await restarted.fetch(new Request('https://internal/internal/export'))).status, 503);
-  assert.equal((await handleDeletionCancel(req({ token: await tokenFor('second', 'admin') }), env, {})).status, 401, 'no accounts left to cancel it with');
+  assert.equal((await handleDeletionCancel(req({ token: await tokenFor('second', 'admin') }), env, {})).status, 503, 'too late to cancel');
   unhook();
   assert.equal(await runDueDeletion(env, due()), true);
   assert.equal(env._kv.size, 0);
 });
 
-test('cancelled just as it starts: nothing is deleted and everything opens again; once started it cannot be cancelled', async () => {
+// Cancels while the scheduled job is just reading the request, whichever way
+// round the two then happen (a room object may make the cancellation wait).
+function cancelDuringStart(env) {
+  let answer = null;
+  const unhook = hook(env.USERS_KV, 'get', async (real, k) => {
+    const v = await real(k);
+    if (k === DELETION_KV_KEY && !answer) {
+      answer = tokenFor('second', 'admin').then((token) => handleDeletionCancel(req({ token }), env, {}));
+      await Promise.race([answer, new Promise((r) => setTimeout(r, 50))]);
+    }
+    return v;
+  });
+  return async () => { unhook(); return answer; };
+}
+test('cancelled at the very moment it starts: either nothing is deleted, or the admin is told it has started', async () => {
   const env = await makeEnv();
   await schedule(env);
-  const unhook = hook(env.USERS_KV, 'put', async (real, k, v) => { await real(k, v); if (k === DELETION_KV_KEY) env._kv.delete(k); });
-  assert.equal(await runDueDeletion(env, due()), false);
-  unhook();
-  assert.ok(env._kv.has('user:boss') && env._r2.has('backups/teamsync-1.json') && env._state._store.has('p|p1|j|j1'));
-  assert.equal((await env._room.fetch(new Request('https://internal/internal/export'))).status, 200);
+  const cancelled = cancelDuringStart(env);
+  const ran = await runDueDeletion(env, due());
+  const res = await cancelled();
+  if (res.status === 200) assert.ok(!ran && env._kv.has('user:boss') && env._state._store.has('p|p1|j|j1'), 'told it was cancelled, and it ran');
+  else assert.match((await res.json()).error, /has started/);
+  assert.notEqual(ran, res.status === 200);
+});
+
+test('a cancelled deletion never runs, not even when KV would not let go of it; what is left in KV goes on the next run', async () => {
+  const env = await makeEnv();
   await schedule(env);
-  env._kv.set(DELETION_KV_KEY, JSON.stringify({ ...JSON.parse(env._kv.get(DELETION_KV_KEY)), startedAt: 1 }));
-  assert.equal((await handleDeletionCancel(req({ token: await tokenFor('second', 'admin') }), env, {})).status, 409);
+  const unhook = hook(env.USERS_KV, 'delete', async (real, k) => { if (k === DELETION_KV_KEY) throw new Error('KV down'); return real(k); });
+  assert.equal((await handleDeletionCancel(req({ token: await tokenFor('second', 'admin') }), env, {})).status, 200);
+  unhook();
   assert.ok(env._kv.has(DELETION_KV_KEY));
+  assert.equal(await runDueDeletion(env, due()), false);
+  assert.ok(env._kv.has('user:boss') && env._state._store.has('p|p1|j|j1'));
+  assert.equal(env._kv.has(DELETION_KV_KEY), false);
+});
+
+test('a request that makes no sense deletes and closes nothing, and is taken away', async () => {
+  const at = Date.now() - DELETION_DELAY_MS;
+  for (const bad of ['{', '5', { executeAt: 0 }, { executeAt: 0, startedAt: 1 }, { requestedBy: 'boss', requestedAt: 0, executeAt: 0, startedAt: 1 }, { requestedAt: at, executeAt: at + DELETION_DELAY_MS },
+    { requestedBy: 'boss', requestedAt: at, executeAt: at + 1 }, { requestedBy: 'boss', requestedAt: at, executeAt: at + DELETION_DELAY_MS, startedAt: 'yes' }]) {
+    const env = await makeEnv(), text = typeof bad === 'string' ? bad : JSON.stringify(bad);
+    env._kv.set(DELETION_KV_KEY, text);
+    assert.notEqual((await worker.fetch(new Request('https://x/account/me', { method: 'POST', body: '{}' }), env, { waitUntil() {}, passThroughOnException() {} })).status, 503, text);
+    assert.equal(await runDueDeletion(env), false, text);
+    assert.ok(env._kv.has('user:boss') && env._state._store.has('p|p1|j|j1'), text);
+    assert.equal(env._kv.has(DELETION_KV_KEY), false, text);
+  }
+});
+
+test('a room and mailbox left closed with no deletion to finish open again on the next scheduled run', async () => {
+  const env = await makeEnv();
+  for (const o of [env._room, env._mail]) await o.fetch(new Request('https://internal/internal/wipe?step=close', { method: 'POST', body: '{"id":"gone"}' }));
+  assert.equal((await env._room.fetch(new Request('https://internal/internal/export'))).status, 503);
+  await worker.scheduled({}, env, { waitUntil() {} }).catch(() => {});
+  for (const o of [env._room, env._mail]) assert.equal((await o.fetch(new Request('https://internal/internal/export'))).status, 200);
+  assert.ok(env._state._store.has('p|p1|j|j1'));
+});
+
+test('a start that cannot be stored leaves TeamSync open, and the next run does it', async () => {
+  const env = await makeEnv();
+  await schedule(env);
+  const unhook = hook(env._state.storage, 'put', async (real, k, v) => { if (k === 'closed-for-deletion') throw new Error('storage'); return real(k, v); });
+  await runDueDeletion(env, due()).catch(() => {});
+  unhook();
+  assert.equal((await env._room.fetch(new Request('https://internal/internal/export'))).status, 200);
+  assert.ok(env._kv.has('user:boss'));
+  assert.equal(await runDueDeletion(env, due()), true);
+});
+
+test('with the version before this one, which only knows KV: its request runs when due and can be cancelled, and its cancellation counts', async () => {
+  const at = Date.now() - DELETION_DELAY_MS, old = JSON.stringify({ requestedBy: 'boss', requestedAt: at, executeAt: at + DELETION_DELAY_MS });
+  let env = await makeEnv();
+  env._kv.set(DELETION_KV_KEY, old);
+  assert.equal((await (await handleDeletionStatus(req({ token: await tokenFor('eddie', 'editor') }), env, {})).json()).scheduled.requestedBy, 'boss');
+  assert.equal(await runDueDeletion(env), true);
+  env = await makeEnv();
+  env._kv.set(DELETION_KV_KEY, old);
+  assert.equal((await handleDeletionCancel(req({ token: await tokenFor('second', 'admin') }), env, {})).status, 200);
+  assert.equal(await runDueDeletion(env), false);
+  assert.ok(env._kv.has('user:boss'));
+  // Ours, cancelled there: it takes the record out of KV and tells nobody.
+  await schedule(env);
+  env._kv.delete(DELETION_KV_KEY);
+  const now = Date.now;
+  Date.now = () => now() + DELETION_DELAY_MS + 1000;
+  try { assert.equal(await runDueDeletion(env), false); } finally { Date.now = now; }
+  assert.ok(env._kv.has('user:boss'));
+});
+
+test('a file that finishes uploading after the deletion does not stay', async () => {
+  const env = await makeEnv();
+  await schedule(env);
+  const put = env.BACKUP_BUCKET.put;
+  env.BACKUP_BUCKET.put = async (k, v) => { env.BACKUP_BUCKET.put = put; await runDueDeletion(env, due()); return put(k, v); };
+  const res = await handleAttachmentUpload(new Request('https://x/attachments/upload?name=a.pdf', { method: 'POST', body: 'x', headers: { 'X-Aps-Token': await tokenFor('boss', 'admin') } }), env, {}, new URL('https://x/attachments/upload?name=a.pdf'));
+  assert.equal(res.status, 503);
+  assert.deepEqual([...env._r2.keys()], ['other/keep.txt']);
 });
 
 test('the scheduled job runs a due deletion instead of that run\'s backup, and backs up normally otherwise', async () => {
@@ -285,9 +372,8 @@ test('after a deletion, nothing an app held from before it can fill the room aga
 test('a room that was never emptied says nothing about it and takes changes from every app', async () => {
   const env = await makeEnv();
   await schedule(env);
-  const unhook = hook(env.USERS_KV, 'put', async (real, k, v) => { await real(k, v); if (k === DELETION_KV_KEY) env._kv.delete(k); });
-  assert.equal(await runDueDeletion(env, due()), false, 'cancelled as it starts');
-  unhook();
+  assert.equal((await handleDeletionCancel(req({ token: await tokenFor('second', 'admin') }), env, {})).status, 200);
+  assert.equal(await runDueDeletion(env, due()), false, 'cancelled');
   const ws = makeFakeWs({});
   await env._room.welcome(ws, { username: 'boss', displayName: 'boss', role: 'admin', assignedProjectId: null, view: null, projectId: null });
   assert.equal('wiped' in ws._sent[0], false);
@@ -298,7 +384,6 @@ test('a room that was never emptied says nothing about it and takes changes from
 test('a sign-in from before the deletion does not count for an account made again under the same name', async () => {
   const env = await makeEnv();
   await schedule(env);
-  env._room.env = env;
   const before = await tokenFor('boss', 'admin');
   assert.equal(await runDueDeletion(env, due()), true);
   await new Promise((r) => setTimeout(r, 5));

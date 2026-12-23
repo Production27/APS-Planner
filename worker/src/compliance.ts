@@ -14,8 +14,8 @@ import { TRASH } from './attachment-files.ts';
 import { SAW_FILES_PREFIX } from './saw-files.ts';
 import { mailStub } from './claude-mail.ts';
 import { recordAudit, clientIp } from './audit.ts';
-import { DELETION_KV_KEY, getScheduledDeletion } from './closing.ts';
-import type { ScheduledDeletion } from './closing.ts';
+import { CLOSED_MESSAGE, DELETION_KV_KEY, DELETION_DELAY_MS, deletion } from './closing.ts';
+import type { DeletionAnswer } from './closing.ts';
 import type { RoomState } from './types.ts';
 
 // POST { token, from, to, after? } -> { entries, cursor }. from/to are ms
@@ -97,14 +97,14 @@ export const handleDataExport = signedIn('admin', async ({ request, env, cors: c
 //      deletion happened. One that fails part way stays closed and carries on
 //      at the next run; it can't be cancelled any more.
 // Nothing else starts a deletion.
-export { DELETION_KV_KEY, getScheduledDeletion };
-export const DELETION_DELAY_MS = 7 * 24 * 60 * 60 * 1000;
+// The request itself is looked after in closing.ts.
+export { DELETION_KV_KEY, DELETION_DELAY_MS };
 export const DELETION_CONFIRM_PHRASE = "DELETE ALL DATA";
 
 // POST { token } -> { scheduled: ScheduledDeletion | null }. Any signed-in
 // user: everyone should be able to see that deletion is pending.
 export const handleDeletionStatus = signedIn('user', async ({ env, cors: corsHeaders }: Call<{ token?: string }>) => {
-  return jsonResponse({ scheduled: await getScheduledDeletion(env) }, 200, corsHeaders);
+  return jsonResponse({ scheduled: (await deletion(env, { op: 'get' })).scheduled }, 200, corsHeaders);
 });
 
 // POST { token, password, confirm } -> { scheduled }.
@@ -115,11 +115,8 @@ export const handleDeletionSchedule = signedIn('admin', async ({ request, env, c
   if (!(await verifyCredentials(env, user.username, body.password))) {
     return jsonResponse({ error: "Password is incorrect" }, 403, corsHeaders);
   }
-  const existing = await getScheduledDeletion(env);
-  if (existing) return jsonResponse({ scheduled: existing }, 200, corsHeaders);
-  const now = Date.now();
-  const scheduled: ScheduledDeletion = { requestedBy: user.username, requestedAt: now, executeAt: now + DELETION_DELAY_MS };
-  await env.USERS_KV.put(DELETION_KV_KEY, JSON.stringify(scheduled));
+  const { scheduled, isNew } = await deletion(env, { op: 'schedule', by: user.username });
+  if (!isNew || !scheduled) return jsonResponse({ scheduled }, 200, corsHeaders);
   await recordAudit(env, { user: user.username, role: "admin", action: "Scheduled deletion of all company data", ip: clientIp(request),
     details: "deletes on " + new Date(scheduled.executeAt).toISOString() });
   return jsonResponse({ scheduled: scheduled }, 200, corsHeaders);
@@ -127,9 +124,8 @@ export const handleDeletionSchedule = signedIn('admin', async ({ request, env, c
 
 // POST { token } -> { scheduled: null }. Any admin can cancel.
 export const handleDeletionCancel = signedIn('admin', async ({ request, env, cors: corsHeaders, user }: Call<{ token?: string }>) => {
-  const existing = await getScheduledDeletion(env);
-  if (existing && existing.startedAt) return jsonResponse({ error: "The deletion has already started" }, 409, corsHeaders);
-  await env.USERS_KV.delete(DELETION_KV_KEY);
+  const existing = (await deletion(env, { op: 'cancel' })).scheduled;
+  if (existing && existing.startedAt) return jsonResponse({ error: CLOSED_MESSAGE + " It can't be cancelled any more." }, 409, corsHeaders);
   if (existing) {
     await recordAudit(env, { user: user.username, role: "admin", action: "Cancelled deletion of all company data", ip: clientIp(request),
       details: "had been requested by " + existing.requestedBy });
@@ -167,11 +163,11 @@ async function deleteAllKv(kv: KVNamespace): Promise<number> {
 }
 
 // Every store there is, by name: how to empty it, and how to see that it is.
-function stores(env: Env): { name: string; empty: () => Promise<number>; left: () => Promise<number> }[] {
+function stores(env: Env, id: string): { name: string; empty: () => Promise<number>; left: () => Promise<number> }[] {
   const out: { name: string; empty: () => Promise<number>; left: () => Promise<number> }[] = [];
   // Claude's mailbox is a second instance of the same object (claude-mail.ts).
   for (const [name, stub] of [["room", getRoomStub(env)], ["mailbox", mailStub(env)]] as const) {
-    out.push({ name, empty: async () => { await wipeStep(stub, name, ""); return 0; }, left: async () => (await wipeStep(stub, name, "left")).left || 0 });
+    out.push({ name, empty: async () => { await wipeStep(stub, name, "", { id }); return 0; }, left: async () => (await wipeStep(stub, name, "left")).left || 0 });
   }
   const r2 = (bucket: R2Bucket, prefix: string, name: string) => out.push({ name, empty: () => deleteR2Prefix(bucket, prefix), left: async () => (await bucket.list({ prefix, limit: 1 })).objects.length });
   r2(env.BACKUP_BUCKET, "backups/", "backups");
@@ -202,38 +198,40 @@ const settle = () => new Promise((r) => setTimeout(r, DELETION_TIMING.waitMs));
 // skips that run's backup). Throws if anything is left: TeamSync then stays
 // closed and the next run carries on.
 export async function runDueDeletion(env: Env, now?: number): Promise<boolean> {
-  const scheduled = await getScheduledDeletion(env);
-  if (!scheduled || scheduled.executeAt > (now === undefined ? Date.now() : now)) return false;
-  console.warn("Running scheduled deletion of all company data:", JSON.stringify(scheduled));
-  if (!scheduled.startedAt) await env.USERS_KV.put(DELETION_KV_KEY, JSON.stringify(Object.assign({}, scheduled, { startedAt: Date.now() })));
-  await wipeStep(getRoomStub(env), "room", "close");
-  await wipeStep(mailStub(env), "mailbox", "close");
-  if (!scheduled.startedAt) {
-    await settle();
-    // Cancelled in the same moment: nothing has been touched yet.
-    if (!(await getScheduledDeletion(env))) {
-      await wipeStep(getRoomStub(env), "room", "open");
-      await wipeStep(mailStub(env), "mailbox", "open");
-      return false;
-    }
+  let start: DeletionAnswer;
+  try { start = await deletion(env, { op: 'start', now }); } catch (e) {
+    console.error("A due deletion could not be looked for or started; the next run tries again:", e);
+    return false;
   }
+  const scheduled = start.scheduled;
+  if (!scheduled) {
+    if (start.damaged) await recordAudit(env, { user: "TeamSync", action: "Removed a damaged request to delete all company data", details: start.damaged });
+    // Normally open already; not if a run was interrupted.
+    try { await wipeStep(mailStub(env), "mailbox", "open"); } catch (e) { console.error("The mailbox may still be closed; the next run tries again:", e); }
+    return false;
+  }
+  const id = String(scheduled.id);
+  console.warn("Running scheduled deletion of all company data:", JSON.stringify(scheduled));
+  await wipeStep(mailStub(env), "mailbox", "close", { id });
+  if (start.isNew) await settle();
 
   const removed: Record<string, number> = {};
   let left: string[] = [];
   for (let round = 0; round < 3; round++) {
     if (round) await settle();
-    for (const s of stores(env)) removed[s.name] = (removed[s.name] || 0) + await s.empty();
+    for (const s of stores(env, id)) removed[s.name] = (removed[s.name] || 0) + await s.empty();
     // Every store looked at again, all in one go, after the last of them was emptied.
     left = [];
-    for (const s of stores(env)) if (await s.left()) left.push(s.name);
+    for (const s of stores(env, id)) if (await s.left()) left.push(s.name);
     if (!left.length) break;
   }
   if (left.length) throw new Error("Deletion not finished, still something in: " + left.join(", "));
 
-  await wipeStep(mailStub(env), "mailbox", "open");
-  await wipeStep(getRoomStub(env), "room", "open", { at: Date.now(), user: scheduled.requestedBy, action: "Deleted all company data",
+  await wipeStep(mailStub(env), "mailbox", "open", { id });
+  await wipeStep(getRoomStub(env), "room", "open", { id, at: Date.now(), user: scheduled.requestedBy, action: "Deleted all company data",
     details: "requested " + new Date(scheduled.requestedAt).toISOString() + "; removed " + removed.backups + " backups, " + removed.attachments + " attachments, " + removed["accounts and settings"] + " account/setting entries" });
-  await env.USERS_KV.delete(DELETION_KV_KEY);
+  // Done either way: a copy left here is removed by the next run.
+  try { await env.USERS_KV.delete(DELETION_KV_KEY); } catch (e) { console.error("Finished deletion still in KV:", e); }
   console.warn("Scheduled deletion complete:", JSON.stringify(removed));
   return true;
 }

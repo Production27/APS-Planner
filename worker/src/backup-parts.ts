@@ -108,7 +108,8 @@ export async function restoreAudit(env: Env, key: string): Promise<{ rows: numbe
 
 // ---- Accounts and sign-in settings ----
 export interface AccountsFile { format: 'teamsync-accounts-v1'; at: string; users: UserRecord[]; settings: Record<string, string> }
-const KEEP = /^(sso-settings|security-policy|admin_notices|admin_notices_seen:.+|notify:.+)$/;
+// The same list is in worker/scripts/recover-accounts.mjs; a test compares them.
+export const KEEP = /^(sso-settings|security-policy|admin_notices|admin_notices_seen:.+|notify:.+)$/;
 // Sign-in state and tokens (all short-lived or made again), counters, the
 // email index (rebuilt from the accounts), and switches that must not come back
 // by themselves.
@@ -157,14 +158,27 @@ export async function missingAccounts(env: Env, file: AccountsFile): Promise<str
 // touched, so a restore can't undo a demotion or a password reset. Whoever
 // comes back has to sign in again. An address another account has by now stays
 // with that account: the person comes back without it, and is named in
-// `withoutEmail`.
+// `withoutEmail`. The settings go first and an account only after its own, so a
+// restore that stops half-way is finished by running it again.
 export async function restoreAccounts(env: Env, file: AccountsFile, names: string[], actor: string): Promise<{ accounts: string[]; settings: string[]; withoutEmail: string[] }> {
   const wanted = new Set(names.map(normalizeUsername));
   const accounts: string[] = [], settings: string[] = [], withoutEmail: string[] = [];
+  const now = await currentUsers(env);
+  if (!now) throw new Error('Could not read the accounts');
+  // Someone named who is there already gets the settings they lack, unless it
+  // is another account under the same name.
+  const theirs = new Set(file.users.filter((u) => { const n = now.find((x) => x.username === u.username); return wanted.has(u.username) && (!n || n.createdAt === u.createdAt); }).map((u) => u.username));
+  for (const [k, v] of Object.entries(file.settings || {})) {
+    const whose = /^(?:notify|admin_notices_seen):(.+)$/.exec(k);
+    if (!KEEP.test(k) || (whose && !theirs.has(whose[1]))) continue;
+    if ((await env.USERS_KV.get(k)) !== null) continue;
+    await env.USERS_KV.put(k, v);
+    settings.push(k);
+  }
   for (const saved of file.users) {
     if (!wanted.has(saved.username)) continue;
     const { email, emailConfirmed, googleEmail, ...rest } = forBackup(saved);
-    const record = Object.assign(rest, { tokensValidAfter: Date.now() }) as UserRecord;
+    const record = Object.assign(rest, { tokensValidAfter: Date.now(), acctRestored: Date.now() }) as UserRecord;
     const address = email || googleEmail;
     let r = await changeAccount(env, { op: 'create', actor, record, email: address ? { address, confirmed: emailConfirmed !== false, onlyIfFree: true } : undefined });
     if (r.problem === 'email') {
@@ -173,13 +187,6 @@ export async function restoreAccounts(env: Env, file: AccountsFile, names: strin
     }
     if (r.ok) accounts.push(saved.username);
     else if (r.problem !== 'taken') throw new Error('@' + saved.username + ': ' + (r.error || r.problem));
-  }
-  for (const [k, v] of Object.entries(file.settings || {})) {
-    const whose = /^(?:notify|admin_notices_seen):(.+)$/.exec(k);
-    if (!KEEP.test(k) || (whose && accounts.indexOf(whose[1]) === -1)) continue;
-    if ((await env.USERS_KV.get(k)) !== null) continue;
-    await env.USERS_KV.put(k, v);
-    settings.push(k);
   }
   return { accounts, settings, withoutEmail };
 }

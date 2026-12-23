@@ -266,7 +266,7 @@ test('admins set each account\'s email in Manage Users; one email can\'t be on t
 // ---- people adding their own email (Settings > My email) ----
 
 // Runs "Connect Google account" for a signed-in person, like a browser would.
-async function browserConnect(env, sessionToken, googleEmail, claims) {
+async function browserConnect(env, sessionToken, googleEmail, claims, meanwhile) {
   const { ticket } = await (await handleSsoLinkTicket(jreq({ token: sessionToken }), env, {})).json();
   const startUrl = WORKER + '/sso/google/start?return=' + encodeURIComponent(APP) + '&link=' + encodeURIComponent(ticket);
   const start = await handleGoogleStart(getReq(startUrl), env, new URL(startUrl));
@@ -274,6 +274,7 @@ async function browserConnect(env, sessionToken, googleEmail, claims) {
   const state = to.searchParams.get('state');
   google.nextIdToken = () => signIdToken(claimsFor(googleEmail, to.searchParams.get('nonce'), claims));
   const cbUrl = WORKER + '/sso/google/callback?code=abc&state=' + state;
+  if (meanwhile) await meanwhile();
   const cb = await handleGoogleCallback(getReq(cbUrl, start.headers.get('Set-Cookie').split(';')[0]), env, new URL(cbUrl), undefined);
   return new URLSearchParams((cb.headers.get('Location') || '').split('#')[1] || '');
 }
@@ -355,4 +356,24 @@ test('admin-set emails (including ones saved before confirmation existed) are co
   const boss = await tokenOf(env, 'boss');
   await handleUsersUpdate(jreq({ token: boss, targetUsername: 'eve', newRole: 'editor', newEmail: 'eve@aps-cut.com' }), env, {});
   assert.equal(JSON.parse(env.USERS_KV._store.get('user:eve')).emailConfirmed, true);
+});
+
+test('a Google link or code begun before the account was removed and made again does not touch the new one', async () => {
+  resetJwksCache();
+  const { env } = await makeEnv();
+  await enable(env);
+  const boss = await tokenOf(env, 'boss'), eve = await tokenOf(env, 'eve');
+  const again = async (name) => {
+    await new Promise((r) => setTimeout(r, 3));
+    await handleUsersRemove(jreq({ token: boss, targetUsername: name }), env, {});
+    assert.equal((await handleUsersAdd(jreq({ token: boss, newUsername: name, newPassword: 'secret1-12', newEmail: name + '@new.co' }), env, {})).status, 200);
+  };
+  const back = await browserConnect(env, eve, 'eve@gmail.com', undefined, () => again('eve'));
+  assert.equal(back.get('sso_error'), 'expired');
+  assert.equal(JSON.parse(env.USERS_KV._store.get('user:eve')).email, 'eve@new.co');
+  const code = (await browserSignIn(env, 'bob@aps-cut.com')).fragment.get('sso_code');
+  await new Promise((r) => setTimeout(r, 3));
+  await handleUsersRemove(jreq({ token: boss, targetUsername: 'bob' }), env, {});
+  await handleUsersAdd(jreq({ token: boss, newUsername: 'bob', newPassword: 'secret1-12', newEmail: 'bob@aps-cut.com' }), env, {});
+  assert.equal((await handleSsoRedeem(jreq({ code }), env, {}, undefined)).status, 401);
 });
