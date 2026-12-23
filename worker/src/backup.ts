@@ -246,13 +246,16 @@ export async function handleListBackups(request: Request, env: Env, corsHeaders:
       key: o.key,
       size: o.size,
       uploaded: o.uploaded,
-      date: new Date(o.uploaded).toLocaleString("en-US", { timeZone: "America/Chicago" })
+      // An audit file is one day, whenever it was last written.
+      date: part === 'audit' ? o.key.slice(AUDIT_BACKUPS.length, -5) : new Date(o.uploaded).toLocaleString("en-US", { timeZone: "America/Chicago" })
     }));
   const saved = await readBackupStatus(env);
   const status: Record<string, { lastGoodAt: number | null; overdue: boolean; error?: string }> = {};
   PARTS.forEach((p) => {
-    const at = (saved[p] && saved[p]!.okAt) || null;
-    status[p] = { lastGoodAt: at, overdue: !at || Date.now() - at > BACKUP_OVERDUE_MS, error: saved[p] && saved[p]!.error };
+    let at = (saved[p] && saved[p]!.okAt) || null;
+    // Before this version kept a record: the newest copy itself.
+    if (!at && p === part && p === 'projects' && backups.length) at = new Date(backups[0].uploaded).getTime();
+    status[p] = { lastGoodAt: at, overdue: at ? Date.now() - at > BACKUP_OVERDUE_MS : p === 'projects', error: saved[p] && saved[p]!.error };
   });
   return jsonResponse({ backups, part, status }, 200, corsHeaders);
 }
