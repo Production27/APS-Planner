@@ -70,6 +70,8 @@ interface RoomAttachment extends Attachment {
   sync?: number;
   // The client's address at connect time, for the audit trail.
   ip?: string;
+  // The backup restore that was the latest one when this app connected.
+  restore?: number;
   // Set for writes that arrive through an integration rather than the app
   // ("Claude" for the connector, see worker/src/mcp/); added to each audit row.
   via?: string;
@@ -628,8 +630,8 @@ export class ApsRoom {
 
   // A newly accepted connection: remember who it is, send it everything.
   async welcome(server: WebSocket, attachment: RoomAttachment): Promise<void> {
-    server.serializeAttachment(attachment);
     const roomState = await this.loadRoomState();
+    server.serializeAttachment({ ...attachment, restore: roomState.restoredAt || 0 });
     server.send(snapshotPayload(roomState, attachment, this.wipedAt));
     this.broadcastPresence({ to: server });
   }
@@ -731,6 +733,13 @@ export class ApsRoom {
     }
     if (this.refusesOldApps() && msg && needsCurrentApp(msg)) {
       // No answer, so it stays "waiting" there; coming back is refused above.
+      ws.close(4003, 'Reload TeamSync');
+      return;
+    }
+    // An older app goes by its clock, so what it sent before a backup was
+    // restored could look newer than the backup. It connects again, gets the
+    // restored schedule and works on from there.
+    if (msg && needsCurrentApp(msg) && attachment && (attachment.restore || 0) !== ((this.roomState || await this.loadRoomState()).restoredAt || 0)) {
       ws.close(4003, 'Reload TeamSync');
       return;
     }

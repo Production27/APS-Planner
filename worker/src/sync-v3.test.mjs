@@ -70,6 +70,30 @@ test('an ordinary save can\'t change the project\'s name or header; only the one
   assert.equal(one(c).status, 'saved');
 });
 
+test('a create for a project that exists changes neither its name nor its header, whoever sends it', () => {
+  for (const role of ['commenter', 'editor', 'projectAdmin', 'admin']) {
+    const r = applyMessage(room(), batch([{ id: 'j1', name: 'Job 1', comments: [] }], { j1: 100 }, { create: true, name: 'Taken over', header: { title: 'Taken over' } }), as(role));
+    assert.equal(r.changed, false, role);
+    assert.equal(one(r).status, 'same', role);
+    assert.deepEqual([r.state.projects.p1.name, r.state.projects.p1.header.title], ['P1', 'P1'], role);
+  }
+  for (const role of ['commenter', 'editor']) {
+    const r = applyMessage({ projects: {} }, batch([], {}, { create: true, name: 'N', header: { title: 'N' } }), as(role));
+    assert.match(r.error, /isn’t allowed/, role);
+    assert.deepEqual(r.state.projects, {});
+  }
+});
+
+test('the same through a connection: a commenter and an editor can\'t rename a project with a create', async () => {
+  for (const role of ['commenter', 'editor']) {
+    const ws = makeFakeWs({ ...as(role), proto: 2, sync: 3 });
+    const r = new ApsRoom(makeFakeState([ws]), {});
+    r.roomState = room();
+    await r.webSocketMessage(ws, JSON.stringify(batch([], {}, { create: true, name: 'Taken over', header: { title: 'Taken over' } })));
+    assert.deepEqual([r.roomState.projects.p1.name, r.roomState.projects.p1.header.title], ['P1', 'P1'], role);
+  }
+});
+
 test('nothing but a create brings a removed project back', () => {
   const empty = { projects: {} };
   assert.equal(one(applyMessage(empty, batch([{ id: 'j1' }], { j1: 100 }), admin)).status, 'deleted');
@@ -237,6 +261,38 @@ test('a delete from before a backup was restored removes nothing', () => {
   const v = state.projects.p1.jobs.j1.updatedAt, c = state.projects.p1.boardCards.c1.updatedAt;
   assert.equal(applyMessage(state, del({ base: v, also: [{ kind: 'boardCards', id: 'c1', base: c }] }), admin).changed, false);
   assert.equal(applyMessage(state, del({ base: v, restore: state.restoredAt, also: [{ kind: 'boardCards', id: 'c1', base: c }] }), admin).changed, true);
+});
+
+test('a project that a restore brought back is not removed by a message from before it', () => {
+  const state = restoredState(room(), { projects: { p1: project({ jobs: {}, boardCards: {} }) } });
+  assert.match(applyMessage(state, { type: 'removeProject', projectId: 'p1' }, admin).error, /backup was restored/);
+  assert.ok(state.projects.p1);
+  assert.equal(applyMessage(state, { type: 'removeProject', projectId: 'p1', restore: state.restoredAt }, admin).changed, true);
+});
+
+test('a restore into an empty room outranks what apps still hold as well', () => {
+  const state = restoredState({ projects: {} }, room(), 5000);
+  assert.equal(state.restoredAt, 5000);
+  assert.ok(state.projects.p1.jobs.j1.updatedAt >= 5000);
+  assert.equal(one(applyMessage(state, batch([{ id: 'j1', name: 'Old edit' }], { j1: 100 }), admin)).status, 'conflict');
+  assert.equal(applyMessage(state, del({ base: 100 }), admin).changed, false);
+});
+
+test('an older app connected since before a restore can\'t save over it, not even with a later clock; after reconnecting it can', async () => {
+  const r = new ApsRoom(makeFakeState([]), {});
+  r.roomState = room();
+  const ws = makeFakeWs();
+  await r.welcome(ws, { ...admin, proto: 2 });
+  await r.fetch(new Request('https://internal/internal/import', { method: 'POST', body: JSON.stringify({ projects: { p1: project() } }) }));
+  let closed = 0;
+  ws.close = (code) => { closed = code; };
+  const later = JSON.stringify({ ...oldSave, jobs: [{ ...oldSave.jobs[0], updatedAt: Date.now() + 60000 }] });
+  await r.webSocketMessage(ws, later);
+  assert.deepEqual([closed, r.roomState.projects.p1.jobs.j1.name], [4003, 'Job 1']);
+  const again = makeFakeWs();
+  await r.welcome(again, { ...admin, proto: 2 });
+  await r.webSocketMessage(again, later);
+  assert.equal(r.roomState.projects.p1.jobs.j1.name, 'Old copy');
 });
 
 test('a project with anything in it can\'t be removed; an empty one can', () => {

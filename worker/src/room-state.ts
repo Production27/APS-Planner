@@ -440,8 +440,12 @@ function sameContent(a: unknown, b: unknown): boolean {
 //
 // name/header are taken from the message that creates a project, and from
 // older apps, which send them on every save.
-export function handleUpsertProjectBatch(project: Project, msg: UpsertProjectBatchMessage, attachment?: Attachment | null): HandlerResult {
+export function handleUpsertProjectBatch(project: Project, msg: UpsertProjectBatchMessage, attachment?: Attachment | null, isNew = false): HandlerResult {
   const versioned = !!msg.base;
+  // Only the message that really starts the project brings its name and header.
+  // Saying `create` isn't enough: it may be a repeat, or someone who may not.
+  // (Batches without `base` had both taken out before this, by role.)
+  const setsUp = versioned ? isNew : true;
   const role = attachment ? attachment.role : 'admin';
   const items: ItemResult[] = [];
   let next = project;
@@ -491,7 +495,7 @@ export function handleUpsertProjectBatch(project: Project, msg: UpsertProjectBat
     return partlyRefused ? result('refused', incoming, 'role') : result('saved', incoming);
   }
 
-  if ((!versioned || msg.create) && typeof msg.name === 'string' && msg.name !== next.name) {
+  if (setsUp && typeof msg.name === 'string' && msg.name !== next.name) {
     ensureCloned();
     next.name = msg.name;
     changed = true;
@@ -499,7 +503,7 @@ export function handleUpsertProjectBatch(project: Project, msg: UpsertProjectBat
   SYNC_KINDS.forEach(function (kind) {
     ((msg[kind] as unknown as WireItem[]) || []).forEach(function (item) { items.push(saveItem(kind, item)); });
   });
-  if ((!versioned || msg.create) && msg.header && typeof msg.header === 'object' && isSafeHeader(msg.header)) {
+  if (setsUp && msg.header && typeof msg.header === 'object' && isSafeHeader(msg.header)) {
     ensureCloned();
     next.header = withKeptHeaderFields(msg.header, next.header);
     changed = true;
@@ -791,6 +795,10 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
     if (there && SYNC_KINDS.some(function (kind) { return Object.keys(there[kind] || {}).length > 0; })) {
       return { state, changed: false, error: 'That project has jobs, cards or events in it, so it was not removed' };
     }
+    // Sent before a backup brought it back.
+    if (there && state.restoredAt && msg.restore !== state.restoredAt) {
+      return { state, changed: false, error: 'A backup was restored since, so that project was not removed' };
+    }
     const result = removeProject(state, msg.projectId);
     return {
       state: result.state,
@@ -812,6 +820,9 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
     SYNC_KINDS.forEach(function (kind) { (batch[kind] || []).forEach(function (it) { items.push({ kind, id: String(it && it.id), status: 'deleted' }); }); });
     return { state, changed: false, ack: { type: 'ack', msgId: msg.msgId, items } };
   }
+  if (!known && msg.type === 'upsertProjectBatch' && msg.base && attachment && !tierAtLeast(attachment.role, 'projectAdmin')) {
+    return { state, changed: false, error: 'Your account isn’t allowed to add a project' };
+  }
   if (!known && msg.exact) return { state, changed: false, error: 'That project no longer exists' };
 
   let working = ensureProject(state, msg.projectId, msg.seedProjectName as string | undefined);
@@ -822,7 +833,7 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
     case 'upsertJob': result = handleUpsertJob(project, msg as { job?: Job }, attachment); break;
     case 'upsertCard': result = handleUpsertCard(project, msg as { card?: BoardCard }); break;
     case 'upsertCalendarEvent': result = handleUpsertCalendarEvent(project, msg as { event?: CalendarEvent }); break;
-    case 'upsertProjectBatch': result = handleUpsertProjectBatch(project, msg as UpsertProjectBatchMessage, attachment); break;
+    case 'upsertProjectBatch': result = handleUpsertProjectBatch(project, msg as UpsertProjectBatchMessage, attachment, !known); break;
     case 'setBoardColumns': result = handleSetWholeField(project, msg as { baseFieldRevision?: number; value?: unknown }, 'boardColumns'); break;
     case 'setFieldOptions': result = handleSetWholeField(project, msg as { baseFieldRevision?: number; value?: unknown }, 'fieldOptions'); break;
     case 'setHeader': result = handleSetWholeField(project, msg as { baseFieldRevision?: number; value?: unknown }, 'header'); break;
@@ -870,8 +881,8 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
 //   - what was added after the backup is remembered as deleted, so no app
 //     brings it back; what was deleted after it is no longer deleted
 export function restoredState(previous: RoomState, imported: RoomState, now: number = Date.now()): RoomState {
+  // Also into an empty room: apps may still hold what was there before.
   const old = (previous && previous.projects) || {};
-  if (!Object.keys(old).length) return imported;
   const out: RoomState = { projects: {}, restoredAt: Math.max(now, (previous.restoredAt || 0) + 1) };
   Object.keys(imported.projects).forEach(function (pid) {
     const was: Partial<Project> = old[pid] || {};
