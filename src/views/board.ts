@@ -377,6 +377,29 @@ function dropNeedsManualOverride(targetColumnId: string): boolean {
   return !(targetCol && targetCol.hideFromSchedule);
 }
 
+// What a person moving a card to another column does to it, by drag or by the
+// phone's column menu. Returns the column's name.
+function moveCardByHand(card: BoardCard, targetColumnId: string): string {
+  const targetCol = BOARD_COLUMNS.find((c) => c.id === targetColumnId);
+  const label = targetCol ? targetCol.label : targetColumnId;
+  setCardColumn(card, targetColumnId);
+  if (card.jobId) {
+    // Job-linked cards are normally auto-positioned by date; a manual
+    // move overrides that for 24 hours, or until the job's dates are
+    // re-saved (see autoSaveJobForm()), whichever comes first — unless
+    // the target is a hideFromSchedule board, which doesn't need one.
+    if (dropNeedsManualOverride(targetColumnId)) {
+      card.manualColumn = targetColumnId;
+      card.manualColumnUntil = Date.now() + 24 * 60 * 60 * 1000;
+    } else {
+      card.manualColumn = null;
+      card.manualColumnUntil = null;
+    }
+    logActivity('manually moved "' + card.title + '" to "' + label + '"');
+  }
+  return label;
+}
+
 function handleColumnDrop(e: DragEvent, body = e.currentTarget as HTMLElement): void {
   if (draggedColId) return;
   e.preventDefault();
@@ -409,52 +432,24 @@ function handleColumnDrop(e: DragEvent, body = e.currentTarget as HTMLElement): 
   }
   if (!confirmChecklistBeforeMove(card)) return;
 
-  setCardColumn(card, targetColumnId);
-  if (card.jobId) {
-    // Job-linked cards are normally auto-positioned by date; a manual
-    // drop overrides that for 24 hours, or until the job's dates are
-    // re-saved (see autoSaveJobForm()), whichever comes first — unless
-    // the target is a hideFromSchedule board, which doesn't need one.
-    if (dropNeedsManualOverride(targetColumnId)) {
-      card.manualColumn = targetColumnId;
-      card.manualColumnUntil = Date.now() + 24 * 60 * 60 * 1000;
-    } else {
-      card.manualColumn = null;
-      card.manualColumnUntil = null;
-    }
-    const targetCol = BOARD_COLUMNS.find((c) => c.id === targetColumnId);
-    logActivity('manually moved "' + card.title + '" to "' + (targetCol ? targetCol.label : targetColumnId) + '"');
-  }
-
+  moveCardByHand(card, targetColumnId);
   syncBoardCardsFromDOM(card, next, previous);
   saveBoardCards();
   requestAnimationFrame(() => renderBoard());
 }
 
 // Touch-friendly equivalent of dropping a card into a different column via
-// handleColumnDrop() above — same logic (manual-override on job-linked
-// cards, activity log, save+re-render), just triggered from the mobile
+// handleColumnDrop() above — same rules (moveCardByHand()), just triggered from the mobile
 // <select> in buildCardProps() instead of a native HTML5 drag, which doesn't
 // fire on touchscreens.
 function moveCardToColumn(cardId: string, targetColumnId: string): void {
   const card = boardCards.find((c) => String(c.id) === String(cardId));
   if (!card || card.column === targetColumnId) return;
   if (!confirmChecklistBeforeMove(card)) return;
-  const targetCol = BOARD_COLUMNS.find((c) => c.id === targetColumnId);
-  setCardColumn(card, targetColumnId);
-  if (card.jobId) {
-    if (dropNeedsManualOverride(targetColumnId)) {
-      card.manualColumn = targetColumnId;
-      card.manualColumnUntil = Date.now() + 24 * 60 * 60 * 1000;
-    } else {
-      card.manualColumn = null;
-      card.manualColumnUntil = null;
-    }
-    logActivity('manually moved "' + card.title + '" to "' + (targetCol ? targetCol.label : targetColumnId) + '"');
-  }
+  const label = moveCardByHand(card, targetColumnId);
   saveBoardCards();
   renderBoard();
-  showToast('Moved to "' + (targetCol ? targetCol.label : targetColumnId) + '"', 'success');
+  showToast('Moved to "' + label + '"', 'success');
 }
 
 function getDragAfterElement(container: HTMLElement, y: number): Element | null {

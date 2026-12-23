@@ -933,7 +933,7 @@
      invisible hit box than the visual line itself (via margin-left, which
      doesn't affect the element's own "left" that the drag math and the
      whole-job move's drag-along (see the isJobSpan branch in
-     onBarMoveMove()) both read/write) since 2px is too thin to reliably
+     applyBarMoveMove()) both read/write) since 2px is too thin to reliably
      grab on its own. */
   .job-span-task-tick {
     position: absolute; width: 10px; margin-left: calc(-1 * var(--s-1-25)); height: 32px;

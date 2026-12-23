@@ -1,8 +1,8 @@
 // Gantt view: the bar/tick drag-and-resize mechanics
 // (cascadeShiftLaterTasks/startBarResizeRight/startBarResizeLeft/
-// onBarResizeMove/applyBarResizeMove/onBarResizeEnd/startTickResize/
-// onTickResizeMove/applyTickResizeMove/onTickResizeEnd/startBarMove/
-// onBarMoveMove/applyBarMoveMove/onBarMoveEnd), the view-state toggles
+// applyBarResizeMove/onBarResizeEnd/startTickResize/
+// applyTickResizeMove/onTickResizeEnd/startBarMove/
+// applyBarMoveMove/onBarMoveEnd), the view-state toggles
 // (collapse/expand, job focus, the date popover, and the task tooltip —
 // getSubUnitKey/toggleTasksPhaseExpanded/
 // toggleTasksSubPhaseExpanded/expandAllGantt/collapseAllGantt/
@@ -118,11 +118,11 @@ interface BarResizeState {
   task: GanttTask;
   bar: HTMLElement;
   startX: number;
-  startDateObj?: Date;
-  finishDateObj?: Date;
+  startDateObj: Date;
+  finishDateObj: Date;
   initialDuration: number;
   currentDuration: number;
-  origLeftPx?: number;
+  origLeftPx: number;
 }
 
 interface TickResizeState {
@@ -299,30 +299,62 @@ function shiftTaskDays(t: GanttTask, days: number): void {
   t.finish = toIsoDate(newFinish);
 }
 
-function startBarResizeRight(e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void {
-  e.preventDefault();
-  e.stopPropagation();
-  if (!hasMinTier('editor')) return;
-  const found = findTask(jobId, taskId);
-  if (!found) return;
-  const task = found.task;
-  const s = new Date(task.start + 'T00:00:00');
-  const f = new Date(task.finish + 'T00:00:00');
-  const initialDuration = getDaysDiff(s, f) + 1;
+// ===== The three schedule drags (a bar's edge, a condensed bar's divider, a
+// whole bar) share the pieces below; each keeps its own state and feedback. =====
 
-  barResizeState = {
-    side: 'right', jobId, taskId, task, bar, startX: e.clientX,
-    startDateObj: s, initialDuration, currentDuration: initialDuration,
+// Runs a drag's update once per animation frame instead of on every raw
+// mousemove: each update writes the tooltip and then measures it, which
+// forces a layout. flush() runs an update still waiting for its frame, since
+// a fast drop can beat the last one.
+function oncePerFrame(apply: (e: MouseEvent) => void): { onMove: (e: MouseEvent) => void; flush: () => void } {
+  let pending = false;
+  let latest: MouseEvent | null = null;
+  return {
+    onMove(e) {
+      latest = e;
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(function () { pending = false; if (latest) apply(latest); });
+    },
+    flush() { if (pending && latest) apply(latest); },
   };
+}
+// The apply functions do nothing once their drag is over (state null).
+const barResizeFrames = oncePerFrame(applyBarResizeMove);
+const tickResizeFrames = oncePerFrame(applyTickResizeMove);
+const barMoveFrames = oncePerFrame(applyBarMoveMove);
 
-  bar.classList.remove('milestone');
-  bar.classList.add('resizing');
-  document.addEventListener('mousemove', onBarResizeMove);
-  document.addEventListener('mouseup', onBarResizeEnd);
+function showDragTooltip(e: MouseEvent, title: string, rows: [string, string][]): void {
+  const tt = document.getElementById('tooltip')!;
+  tt.innerHTML = '<div class="tt-title">' + escapeHtml(title) + '</div>' + rows.map(([label, value]) =>
+    '<div class="tt-row"><span class="tt-label">' + label + ':</span><span class="tt-value">' + value + '</span></div>').join('');
+  tt.classList.add('show');
+  moveTooltip(e);
+}
+const dragDay = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const dragDays = (n: number) => n + ' day' + (n > 1 ? 's' : '');
+
+// The end of a resize that changed the task's length by `delta` days.
+function finishTaskResize(jobId: string, taskId: string, side: 'left' | 'right', delta: number): void {
+  const task = applyTaskDrag(jobId, taskId, side, side === 'right' ? delta : -delta);
+  if (!task) { renderGantt(); return; }
+  cascadeShiftLaterTasks(jobId, taskId, side === 'right' ? delta : 0);
+  renderGantt();
+  // Deferred past the render above — see onBarMoveEnd()'s own comment on
+  // why saving/logging/the job list/the toast shouldn't share the same
+  // synchronous burst as the reorder the user is actually watching.
+  setTimeout(function () {
+    saveJobs();
+    logActivity('rescheduled task "' + task.name + '"');
+    renderJobList();
+    refreshJobFormIfOpen(jobId);
+    showToast(side === 'right' ? 'Finish date updated' : 'Start date updated', 'success');
+  }, 0);
 }
 
-// --- Left edge: drag to change start date ---
-function startBarResizeLeft(e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void {
+// --- Bar edge: drag the right one to change the finish date, the left one
+// to change the start date ---
+function startBarResize(side: 'left' | 'right', e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void {
   e.preventDefault();
   e.stopPropagation();
   if (!hasMinTier('editor')) return;
@@ -334,38 +366,23 @@ function startBarResizeLeft(e: MouseEvent, jobId: string, taskId: string, bar: H
   const initialDuration = getDaysDiff(s, f) + 1;
 
   barResizeState = {
-    side: 'left', jobId, taskId, task, bar, startX: e.clientX,
-    finishDateObj: f, initialDuration, currentDuration: initialDuration,
+    side, jobId, taskId, task, bar, startX: e.clientX,
+    startDateObj: s, finishDateObj: f, initialDuration, currentDuration: initialDuration,
     origLeftPx: parseFloat(bar.style.left),
   };
 
   bar.classList.remove('milestone');
   bar.classList.add('resizing');
-  document.addEventListener('mousemove', onBarResizeMove);
+  document.addEventListener('mousemove', barResizeFrames.onMove);
   document.addEventListener('mouseup', onBarResizeEnd);
 }
-
-// rAF-coalesced for the same reason as onBarMoveMove()/applyBarMoveMove()
-// just below — one tooltip innerHTML-write-then-offsetWidth-read forced
-// layout flush per animation frame instead of per raw mousemove event.
-let barResizeRafPending = false;
-let barResizeLatestEvent: MouseEvent | null = null;
-function onBarResizeMove(e: MouseEvent): void {
-  if (!barResizeState) return;
-  barResizeLatestEvent = e;
-  if (barResizeRafPending) return;
-  barResizeRafPending = true;
-  requestAnimationFrame(function () {
-    barResizeRafPending = false;
-    if (barResizeState && barResizeLatestEvent) applyBarResizeMove(barResizeLatestEvent);
-  });
-}
+function startBarResizeRight(e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void { startBarResize('right', e, jobId, taskId, bar); }
+function startBarResizeLeft(e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void { startBarResize('left', e, jobId, taskId, bar); }
 
 function applyBarResizeMove(e: MouseEvent): void {
   if (!barResizeState) return;
   const deltaX = e.clientX - barResizeState.startX;
   const rawDeltaDays = Math.round(deltaX / dayWidth);
-  const tt = document.getElementById('tooltip')!;
   const task = barResizeState.task;
 
   if (barResizeState.side === 'right') {
@@ -373,72 +390,42 @@ function applyBarResizeMove(e: MouseEvent): void {
     barResizeState.currentDuration = newDuration;
     barResizeState.bar.style.width = (newDuration * dayWidth) + 'px';
 
-    const newFinish = new Date(barResizeState.startDateObj!);
+    const newFinish = new Date(barResizeState.startDateObj);
     newFinish.setDate(newFinish.getDate() + newDuration - 1);
 
-    tt.innerHTML = '<div class="tt-title">' + escapeHtml(task.name) + '</div>' +
-      '<div class="tt-row"><span class="tt-label">Finish:</span><span class="tt-value">' +
-      newFinish.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>' +
-      '<div class="tt-row"><span class="tt-label">Duration:</span><span class="tt-value">' +
-      newDuration + ' day' + (newDuration > 1 ? 's' : '') + '</span></div>';
+    showDragTooltip(e, task.name, [['Finish', dragDay(newFinish)], ['Duration', dragDays(newDuration)]]);
   } else {
     const newDuration = Math.max(1, barResizeState.initialDuration - rawDeltaDays);
     const clampedDeltaDays = barResizeState.initialDuration - newDuration;
     barResizeState.currentDuration = newDuration;
-    barResizeState.bar.style.left = (barResizeState.origLeftPx! + clampedDeltaDays * dayWidth) + 'px';
+    barResizeState.bar.style.left = (barResizeState.origLeftPx + clampedDeltaDays * dayWidth) + 'px';
     barResizeState.bar.style.width = (newDuration * dayWidth) + 'px';
 
-    const newStart = new Date(barResizeState.finishDateObj!);
+    const newStart = new Date(barResizeState.finishDateObj);
     newStart.setDate(newStart.getDate() - (newDuration - 1));
 
-    tt.innerHTML = '<div class="tt-title">' + escapeHtml(task.name) + '</div>' +
-      '<div class="tt-row"><span class="tt-label">Start:</span><span class="tt-value">' +
-      newStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>' +
-      '<div class="tt-row"><span class="tt-label">Duration:</span><span class="tt-value">' +
-      newDuration + ' day' + (newDuration > 1 ? 's' : '') + '</span></div>';
+    showDragTooltip(e, task.name, [['Start', dragDay(newStart)], ['Duration', dragDays(newDuration)]]);
   }
-
-  tt.classList.add('show');
-  moveTooltip(e);
 }
 
 function onBarResizeEnd(e: MouseEvent): void {
   if (!barResizeState) return;
-  if (barResizeRafPending && barResizeLatestEvent) applyBarResizeMove(barResizeLatestEvent); // a fast drop can beat the last frame
+  barResizeFrames.flush();
   const { side, jobId, taskId, currentDuration, initialDuration, bar } = barResizeState;
-  document.removeEventListener('mousemove', onBarResizeMove);
+  document.removeEventListener('mousemove', barResizeFrames.onMove);
   document.removeEventListener('mouseup', onBarResizeEnd);
   bar.classList.remove('resizing');
   hideTooltip();
 
-  if (currentDuration !== initialDuration) {
-    const delta = currentDuration - initialDuration;
-    const task = applyTaskDrag(jobId, taskId, side, side === 'right' ? delta : -delta);
-    barResizeState = null;
-    if (!task) { renderGantt(); return; }
-    cascadeShiftLaterTasks(jobId, taskId, side === 'right' ? delta : 0);
-    renderGantt();
-    // Deferred past the render above — see onBarMoveEnd()'s own comment on
-    // why saving/logging/the job list/the toast shouldn't share the same
-    // synchronous burst as the reorder the user is actually watching.
-    setTimeout(function () {
-      saveJobs();
-      logActivity('rescheduled task "' + task.name + '"');
-      renderJobList();
-      refreshJobFormIfOpen(jobId);
-      showToast(side === 'right' ? 'Finish date updated' : 'Start date updated', 'success');
-    }, 0);
-    return;
-  }
-
   barResizeState = null;
-  renderGantt();
+  if (currentDuration !== initialDuration) finishTaskResize(jobId, taskId, side, currentDuration - initialDuration);
+  else renderGantt();
 }
 
 // --- Condensed bar: drag a phase-boundary tick to resize the
 // task ending there (see the isJobSpan day-sweep in renderGantt(), which
 // wires this up on each tick's mousedown). The tick equivalent of
-// startBarResizeRight() above — same "drag right to extend, left to
+// a bar's right edge (startBarResize() above) — same "drag right to extend, left to
 // shorten" semantics and the same cascadeShiftLaterTasks() call to keep
 // later tasks in the job at their own duration/gaps — just moving the
 // tick element itself for live feedback instead of a bar's width, since
@@ -461,26 +448,8 @@ function startTickResize(e: MouseEvent, jobId: string, taskId: string, tick: HTM
   };
 
   tick.classList.add('resizing');
-  document.addEventListener('mousemove', onTickResizeMove);
+  document.addEventListener('mousemove', tickResizeFrames.onMove);
   document.addEventListener('mouseup', onTickResizeEnd);
-}
-
-// Same rAF-coalescing as onBarResizeMove()/onBarMoveMove() above — this
-// wasn't named in the original review pass, but it's the identical
-// tooltip write-then-forced-layout-read pattern on every raw mousemove,
-// just for the condensed bar's tick-resize drag instead of a
-// normal task bar's.
-let tickResizeRafPending = false;
-let tickResizeLatestEvent: MouseEvent | null = null;
-function onTickResizeMove(e: MouseEvent): void {
-  if (!tickResizeState) return;
-  tickResizeLatestEvent = e;
-  if (tickResizeRafPending) return;
-  tickResizeRafPending = true;
-  requestAnimationFrame(function () {
-    tickResizeRafPending = false;
-    if (tickResizeState && tickResizeLatestEvent) applyTickResizeMove(tickResizeLatestEvent);
-  });
 }
 
 function applyTickResizeMove(e: MouseEvent): void {
@@ -495,44 +464,20 @@ function applyTickResizeMove(e: MouseEvent): void {
   const newFinish = new Date(tickResizeState.startDateObj);
   newFinish.setDate(newFinish.getDate() + newDuration - 1);
 
-  const tt = document.getElementById('tooltip')!;
-  tt.innerHTML = '<div class="tt-title">' + escapeHtml(tickResizeState.task.name) + '</div>' +
-    '<div class="tt-row"><span class="tt-label">Finish:</span><span class="tt-value">' +
-    newFinish.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>' +
-    '<div class="tt-row"><span class="tt-label">Duration:</span><span class="tt-value">' +
-    newDuration + ' day' + (newDuration > 1 ? 's' : '') + '</span></div>';
-  tt.classList.add('show');
-  moveTooltip(e);
+  showDragTooltip(e, tickResizeState.task.name, [['Finish', dragDay(newFinish)], ['Duration', dragDays(newDuration)]]);
 }
 
 function onTickResizeEnd(e: MouseEvent): void {
   if (!tickResizeState) return;
-  if (tickResizeRafPending && tickResizeLatestEvent) applyTickResizeMove(tickResizeLatestEvent);
+  tickResizeFrames.flush();
   const { jobId, taskId, currentDuration, initialDuration } = tickResizeState;
-  document.removeEventListener('mousemove', onTickResizeMove);
+  document.removeEventListener('mousemove', tickResizeFrames.onMove);
   document.removeEventListener('mouseup', onTickResizeEnd);
   hideTooltip();
 
-  if (currentDuration !== initialDuration) {
-    const delta = currentDuration - initialDuration;
-    const task = applyTaskDrag(jobId, taskId, 'right', delta);
-    tickResizeState = null;
-    if (!task) { renderGantt(); return; }
-    cascadeShiftLaterTasks(jobId, taskId, delta);
-    renderGantt();
-    // Deferred past the render above — see onBarMoveEnd()'s own comment.
-    setTimeout(function () {
-      saveJobs();
-      logActivity('rescheduled task "' + task.name + '"');
-      renderJobList();
-      refreshJobFormIfOpen(jobId);
-      showToast('Finish date updated', 'success');
-    }, 0);
-    return;
-  }
-
   tickResizeState = null;
-  renderGantt();
+  if (currentDuration !== initialDuration) finishTaskResize(jobId, taskId, 'right', currentDuration - initialDuration);
+  else renderGantt();
 }
 
 // --- Bar body: drag to move the whole task (both dates shift together) ---
@@ -642,28 +587,8 @@ function startBarMove(e: MouseEvent, jobId: string, taskId: string, bar: HTMLEle
       .map((tk) => ({ el: tk, origLeft: parseFloat(tk.dataset.origLeft || '0') })) : null,
   };
 
-  document.addEventListener('mousemove', onBarMoveMove);
+  document.addEventListener('mousemove', barMoveFrames.onMove);
   document.addEventListener('mouseup', onBarMoveEnd);
-}
-
-// rAF-coalesced the same way requestGanttZoom() below is — a raw
-// mousemove can fire far more often than this can usefully repaint, and
-// every tick was doing a
-// tooltip innerHTML write immediately followed by an offsetWidth/
-// offsetHeight read (see moveTooltip()), which forces a synchronous layout
-// flush of whatever DOM writes are still pending (the bar's own style.left/
-// width, here) on every single event instead of once per frame.
-let barMoveRafPending = false;
-let barMoveLatestEvent: MouseEvent | null = null;
-function onBarMoveMove(e: MouseEvent): void {
-  if (!barMoveState) return;
-  barMoveLatestEvent = e;
-  if (barMoveRafPending) return;
-  barMoveRafPending = true;
-  requestAnimationFrame(function () {
-    barMoveRafPending = false;
-    if (barMoveState && barMoveLatestEvent) applyBarMoveMove(barMoveLatestEvent);
-  });
 }
 
 function applyBarMoveMove(e: MouseEvent): void {
@@ -702,14 +627,7 @@ function applyBarMoveMove(e: MouseEvent): void {
   const newFinish = new Date(newStart);
   newFinish.setDate(newFinish.getDate() + barMoveState.duration - 1);
 
-  const tt = document.getElementById('tooltip')!;
-  tt.innerHTML = '<div class="tt-title">' + escapeHtml(barMoveState.task.name) + '</div>' +
-    '<div class="tt-row"><span class="tt-label">Start:</span><span class="tt-value">' +
-    newStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>' +
-    '<div class="tt-row"><span class="tt-label">Finish:</span><span class="tt-value">' +
-    newFinish.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>';
-  tt.classList.add('show');
-  moveTooltip(e);
+  showDragTooltip(e, barMoveState.task.name, [['Start', dragDay(newStart)], ['Finish', dragDay(newFinish)]]);
 }
 
 // By the time the reorder animation is done, someone may be typing in the job
@@ -723,9 +641,9 @@ function refreshAfterReorder(jobId: string, board?: boolean): void {
 
 function onBarMoveEnd(e: MouseEvent): void {
   if (!barMoveState) return;
-  if (barMoveRafPending && barMoveLatestEvent) applyBarMoveMove(barMoveLatestEvent);
+  barMoveFrames.flush();
   const { taskId, deltaDays, moved, bar, jobId, isJobSpan, phaseId, subPhaseId } = barMoveState;
-  document.removeEventListener('mousemove', onBarMoveMove);
+  document.removeEventListener('mousemove', barMoveFrames.onMove);
   document.removeEventListener('mouseup', onBarMoveEnd);
   bar.classList.remove('moving');
   hideTooltip();
@@ -3666,15 +3584,12 @@ export {
   cascadeShiftLaterTasks,
   startBarResizeRight,
   startBarResizeLeft,
-  onBarResizeMove,
   applyBarResizeMove,
   onBarResizeEnd,
   startTickResize,
-  onTickResizeMove,
   applyTickResizeMove,
   onTickResizeEnd,
   startBarMove,
-  onBarMoveMove,
   applyBarMoveMove,
   onBarMoveEnd,
   buildVisibleTaskRows,
