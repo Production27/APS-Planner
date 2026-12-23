@@ -6,12 +6,24 @@ const { seedSession, mockRoomWebSocket } = require('./helpers');
 
 // Installed app / offline (roadmap I3): sw.js keeps the app itself on the
 // device. Service workers only run on http(s), not the file:// page the
-// rest of the suite uses, so this serves the repo over a tiny local server.
+// rest of the suite uses, so this serves the staged site over a tiny local server.
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(__dirname, '..', '_site');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.jpg': 'image/jpeg', '.txt': 'text/plain', '.svg': 'image/svg+xml' };
 let server;
 let base;
+let variant, hold;
+const original = fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
+const version = fs.readFileSync(path.join(ROOT,'version.txt'),'utf8').trim();
+function nextRelease() {
+  return original.replace("const APP_VERSION = '"+version+"';", "const APP_VERSION = 'next';")
+    .replace(/<script data-app="[a-f0-9]+">([^]*?)<\/script>/, (_, bundle) => {
+      const code = "window.nextScript = true;" + bundle;
+      const hash = require('node:crypto').createHash('sha256').update(code).digest('hex');
+      return '<script data-app="'+hash+'">'+code+'</script>';
+    });
+}
+test.beforeEach(() => { variant = null; });
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -20,6 +32,14 @@ test.beforeAll(async () => {
     const file = path.join(ROOT, p);
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    if (hold && p === '/index.html') {
+      const signal = hold;
+      hold = null;
+      signal(() => res.end(original));
+      return;
+    }
+    if (variant && p === '/index.html') return res.end(variant);
+    if (variant && p === '/version.txt') return res.end('next');
     fs.createReadStream(file).pipe(res);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -45,11 +65,7 @@ test('offline: after one visit the app opens with no connection and shows the sa
   await page.goto(base);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => navigator.serviceWorker.ready);
-  // A second load runs through the worker, which saves the page and the
-  // app bundle; the local data copy is written by the app itself.
-  await page.reload();
-  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-  expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   const jobCount = await page.evaluate(() => jobs.length);
   expect(jobCount).toBeGreaterThan(0);
   await page.evaluate(() => flushProjectsToLocalCache && flushProjectsToLocalCache());
@@ -75,8 +91,8 @@ test('offline: a saved Home hash skips refresh and replaces only older Home entr
       await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
     }
   });
-  const hash = require('crypto').createHash('sha256').update(fs.readFileSync('dist/home3d.js')).digest('hex').slice(0, 20);
-  expect(fs.readFileSync('dist/app.bundle.js', 'utf8').includes('home3d.js?v=' + hash)).toBe(true);
+  const hash = require('crypto').createHash('sha256').update(fs.readFileSync('_site/dist/home3d.js')).digest('hex').slice(0, 20);
+  expect(fs.readFileSync('_site/index.html', 'utf8').includes('home3d.js?v=' + hash)).toBe(true);
   const result = await page.evaluate(async hash => {
     const cache = await caches.open('teamsync-app-v1');
     const home = '/dist/home3d.js?v=';
@@ -92,4 +108,59 @@ test('offline: a saved Home hash skips refresh and replaces only older Home entr
     };
   }, hash);
   expect(result).toEqual({ hit: 'saved', home: ['?v=' + hash], app: true });
+});
+
+async function visit(page) {
+  await seedSession(page);
+  await mockRoomWebSocket(page);
+  await page.goto(base);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller && jobs.length > 0);
+}
+const identity = page => page.evaluate(() => [APP_VERSION, !!window.nextScript, typeof boot]);
+
+test('release change leaves the open tab intact until the user reloads', async ({page, context}) => {
+  await visit(page);
+  expect(await identity(page)).toEqual([version,false,'function']);
+  variant = nextRelease();
+  const second = await context.newPage();
+  await visit(second);
+  expect(await identity(second)).toEqual(['next',true,'function']);
+  await page.evaluate(() => checkForNewerVersion());
+  await expect(page.locator('#newVersionBanner')).toHaveClass(/show/);
+  expect(await identity(page)).toEqual([version,false,'function']);
+  await context.setOffline(true);
+  await page.reload();
+  expect(await identity(page)).toEqual(['next',true,'function']);
+});
+
+test('interrupted update cannot displace a complete offline release', async ({page, context}) => {
+  await visit(page);
+  variant = nextRelease().split('window.nextScript')[0];
+  await page.reload();
+  expect(await identity(page)).toEqual([version,false,'function']);
+  variant = nextRelease().replace('window.nextScript', 'window.wrongScript');
+  await page.reload();
+  expect(await identity(page)).toEqual([version,false,'function']);
+  await context.setOffline(true);
+  await page.reload();
+  expect(await identity(page)).toEqual([version,false,'function']);
+});
+
+test('a slow old response cannot roll back a newer tab offline', async ({page,context}) => {
+  await visit(page);
+  const second = await context.newPage();
+  await visit(second);
+  const held = new Promise(resolve => { hold = resolve; });
+  const slow = page.reload();
+  const finish = await held;
+  try {
+    variant = nextRelease();
+    await second.reload();
+    expect(await identity(second)).toEqual(['next',true,'function']);
+  } finally { finish(); }
+  await slow;
+  expect(await identity(page)).toEqual([version,false,'function']);
+  await context.setOffline(true);
+  await second.reload();
+  expect(await identity(second)).toEqual(['next',true,'function']);
 });

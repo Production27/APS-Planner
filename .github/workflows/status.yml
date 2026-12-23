@@ -36,16 +36,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git init -q data
+          git init -q --initial-branch=status-data-new data
           cd data
           git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git fetch -q --depth 1 origin status-data; then git checkout -q FETCH_HEAD -- status.json || true; fi
+          git fetch -q --depth 1 origin status-data
+          git show FETCH_HEAD:status.json > status.json
       - name: Run the checks
         run: node main/.github/status/check.mjs data/status.json
       - name: Publish
         run: |
           cd data
-          git checkout -q --orphan status-data-new
           git add status.json
           git -c user.name="TeamSync status" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Status data"
-          git push -q -f origin HEAD:status-data
+          git push -q --force-with-lease=refs/heads/status-data:$(git rev-parse FETCH_HEAD) origin HEAD:status-data
