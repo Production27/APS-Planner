@@ -6,8 +6,9 @@
 // The saws' numbers are POST /hub/built { action: "cut" } (worker/src/cut.ts). Nothing is typed in:
 // the numbers are the saws' own. Without them (not loaded, or no shop pages) the jobs still show.
 import { postUsersEndpoint } from './worker-client';
+import { dayName, todayIso } from '../utils/date';
 import { escapeHtml } from '../utils/html';
-import { stage, dayName as cardDay, todayIso, itemsOf, cardsIn, tasksIn, firstStart, lastEnd, pctFor, cardForRow, redrawIfShown, shopPagesOn } from './stage-today';
+import { stage, itemsOf, cardsIn, tasksIn, firstStart, lastEnd, pctFor, cardForRow, redrawIfShown, shopPagesOn } from './stage-today';
 import { stepHomeHtml, wireStepPage, type JobRow, type ComingRow } from './step-home';
 
 interface Row { projectId: string; jobId: string; name: string; unit: string; pct: number | null; start: string; finish: string; panel: string }
@@ -19,12 +20,6 @@ let data: Cut | null = null;
 let problem = '';
 
 const num = (n: number) => Math.round(n).toLocaleString('en-US');
-function dayName(iso: string, today: string): string {
-  if (!iso) return '';
-  if (iso === today) return 'today';
-  const d = new Date(iso + 'T12:00:00');
-  return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
-}
 // The saw's clock, "2026-12-11T14:05" -> "today 2:05 PM".
 function when(stamp: string, today: string): string {
   if (!stamp) return '';
@@ -79,7 +74,7 @@ function drawToday(): void {
     const late = !!due && due < today && (p.pct === null || p.pct < 100);
     return {
       info, items: itemsOf(info.card, cut), due,
-      percent: p.pct, meta: [{ text: p.pct !== null ? p.pct + '% cut' : p.hint }, { text: due ? (due < today ? 'was due ' : 'due ') + cardDay(due) : '', late }, { text: panelStart ? 'panel starts ' + cardDay(panelStart) : '' }],
+      percent: p.pct, meta: [{ text: p.pct !== null ? p.pct + '% cut' : p.hint }, { text: due ? (due < today ? 'was due ' : 'due ') + dayName(due) : '', late }, { text: panelStart ? 'panel starts ' + dayName(panelStart) : '' }],
     };
   }).sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.info.label.localeCompare(b.info.label, undefined, { numeric: true }));
   // Coming from Design: the saws' list of Cut starting this week; without it, the cards in Design.
@@ -89,7 +84,7 @@ function drawToday(): void {
     sub: [r.unit, 'cut starts ' + dayName(r.start, d.today), r.panel ? 'panel starts ' + dayName(r.panel, d.today) : ''].filter(Boolean).join(' · '),
   })) : designCards.map((info) => {
     const start = firstStart(tasksIn(info.phase, cut));
-    return { info, name: info.label, pct: '', sub: start ? 'cut starts ' + cardDay(start) : '' };
+    return { info, name: info.label, pct: '', sub: start ? 'cut starts ' + dayName(start) : '' };
   });
   body.innerHTML = stepHomeHtml({ tab: 'ctoday', col: cut, status, rows, coming: { title: 'Coming from ' + (design ? design.label : 'Design'), rows: next } });
 }

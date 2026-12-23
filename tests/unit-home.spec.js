@@ -7,9 +7,8 @@ const FIXTURE_URL = pathToFileURL(path.resolve(__dirname, 'unit-fixture.html')).
 // Direct unit tests for the data builders Board and Reports share
 // (src/views/home.ts; named for the Home widgets that used them first) — against the REAL built bundle (same approach as
 // tests/unit-calendar.spec.js). These are pure
-// functions (jobs/boardCards in, row arrays out), so isJobVisibleToMe()/
-// isFinishedColumnId() (still ambient — real implementations stay in
-// index.html) are stubbed directly in each test rather than needing the
+// functions (jobs/boardCards in, row arrays out), so the signed-in role and
+// the columns are set directly in each test rather than needing the
 // full app boot, same pattern as tests/unit-checklist.spec.js's
 // getEffectiveRole()/getStoredUsername() stubs.
 //
@@ -37,8 +36,9 @@ function isoDaysFromNow(offset) {
 test('buildHomeOverdueRows: separates overdue from due-soon, excludes finished columns and archived/invisible jobs, sorts overdue first then by date', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate((dates) => {
-    isJobVisibleToMe = (job) => job.id !== 'hidden-job';
-    isFinishedColumnId = (colId) => colId === 'complete';
+    // A teammate sees only the jobs they are a member of.
+    currentUserRole = 'editor'; viewAsRole = null; viewAsUsername = 'me';
+    BOARD_COLUMNS = [{ id: 'active', label: 'Active' }, { id: 'complete', label: 'Complete' }];
     jobs = [
       { id: 'j1', name: 'Overdue Job', archived: false, tasks: [] },
       { id: 'j2', name: 'Due Soon Job', archived: false, tasks: [] },
@@ -54,6 +54,7 @@ test('buildHomeOverdueRows: separates overdue from due-soon, excludes finished c
       { id: 'c5', jobId: 'j5', column: 'active', due: dates.farFuture },
       { id: 'c6', jobId: 'j1', column: 'complete', due: dates.overdue }, // finished column, excluded
     ];
+    boardCards.forEach((c) => { c.customFields = { members: c.jobId === 'hidden-job' ? [] : ['me'] }; });
     return buildHomeOverdueRows().map((r) => ({ job: r.job.name, isOverdue: r.isOverdue }));
   }, { overdue: isoDaysFromNow(-2), dueSoon: isoDaysFromNow(3), farFuture: isoDaysFromNow(30) });
 
@@ -66,8 +67,8 @@ test('buildHomeOverdueRows: separates overdue from due-soon, excludes finished c
 test('buildHomeOverdueRows: a card with no Due date uses its last stage finish; work whose last stage has ended never counts', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate((dates) => {
-    isJobVisibleToMe = () => true;
-    isFinishedColumnId = (colId) => colId === 'complete';
+    currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
+    BOARD_COLUMNS = [{ id: 'active', label: 'Active' }, { id: 'complete', label: 'Complete' }];
     const task = (id, start, finish) => ({ id, name: id, start, finish });
     jobs = [
       { id: 'j1', name: 'Wrapping Up', archived: false, tasks: [task('t1', dates.past, dates.soon)] },
@@ -97,9 +98,7 @@ test('buildHomeOverdueRows: a card with no Due date uses its last stage finish; 
 test('buildHomeStalledRows: uses a column\'s own stalledAfterDays, falling back to DEFAULT_STALLED_AFTER_DAYS, sorted longest-stalled first', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
-    isJobVisibleToMe = () => true;
-    isFinishedColumnId = (colId) => colId === 'complete';
-    DEFAULT_STALLED_AFTER_DAYS = 14;
+    currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
     BOARD_COLUMNS = [
       { id: 'bid', label: 'Bid', stalledAfterDays: 5 },
       { id: 'active', label: 'Active' }, // no override — uses the 14-day default
@@ -125,9 +124,7 @@ test('buildHomeStalledRows: uses a column\'s own stalledAfterDays, falling back 
 test('buildHomeStalledRows: with 3+ cards in a column, raises the effective threshold to the column\'s own median dwell instead of flagging every card past the flat default', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
-    isJobVisibleToMe = () => true;
-    isFinishedColumnId = (colId) => colId === 'complete';
-    DEFAULT_STALLED_AFTER_DAYS = 14;
+    currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
     BOARD_COLUMNS = [{ id: 'bid', label: 'Bid' }, { id: 'complete', label: 'Complete' }]; // no override — uses the 14-day default
     jobs = [
       { id: 'j1', name: 'Bid A', archived: false, tasks: [] },
@@ -159,7 +156,8 @@ test('buildHomeStalledRows: with 3+ cards in a column, raises the effective thre
 test('buildHomeStageSummary: counts visible cards per column, including zero-count columns, in board order', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
-    isJobVisibleToMe = (job) => job.id !== 'hidden-job';
+    // A teammate sees only the jobs they are a member of.
+    currentUserRole = 'editor'; viewAsRole = null; viewAsUsername = 'me';
     BOARD_COLUMNS = [{ id: 'bid', label: 'Bid' }, { id: 'active', label: 'Active' }, { id: 'complete', label: 'Complete' }];
     jobs = [
       { id: 'j1', name: 'Job 1', archived: false, tasks: [] },
@@ -170,6 +168,7 @@ test('buildHomeStageSummary: counts visible cards per column, including zero-cou
       { id: 'c2', jobId: 'j1', column: 'bid' },
       { id: 'c3', jobId: 'hidden-job', column: 'active' }, // invisible job — doesn't count
     ];
+    boardCards.forEach((c) => { c.customFields = { members: c.jobId === 'hidden-job' ? [] : ['me'] }; });
     return buildHomeStageSummary();
   });
 

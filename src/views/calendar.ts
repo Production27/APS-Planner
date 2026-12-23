@@ -2,7 +2,7 @@
 // DOM dependency), the calendar-event modal (openAddCalendarEvent and
 // friends), view navigation and the render dispatcher (setCalendarView/
 // calendarPrev/calendarNext/calendarToday/calendarExitDayView/
-// renderCalendar), the render engine (buildCalBarHtml()/
+// renderCalendar), the render engine (buildCalBarProps()/
 // renderMonthCalendar()/renderWeekCalendar()/renderWeekHourGrid()/
 // calendarOpenJob()/getScheduledItemsForDate()/openDayView()/
 // renderDayCalendarView()), the bar-drag-to-reschedule logic
@@ -18,66 +18,43 @@
 // part of this file despite living right next to functions that are —
 // they depend on getHiddenTaskOrders()/forEachVisibleSubUnit()/
 // buildSubUnitClusters(), which are really Gantt's own task-clustering
-// logic reused here, not Calendar-specific. Declared as ambient globals
-// below since this file's render functions call them directly.
-//
-// saveCalendarEvents()/logActivity()/deleteCalendarEventFromShared()/
-// getVisibleJobs()/flattenJobs()/buildCalendarJobRows()/isTaskFinished()/
-// isDarkColor()/editJob() are all real functions elsewhere in src/, but
-// referenced below as ambient globals rather than imported — getVisibleJobs()/
-// flattenJobs()/buildCalendarJobRows()/isTaskFinished() specifically because
-// this file types them with its own CalJob/CalRow shapes rather than the
-// real functions' Job/Task ones (see the declare block's own comment
-// below); the rest are just not yet converted to real imports.
+// logic reused here, not Calendar-specific.
 import type { CalendarEvent, CalendarEventOccurrence, Job } from '../core/types';
 import { addMonths, toIsoDate, formatTimeLabel, timeToMinutes, getDaysDiff } from '../utils/date';
 import { genId } from '../utils/id';
 import { escapeHtml } from '../utils/html';
 import { darkenColor, ganttPastel, ganttPastelHex, softChip } from '../utils/color';
-import { applyTaskDrag, applyDueDrag, dragDates } from './task-drag';
-import { findJob, findTask } from '../core/models';
-import { openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownLabelText, onPanelResize, isPanelActive } from '../utils/ui';
+import { applyDueDrag, dragDates } from './task-drag';
+import { findJob } from '../core/models';
+import { PHONE_QUERY, openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownLabelText, onPanelResize, isPanelActive } from '../utils/ui';
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
 import { whenUserRosterLoads } from '../app/user-roster';
 import { renderCalBarsInto, type CalBarProps, type CalBarContent, type CalBarSegmentBlock } from './calendar-bar';
 import { renderWeekHourLabelsInto, renderWeekHourColsInto, type HourLabel, type WeekHourColumn, type WeekTimedEvent } from './calendar-hourgrid';
 import { getCalendarViewOptions, filterCalendarJobs, renderCalendarFilterBar } from './calendar-filters';
+import { renderBoard, isDarkColor } from './board';
+import { getVisibleJobs, isTaskFinished } from '../core/jobs';
+import { saveJobs, saveCalendarEvents, getLinkedReferenceJobs, jumpToLinkedJobReference } from '../app/project';
+import { COLOR_PRESETS, CAL_BAR_H, CAL_BAR_GAP, CAL_DAYNUM_H } from '../core/constants';
+import { renderJobList } from './job-list';
+import { editJob, refreshJobFormIfOpen } from './job-form';
+import { renderGantt, DUE_MARKER_TASK_ID, getJobDueMarkerTask, flattenJobs, isCalendarJobSpanTaskId, buildCalendarJobRows } from './gantt';
+import { deleteCalendarEventFromShared, logActivity } from '../sync/outbound';
 
 // Ambient globals this file shares verbatim with other src/ files
-// (BOARD_COLUMNS-style shared state, saveJobs()-style shared functions,
-// etc.) are declared once in src/shared-globals.d.ts, not repeated here.
+// (BOARD_COLUMNS-style shared state) are declared once in src/shared-globals.d.ts, not repeated here.
 declare global {
   // eslint-disable-next-line no-var
   var calendarEvents: CalendarEvent[];
   // eslint-disable-next-line no-var
-  var editingCalendarEventId: string | null;
-  // eslint-disable-next-line no-var
-  var calendarEventTargetDate: string | null;
-  // eslint-disable-next-line no-var
   var calendarViewDate: Date;
   // eslint-disable-next-line no-var
   var calDragState: CalDragState | null;
-  function saveCalendarEvents(): void;
-  function deleteCalendarEventFromShared(projectId: string | null, eventId: string): void;
-  // getVisibleJobs/buildCalendarJobRows/isTaskFinished/editJob/
-  // getLinkedReferenceJobs/jumpToLinkedJobReference are declared here
-  // (rather than in shared-globals.d.ts) because this file types them
-  // with its own CalJob/CalRow/CalTask shapes — src/views/gantt.ts
-  // declares the same index.html functions with its own, differently
-  // named types. TypeScript allows an ambient `function` (unlike `var`)
-  // to be re-declared with a different signature per file — each file
-  // gets its own narrower view of the same real function.
-  function getVisibleJobs(): CalJob[];
-  function flattenJobs(jobsArr: CalJob[]): CalRow[];
-  function buildCalendarJobRows(jobsArr: CalJob[], opts?: { onlyColumnId?: string; perJob?: boolean }): CalRow[];
-  function isTaskFinished(job: CalJob, task: CalTask): boolean;
-  function isDarkColor(hex: string): boolean;
-  function editJob(jobId: string, phaseId?: string | null): void;
-  function isCalendarJobSpanTaskId(taskId: unknown): boolean;
-  function getLinkedReferenceJobs(): CalJob[];
-  function jumpToLinkedJobReference(job: CalJob): void;
 }
+
+// The event the add/edit window shows (null = a new one).
+let editingCalendarEventId: string | null = null;
 
 // Everything a bar-drag (handleCalBarMouseDown/Move/Up) needs to carry
 // from mousedown through to mouseup. job/task are CalJob/CalTask (not the
@@ -137,7 +114,7 @@ interface CalTask {
   isDueMarker?: boolean;
   isJobSpan?: boolean;
   isCalendarEvent?: boolean;
-  clusterSegments?: { colors: string[]; taskCount: number; startOffset: number; endOffset: number; taskId?: string; taskOffset?: number; taskDays?: number }[];
+  clusterSegments?: { colors: string[]; taskCount: number; startOffset: number; endOffset: number }[];
   [key: string]: unknown;
 }
 
@@ -307,7 +284,6 @@ function ensureCalendarEventIds(arr: CalendarEvent[]): CalendarEvent[] {
 // click handler (renderWeekHourGrid()), which always has one.
 function openAddCalendarEvent(dateStr: string, timeStr?: string): void {
   editingCalendarEventId = null;
-  calendarEventTargetDate = dateStr;
   document.getElementById('calendarEventModalTitle')!.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="5" width="18" height="16" rx="2" fill="#fff" stroke="#7e57c2" stroke-width="1.5"/><rect x="3" y="5" width="18" height="4" rx="2" fill="#7e57c2"/><rect x="6" y="13" width="3" height="3" fill="#7e57c2"/><rect x="10.5" y="13" width="3" height="3" fill="#7e57c2"/><rect x="15" y="13" width="3" height="3" fill="#7e57c2"/></svg> New Event';
   (document.getElementById('ceDeleteBtn') as HTMLElement).style.display = 'none';
   (document.getElementById('ce_title') as HTMLInputElement).value = '';
@@ -341,7 +317,6 @@ function openEditCalendarEvent(eventId: string, sourceDate?: string): void {
   // calendar bar. See isJobVisibleToMe()/editJob()'s identical guard.
   if (!isCalendarEventVisibleToMe(evt)) return;
   editingCalendarEventId = eventId;
-  calendarEventTargetDate = null;
   document.getElementById('calendarEventModalTitle')!.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M4 20l1-4.5L15.5 5 19 8.5 8.5 19 4 20z" fill="#f0ad4e"/><path d="M15.5 5L19 8.5" stroke="#fff" stroke-width="1"/></svg> Edit Event';
   (document.getElementById('ceDeleteBtn') as HTMLElement).style.display = 'inline-flex';
   (document.getElementById('ce_title') as HTMLInputElement).value = evt.title;
@@ -366,8 +341,7 @@ function openEditCalendarEvent(eventId: string, sourceDate?: string): void {
 function closeCalendarEventModal(): void {
   closeModal('calendarEventModal', function () {
     editingCalendarEventId = null;
-    calendarEventTargetDate = null;
-  });
+    });
 }
 
 function toggleRepeatUntilField(): void {
@@ -607,158 +581,9 @@ function renderCalendar(): void {
 
 // ===== CALENDAR: RENDER ENGINE (month/week/day grids) =====
 
-// Still imperative, unchanged — this is home.ts's own reuse of the
-// pre-Preact bar-building logic for its mini-calendar dashboard widget, a
-// totally separate concern from the real Calendar tab's .cal-bars-layer
-// (which is now Preact's — see buildCalBarProps() below). Kept as its own
-// separate function rather than unified with buildCalBarProps() to keep
-// this piece scoped to the real Calendar tab; Home's own mini-calendar
-// widget converting to Preact is its own separate, not-yet-investigated
-// piece (same call as buildCardEl()/buildCardProps() in board.ts).
-function buildCalBarHtml(seg: CalSeg, left: number, top: number, width: number): string {
-  const job = seg.job;
-  const task = seg.task;
-  const isDue = !!task.isDueMarker;
-  const isCalEvt = !!task.isCalendarEvent;
-  const isTimedCalEvt = isCalEvt && !!task.time;
-  const isJobSpan = !!task.isJobSpan;
-  const classes = ['cal-event-bar'];
-  if (isDue) classes.push('due-marker');
-  if (isCalEvt) classes.push('calendar-event-bar');
-  if (isTimedCalEvt) classes.push('timed-style');
-  if (job.isLinkedReference) classes.push('linked-ref');
-  classes.push(seg.isTrueStart ? 'cap-start' : 'cont-start');
-  classes.push(seg.isTrueEnd ? 'cap-end' : 'cont-end');
-  if (isTaskFinished(job, task)) classes.push('finished');
-
-  const barColor = task.color || job.color || '#3949ab';
-  // Same treatment as every Gantt task bar, span or not (see renderGantt(),
-  // "Left at full saturation (unsoftened) so it still reads as a crisp
-  // edge against the softened fill"): a softened/pastel fill in the
-  // task's own color, plus a full-saturation job-color border drawn on
-  // top. The border is deliberately NOT softened/darkened — a same-color
-  // border would be invisible against a same-color fill, but a raw
-  // saturated border against an always-lighter softened fill is
-  // guaranteed to contrast, by construction, regardless of which color
-  // the task/job happen to be. Applied to both a regular task bar and a
-  // collapsed span so both look like the same family of bar. Due markers
-  // and standalone calendar-only events keep their own distinct look
-  // instead — neither has a "job" identity this border would be showing.
-  const showJobBorder = !isDue && !isCalEvt;
-  // A collapsed-span bar can cover a cluster of multiple touching/
-  // overlapping tasks (task.clusterSegments, from buildSubUnitClusters) —
-  // one bordered bar per cluster, never split into a separate bar just
-  // for the overlapping stretch. A single-segment cluster fills solid or
-  // (if that one segment is itself an overlap, taskCount > 1) hatched,
-  // same two-path fallback as Gantt's own collapsed-row overlap segments
-  // (renderGantt()'s "job-span-task-hatch" branch): genuinely different
-  // task colors stripe as-is; tasks that overlap but happen to share one
-  // color (common — see buildSubUnitClusters' taskCount comment) stripe
-  // that color against a darkened shade of itself, so the overlap still
-  // reads as a hatch instead of a plain single-color fill. A
-  // multi-segment cluster paints that same solid/hatch fill as the bar's
-  // own base background — the base is what's visible for a scheduled day
-  // no individual segment covers... except every day IN a cluster is
-  // covered by construction (that's what makes it one cluster), so this
-  // is really just here to give buildInnerBlocks below something sane to
-  // sit on top of before the per-segment blocks paint over it.
-  function segmentFill(colors: string[], taskCount: number): string {
-    if (taskCount <= 1) return ganttPastel(colors[0]);
-    if (colors.length > 1) return 'repeating-linear-gradient(45deg, ' + colors.map(function (c: string, idx: number) { const sc = ganttPastel(c); return sc + ' ' + (idx * 6) + 'px, ' + sc + ' ' + ((idx + 1) * 6) + 'px'; }).join(', ') + ')';
-    const base = ganttPastel(colors[0]);
-    const dark = ganttPastel(colors[0], true);
-    return 'repeating-linear-gradient(45deg, ' + base + ' 0px, ' + base + ' 6px, ' + dark + ' 6px, ' + dark + ' 12px)';
-  }
-  const clusterSegs = isJobSpan ? task.clusterSegments : null;
-  const isMultiSegmentCluster = !!(clusterSegs && clusterSegs.length > 1);
-  let fillColor: string;
-  if (clusterSegs && clusterSegs.length === 1) {
-    fillColor = segmentFill(clusterSegs[0].colors, clusterSegs[0].taskCount);
-  } else if (isMultiSegmentCluster && clusterSegs) {
-    fillColor = segmentFill(clusterSegs[0].colors, clusterSegs[0].taskCount);
-  } else {
-    fillColor = isDue ? barColor : ganttPastel(barColor);
-  }
-  // Softening the fill (see showJobBorder above) means it's often light
-  // enough that the bar's own hardcoded white text (see .cal-event-bar)
-  // reads as barely-there — same isDarkColor()/darkenColor() pairing the
-  // board-column header title already uses for the same reason: keep
-  // white text on a genuinely dark fill, otherwise fall back to a heavily
-  // darkened shade of the fill's own color rather than plain black. Tests
-  // against a plain softened color even for a hatch fill (softenColor's
-  // own output, ignoring the stripe) — close enough to representative for
-  // picking readable text, and isDarkColor() can't evaluate a gradient.
-  const contrastColor = clusterSegs && clusterSegs.length ? ganttPastelHex(clusterSegs[0].colors[0]) : (isDue ? barColor : ganttPastelHex(barColor));
-  const textColor = isDarkColor(contrastColor) ? '#fff' : darkenColor(contrastColor, 0.6);
-  const styleExtra = isTimedCalEvt ? ('--dot-color:' + barColor + ';') :
-    ('background:' + fillColor + '; color: ' + textColor + ';' +
-     (showJobBorder ? ' border: 2px solid ' + (job.color || '#3949ab') + ';' + (job.isLinkedReference ? ' border-style: dashed;' : '') : ''));
-
-  // Read-only: no drag handles for a linked reference (its real data
-  // lives in, and can only be edited from, its home project) or a
-  // collapsed span (see isJobSpan above). Clicking either still works —
-  // handleCalBarMouseDown routes a linked reference to
-  // jumpToLinkedJobReference(), and a span to calendarOpenJob() via its
-  // own isCalendarJobSpanTaskId() branch.
-  const dragHandles = (isDue || job.isLinkedReference || isJobSpan) ? '' :
-    '<div class="cal-bar-drag-left" data-drag="left"></div>' +
-    '<div class="cal-bar-drag-body" data-drag="move"></div>' +
-    '<div class="cal-bar-drag-right" data-drag="right"></div>';
-
-  const phaseLabel = seg.subPhaseName ? (seg.subPhaseName + (seg.phaseName ? ' (' + seg.phaseName + ')' : '')) : seg.phaseName;
-
-  let content: string;
-  if (isDue) {
-    content = '🚩';
-  } else if (isTimedCalEvt) {
-    const timeLabel = formatTimeLabel(task.time);
-    content = (timeLabel ? '<span class="cal-event-time">' + escapeHtml(timeLabel) + '</span>' : '') + escapeHtml(task.name);
-  } else {
-    const linkGlyph = job.isLinkedReference ? '🔗 ' : '';
-    // A span's task.name is already "Job — Phase — SubPhase" (see
-    // buildCalendarJobRows()) — the usual job-name tag alongside it would
-    // just repeat that.
-    const tagLabel = isCalEvt ? formatTimeLabel(task.time) : (isJobSpan ? '' : linkGlyph + job.name + (phaseLabel ? ' — ' + phaseLabel : ''));
-    content = (isJobSpan ? linkGlyph : '') + escapeHtml(task.name) + (tagLabel ? ' <span class="cal-jobname-tag" style="background:' + (job.color || '#3949ab') + ';">' + escapeHtml(tagLabel) + '</span>' : '');
-  }
-
-  // A cluster with more than one internal segment (a hand-off between two
-  // tasks, or an overlap sitting inside an otherwise-solo run) still
-  // renders as ONE bordered bar (see isMultiSegmentCluster above) — but
-  // paints each of its own segments as its own colored block inside that
-  // one bar, so a hand-off between different-colored tasks still shows
-  // both colors instead of flattening to the first segment's fill.
-  // Position is in the bar's content-box coordinate space (a
-  // position:absolute child's containing block, per spec, is the padding
-  // box — padding doesn't shift it, but the 2px border does, hence only
-  // subtracting the border below). seg.spanWindowOffset (set by
-  // renderMonthCalendar/renderWeekCalendar) accounts for a cluster bar
-  // that's only a clamped slice of a multi-week range.
-  let innerBlocksHtml = '';
-  if (isMultiSegmentCluster && clusterSegs) {
-    const windowOffset = seg.spanWindowOffset || 0;
-    const windowDays = Math.max(1, (seg.colEnd - seg.colStart) + 1);
-    const borderW = 2; // matches the bar's own border: 2px, see showJobBorder above
-    const perDayPx = Math.max(0, width - borderW * 2) / windowDays;
-    clusterSegs.forEach(function (s) {
-      const clipStart = Math.max(0, s.startOffset - windowOffset);
-      const clipEnd = Math.min(windowDays - 1, s.endOffset - windowOffset);
-      if (clipEnd < clipStart) return;
-      const segLeft = clipStart * perDayPx;
-      const segWidth = (clipEnd - clipStart + 1) * perDayPx;
-      innerBlocksHtml += '<div class="cal-bar-segment" style="left:' + segLeft + 'px; width:' + segWidth + 'px; background:' + segmentFill(s.colors, s.taskCount) + ';"></div>';
-    });
-  }
-  if (innerBlocksHtml) content = '<span class="cal-bar-content">' + content + '</span>';
-
-  return '<div class="' + classes.join(' ') + '" style="left:' + left + 'px; top:' + top + 'px; width:' + width + 'px; height:' + CAL_BAR_H + 'px; ' + styleExtra + '" tabindex="0" role="button" title="' +
-    escapeHtml(task.name) + (isCalEvt || isJobSpan ? '' : ' — ' + escapeHtml(job.name) + (seg.phaseName ? ' — ' + escapeHtml(seg.phaseName) : '') + (seg.subPhaseName ? ' — ' + escapeHtml(seg.subPhaseName) : '')) + (job.isLinkedReference ? ' (linked, read-only — click to open in ' + escapeHtml(job.linkedFromProjectName || 'its project') + ')' : '') + '" data-cal-job-id="' + job.id + '" data-cal-task-id="' + task.id + '" data-cal-phase-id="' + (seg.phaseId || '') + '" data-cal-sub-phase-id="' + (seg.subPhaseId || '') + '" data-cal-linked="' + (job.isLinkedReference ? '1' : '') + '" data-cal-seg-start="' + seg.isTrueStart + '" data-cal-seg-end="' + seg.isTrueEnd + '" data-cal-task-start="' + (task.start || '') + '" data-cal-task-finish="' + (task.finish || '') + '">' +
-    dragHandles + innerBlocksHtml + content + '</div>';
-}
-
-// Preact-rendered replacement for buildCalBarHtml(), used by the real
+// What one calendar bar shows, for the
 // Calendar tab's .cal-bars-layer (see renderMonthCalendar()/
-// renderWeekCalendar() below) now that it's a stable, persistent
+// renderWeekCalendar() below): a stable, persistent
 // container Preact can diff against across renders — see
 // getOrCreateCalBarsLayer()'s own comment for why that fix was needed,
 // and calendar-bar.tsx's own header comment for why event delegation
@@ -809,8 +634,6 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
   // own isCalendarJobSpanTaskId() branch.
   const dragHandles = !(isDue || job.isLinkedReference || isJobSpan);
 
-  const phaseLabel = seg.subPhaseName ? (seg.subPhaseName + (seg.phaseName ? ' (' + seg.phaseName + ')' : '')) : seg.phaseName;
-
   let content: CalBarContent;
   if (isDue) {
     content = { kind: 'flag', timeLabel: null, linkGlyph: false, text: '', tagLabel: null, tagBackground: '' };
@@ -821,7 +644,7 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
     // A span's task.name is already "Job — Phase — SubPhase" (see
     // buildCalendarJobRows()) — the usual job-name tag alongside it would
     // just repeat that.
-    const tagLabel = isCalEvt ? formatTimeLabel(task.time) : (isJobSpan ? '' : (job.isLinkedReference ? '🔗 ' : '') + job.name + (phaseLabel ? ' — ' + phaseLabel : ''));
+    const tagLabel = isCalEvt ? formatTimeLabel(task.time) : '';
     content = { kind: 'plain', timeLabel: null, linkGlyph: isJobSpan && linkGlyph, text: task.name, tagLabel: tagLabel || null, tagBackground: softChip(job.color).background };
   }
 
@@ -988,7 +811,7 @@ function renderMonthCalendar(): void {
           isTrueStart: j.start.getTime() === clampedStart.getTime(),
           isTrueEnd: j.finish.getTime() === clampedFinish.getTime(),
           // Days from the cluster's own true start to THIS row's clamped
-          // display window — buildCalBarHtml needs it to slice
+          // display window — buildCalBarProps needs it to slice
           // task.clusterSegments (offsets relative to the cluster's own
           // start) down to just what's visible in this particular week row.
           spanWindowOffset: Math.round((clampedStart.getTime() - j.start.getTime()) / 86400000),
@@ -1152,7 +975,7 @@ function renderWeekCalendar(): void {
         isTrueEnd: j.finish.getTime() === clampedFinish.getTime(),
         // See the identical field in renderMonthCalendar() — how far this
         // week's clamped display window starts into the cluster's own
-        // full range, so buildCalBarHtml can slice task.clusterSegments
+        // full range, so buildCalBarProps can slice task.clusterSegments
         // down to just what's visible here.
         spanWindowOffset: Math.round((clampedStart.getTime() - j.start.getTime()) / 86400000),
         lane: 0
@@ -1460,7 +1283,7 @@ function resolveCalBarTarget(bar: HTMLElement): CalBarTarget | null {
     job = jf.job;
     const dueTask = getJobDueMarkerTask(job, phaseId);
     if (!dueTask) return null;
-    task = dueTask;
+    task = dueTask as CalTask;
   } else if (isCalendarEventTaskId(taskId)) {
     const parsed = parseCalendarEventTaskId(taskId);
     const evt = calendarEvents.find((e) => e.id === parsed.eventId);
@@ -1477,13 +1300,6 @@ function resolveCalBarTarget(bar: HTMLElement): CalBarTarget | null {
     job = jf.job;
     task = { id: taskId, name: job.name, start: bar.dataset.calTaskStart, finish: bar.dataset.calTaskFinish, isJobSpan: true };
     if (!task.start || !task.finish) return null;
-  } else {
-    const found = findTask(jobId, taskId);
-    if (!found) return null;
-    task = found.task;
-    job = found.job;
-    phaseId = found.phaseId || null;
-    subPhaseId = found.subPhaseId || null;
   }
   if (!task || !job) return null;
   return { task, job, calEventId, calEventSourceDate, phaseId, subPhaseId };
@@ -1497,7 +1313,7 @@ function handleCalBarMouseDown(e: MouseEvent): void {
   const taskId = bar.dataset.calTaskId!;
 
   // Read-only: a linked reference job's id only exists in its home
-  // project's jobs array, not this one's — findTask()/findJob() below
+  // project's jobs array, not this one's — findJob() below
   // would find nothing and silently no-op the click. Jump straight to its
   // home project instead of trying to set up a drag for it.
   if (bar.dataset.calLinked === '1') {
@@ -1572,7 +1388,7 @@ function handleCalBarKeyDown(e: KeyboardEvent): void {
 }
 
 // rAF-coalesced the same way the Gantt drag handlers are (see
-// onBarMoveMove()/applyBarMoveMove()) — a raw mousemove can fire far more
+// oncePerFrame()/applyBarMoveMove()) — a raw mousemove can fire far more
 // often than this can usefully repaint, and every tick was doing a
 // tooltip innerHTML write immediately followed by an offsetWidth/
 // offsetHeight read (see moveTooltip()), forcing a synchronous layout
@@ -1704,7 +1520,7 @@ function handleCalBarMouseUp(e: MouseEvent): void {
   bar.style.width = calDragState.origWidth + 'px';
   hideTooltip();
 
-  const isMobile = window.matchMedia('(max-width: 480px), (max-height: 480px)').matches;
+  const isMobile = window.matchMedia(PHONE_QUERY).matches;
 
   // A real swipe (see handleCalSwipeEnd below) already ran
   // on this same gesture's touchend, which always fires before the
@@ -1748,6 +1564,9 @@ function handleCalBarMouseUp(e: MouseEvent): void {
     return;
   }
 
+  // Everything else on the calendar is a due marker: a job's own bar is
+  // always a whole-span one (buildCalendarJobRows()), which never sets
+  // .moved, so it opened the job above.
   if (dragType === 'move' && deltaDays !== 0 && taskId === DUE_MARKER_TASK_ID) {
     if (applyDueDrag(jobId, phaseId, deltaDays)) {
       saveJobs();
@@ -1758,20 +1577,6 @@ function handleCalBarMouseUp(e: MouseEvent): void {
       refreshJobFormIfOpen(jobId);
       showToast('Due date updated', 'success');
     }
-  } else if (deltaDays !== 0) {
-    const task = applyTaskDrag(jobId, taskId, dragType, deltaDays);
-    if (!task) {
-      calDragState = null;
-      renderCalendar();
-      return;
-    }
-    saveJobs();
-    logActivity('rescheduled job "' + task.name + '"');
-    if (isPanelActive('gantt')) renderGantt();
-    renderJobList();
-    if (isPanelActive('board')) renderBoard();
-    refreshJobFormIfOpen(jobId);
-    showToast(dragType === 'right' ? 'Finish date updated' : dragType === 'left' ? 'Start date updated' : 'Job dates updated', 'success');
   }
 
   calDragState = null;
@@ -2063,7 +1868,6 @@ export {
   calendarToday,
   calendarExitDayView,
   renderCalendar,
-  buildCalBarHtml,
   renderMonthCalendar,
   renderWeekCalendar,
   renderWeekHourGrid,

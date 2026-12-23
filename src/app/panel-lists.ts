@@ -7,15 +7,13 @@
 // Nothing new is stored: these are the Board's cards, their stage checklists and the schedule's
 // Panel and Deliver tasks, read from the open project.
 import type { ChecklistItem } from '../core/types';
-import { stage, itemsOf, day10, todayIso, dayName, infoOf, tasksIn, countDone as countOf, redrawIfShown, type Info } from './stage-today';
+import { addDays, dayName, parseDay, todayIso, toIsoDate } from '../utils/date';
+import { countDone } from '../core/checklist';
+import { stage, itemsOf, day10, infoOf, tasksIn, redrawIfShown, type Info } from './stage-today';
 import { stepHomeHtml, wireStepPage, type JobRow, type Group } from './step-home';
 import { postUsersEndpoint } from './worker-client';
 
-const plusDays = (iso: string, n: number) => {
-  const d = new Date(iso + 'T12:00:00');
-  d.setDate(d.getDate() + n);
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-};
+const plusDays = (iso: string, n: number) => toIsoDate(addDays(parseDay(iso), n));
 
 export interface DRow { info: Info; items: ChecklistItem[]; panelItems: ChecklistItem[]; parts: { part: string; date: string }[]; date: string }
 
@@ -73,7 +71,7 @@ export function deliveries(): { passed: DRow[]; week: DRow[]; later: DRow[] } | 
     const upcoming = parts.map((p) => p.date).filter((d) => d >= today).sort();
     if (!upcoming.length) {
       const last = parts.map((p) => p.date).sort().slice(-1)[0];
-      if (last >= passedFrom && countOf(items) < items.length) { row.date = last; passed.push(row); }
+      if (last >= passedFrom && countDone(items) < items.length) { row.date = last; passed.push(row); }
     } else if (upcoming[0] <= thisEnd) { row.date = upcoming[0]; week.push(row); }
     else if (upcoming[0] <= nextEnd) { row.date = upcoming[0]; later.push(row); }
   });
@@ -92,7 +90,7 @@ function drawDeliver(): void {
   // A delivery in look A: when, the parts and how far the panels are, the trucks planned; its next move
   // is the first open item of the Deliver checklist.
   const row = (r: DRow, kind: string): JobRow => {
-    const pDone = countOf(r.panelItems);
+    const pDone = countDone(r.panelItems);
     const ready = r.panelItems.length > 0 && pDone === r.panelItems.length;
     const what = kind === 'passed' ? '' : ready ? 'all panels built' : r.panelItems.length ? 'Panel checklist ' + pDone + ' of ' + r.panelItems.length : '';
     return {

@@ -9,6 +9,8 @@
 // see index.html's applyIdentityFromTokenPayload()'s call into this.
 import { showToast } from '../utils/ui';
 import { postUsersEndpoint } from './worker-client';
+import { API_BASE_URL } from '../core/constants';
+import { logActivity } from '../sync/outbound';
 
 interface MaintenanceStatus {
   active: boolean;

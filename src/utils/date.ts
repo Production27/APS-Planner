@@ -23,6 +23,31 @@ export function toIsoDate(d: Date): string {
   return y + '-' + m + '-' + day;
 }
 
+// Today on this device's clock, as YYYY-MM-DD.
+export function todayIso(): string { return toIsoDate(new Date()); }
+
+// Local midnight of a stored YYYY-MM-DD day.
+export function parseDay(s: string): Date { return new Date(s + 'T00:00:00'); }
+
+// n days later (or earlier). Returns a new Date.
+export function addDays(d: Date, n: number): Date { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+
+// Midnight of the Monday of d's week.
+export function startOfWeek(d: Date): Date {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return x;
+}
+
+// "today", or a short day like "Wed, 9/16". `today` is given where the
+// server's day counts instead of this device's.
+export function dayName(iso: string, today = todayIso()): string {
+  if (!iso) return '';
+  if (iso === today) return 'today';
+  const d = new Date(iso + 'T12:00:00');
+  return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
+}
+
 // Adding N months via a naive date.setMonth(date.getMonth() + N) overflows
 // into a LATER month than intended whenever the target month is shorter
 // than the current day-of-month — e.g. Aug 31 + 1 month lands on Oct 1,

@@ -3,16 +3,13 @@
 // company requires it). Admins also get the company-wide "require it"
 // switch in Security & data, and "Reset two-step" in Manage Users.
 // Server side: worker/src/mfa.ts and mfa-handlers.ts.
-import { openModal, closeModal, showToast } from '../utils/ui';
+import { el, openModal, closeModal, showToast } from '../utils/ui';
 import { postUsersEndpoint } from './worker-client';
 import { getStoredUsername } from '../auth/session';
 import { renderQrInto, renderRecoveryCodesInto, formatSecret } from '../auth/two-step-render';
 
 interface MfaStatus { enabled: boolean; enabledAt: number | null; recoveryCodesLeft: number; required: boolean }
 
-function el<T extends HTMLElement = HTMLElement>(id: string): T {
-  return document.getElementById(id) as T;
-}
 function val(id: string): string {
   return (el<HTMLInputElement>(id).value || '').trim();
 }

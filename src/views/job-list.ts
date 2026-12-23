@@ -3,12 +3,10 @@
 // Archived Jobs modal), duplicateJob(), and the delete-job confirmation
 // flow. The rest of Job Manager — the actual job/phase/task editing form
 // and autosave (src/views/job-form.ts), comments (src/views/job-comments.ts) —
-// lives elsewhere; this file calls that (editJob/addNewJob/cancelEdit/
-// isJobFinished/getVisibleJobs/ensureJobHasCards/syncCardColumns and
-// friends) as ambient globals rather than importing it.
+// lives elsewhere.
 import { formatDate } from '../utils/date';
 import type { Job } from '../core/types';
-import { findJob, getJobPhases, getPhaseCard, getJobCards, getPrimaryPhaseCard } from '../core/models';
+import { findJob, getJobPhases, getPhaseCard, getJobCards, getPrimaryPhaseCard, isFinishedColumnId } from '../core/models';
 import { genId, safeJsonParse } from '../utils/id';
 import { tintedTextColor, JOB_NAME_CONTRAST } from '../utils/color';
 import { openModal, closeModal, showToast, isPanelActive } from '../utils/ui';
@@ -23,23 +21,8 @@ import { getVisibleJobs, isJobFinished, ensureJobHasCards, syncCardColumns } fro
 import { renderJobListInto, type JobCardProps, type JobBoardDotProps, type JobGroupProps } from './job-list-card';
 import { renderArchivedJobsListInto } from './job-list-archived';
 import { safeFolderLink, openFolderPicker } from './job-folder';
-
-// editJob()/cancelEdit() are already declared ambient (identically) by
-// gantt.ts/home.ts — not repeated here (TypeScript's ambient declaration
-// merging is global, not per-file, so redeclaring them here would just
-// be a duplicate, and one with the wrong overload ordering has actually
-// broken cross-file type resolution before — see gantt.ts's own
-// getVisibleJobs()/getLinkedReferenceJobs() calls if this ever needs
-// revisiting).
-declare global {
-  // eslint-disable-next-line no-var
-  var editingTaskId: string | null;
-  function addNewJob(): void;
-  function setJobNameHint(show: boolean): void;
-  function showTaskRowWarnings(labels: string[]): void;
-  function closeJobDrawer(): void;
-  function cancelPendingJobAutosave(): void;
-}
+import { applyPermissionGating, saveJobs, saveBoardCards } from '../app/project';
+import { closeJobDrawer, addNewJob, editJob, cancelPendingJobAutosave, setJobNameHint, showTaskRowWarnings, cancelEdit } from './job-form';
 
 // Teammates' changes skip redrawing the Jobs list while it isn't on
 // screen (the desktop rail is closed by default; on a phone it only shows
@@ -304,15 +287,6 @@ export function renderArchivedJobsList(): void {
   applyPermissionGating(); // this list is rebuilt outside renderAll()'s own sweep
 }
 
-export function archiveCurrentJob(): void {
-  if (editingJobId) {
-    const found = findJob(editingJobId);
-    if (!found) return;
-    if (found.job.archived) restoreJob(editingJobId);
-    else archiveJob(editingJobId);
-  }
-}
-
 // Duplicates a job's tasks, color, and linked card (description/due/custom
 // fields/checklist/attachments) under a new name. Comments, archived
 // status, and any manual board-column override are deliberately NOT
@@ -383,7 +357,7 @@ export function duplicateJob(jobId: string, event?: Event): void {
       // item the next time the template changes. Only genuinely custom
       // items get a fresh id.
       const col = BOARD_COLUMNS.find(function (c) { return c.id === colId; });
-      const templateIds = ((col && (col as any).defaultChecklist) || []).map(function (d: any) { return d.id; });
+      const templateIds = ((col && col.defaultChecklist) || []).map(function (d) { return d.id; });
       // Deep-cloned (not Object.assign's shallow copy) — an item's
       // assignee/subItems are arrays, and a shallow copy would leave the
       // duplicate sharing those same array references with the original,
@@ -393,7 +367,7 @@ export function duplicateJob(jobId: string, event?: Event): void {
         return Object.assign(JSON.parse(JSON.stringify(i)), { id: templateIds.indexOf(i.id) !== -1 ? i.id : genId() });
       });
     });
-    (newCard as any).checklistAssignees = JSON.parse(JSON.stringify((originalCard as any).checklistAssignees || {}));
+    newCard.checklistAssignees = JSON.parse(JSON.stringify(originalCard.checklistAssignees || {}));
     newCard.attachments = ((originalCard.attachments as any[]) || []).map(function (a) { return Object.assign({}, a, { id: genId() }); });
   });
 
@@ -459,7 +433,6 @@ export function executeDelete(): void {
     logActivity('deleted job "' + jobName + '"');
     if (editingJobId === deleteTargetJobId) {
       editingJobId = null;
-      editingTaskId = null;
       setJobNameHint(false);
       showTaskRowWarnings([]);
       closeJobDrawer();

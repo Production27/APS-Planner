@@ -5,35 +5,25 @@
 // job window and My Checklist show), read from the open project.
 import type { BoardCard, BoardColumn, ChecklistItem, Job, Phase, Task } from '../core/types';
 import { findJob, getJobPhases } from '../core/models';
+import { donePct, stageItems } from '../core/checklist';
 import { hasMinTier } from '../auth/permissions';
 import { toggleMyChecklistItemDone } from '../views/checklist';
 import { openEditCard } from '../views/board';
 import { refreshBuilt } from './built';
 import { isPanelActive } from '../utils/ui';
 import { refreshAreas } from './areas';
+import { isJobVisibleToMe } from '../core/jobs';
 
 export const stage = (re: RegExp): BoardColumn | undefined => BOARD_COLUMNS.find((c) => re.test(String(c.label || '').trim().toLowerCase()));
 export const day10 = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : '');
-export function todayIso(): string {
-  const d = new Date();
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-}
-export function dayName(iso: string): string {
-  if (!iso) return '';
-  if (iso === todayIso()) return 'today';
-  const d = new Date(iso + 'T12:00:00');
-  return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
-}
 
-// A card's checklist for one stage: what is stored (less what was removed), plus the stage's
-// standard items that card has not stored yet. Read only: nothing is written by looking.
-export function itemsOf(card: BoardCard, col: BoardColumn): ChecklistItem[] {
-  const stored = (card.checklists && card.checklists[col.id]) || [];
-  const ids = stored.map((i) => i.id);
-  return stored.filter((i) => !i.removed).concat((col.defaultChecklist || []).filter((d) => ids.indexOf(d.id) === -1)
-    .map((d): ChecklistItem => ({ id: d.id, text: d.text, done: false, assignee: [] })));
+// A card's checklist for one stage (the rule is in src/core/checklist.ts).
+export const itemsOf = (card: BoardCard, col: BoardColumn): ChecklistItem[] => stageItems(card, col.id, col);
+// The share ticked, as the lists of what is coming write it ('' = no checklist).
+export function pctText(items: ChecklistItem[]): string {
+  const pct = donePct(items);
+  return pct === null ? '' : pct + '%';
 }
-export const countDone = (items: ChecklistItem[]) => items.filter((i) => i.done).length;
 
 // A card with its job and phase. label = "Job · Phase" when the job has more than one phase.
 // unitName = the phase's name as the server writes it at the front of a row's unit ('' = no phases).

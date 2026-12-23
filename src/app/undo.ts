@@ -26,6 +26,7 @@ import { pageOwner, signedInUser } from '../sync/outbox';
 import { notify } from '../sync/notices';
 import type { SyncKind } from '../../worker/src/sync-wire';
 import { deleteJobFromShared, deleteCardFromShared } from '../sync/outbound';
+import { mergeTombstones } from './boot';
 
 export const UNDO_WINDOW_MS = 10000;
 const PENDING_DELETES_KEY = 'teamsync_pending_deletes_v1';

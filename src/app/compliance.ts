@@ -2,12 +2,13 @@
 // company data, and schedule or cancel deletion of all company data. Plus
 // the deletion warning banner every signed-in user sees while a deletion is
 // pending. Server side: worker/src/compliance.ts and worker/src/audit.ts.
-import { openModal, closeModal, showToast } from '../utils/ui';
+import { findEl, openModal, closeModal, showToast } from '../utils/ui';
 import { postUsersEndpoint, fetchWithReauth } from './worker-client';
 import { toCsv, downloadTextFile } from './export';
-import { toIsoDate } from '../utils/date';
+import { todayIso, toIsoDate } from '../utils/date';
 import { loadSignInPolicy } from './two-step';
 import { loadGoogleSettings } from './sso-settings';
+import { API_BASE_URL } from '../core/constants';
 
 interface AuditEntry {
   at: number; user: string; role?: string; action: string; projectId?: string | null; projectName?: string;
@@ -18,21 +19,17 @@ interface ScheduledDeletion { requestedBy: string; requestedAt: number; executeA
 export const DELETION_CONFIRM_PHRASE = 'DELETE ALL DATA';
 const AUDIT_DEFAULT_DAYS = 90;
 
-function el<T extends HTMLElement = HTMLElement>(id: string): T | null {
-  return document.getElementById(id) as T | null;
-}
-
 function formatWhen(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export function openSecurityModal(): void {
-  const from = el<HTMLInputElement>('auditFrom');
-  const to = el<HTMLInputElement>('auditTo');
+  const from = findEl<HTMLInputElement>('auditFrom');
+  const to = findEl<HTMLInputElement>('auditTo');
   const start = new Date();
   start.setDate(start.getDate() - AUDIT_DEFAULT_DAYS);
   if (from) from.value = toIsoDate(start);
-  if (to) to.value = toIsoDate(new Date());
+  if (to) to.value = todayIso();
   renderDeletionSection(lastDeletionStatus);
   openModal('securityModal');
   refreshDeletionStatus();
@@ -42,7 +39,7 @@ export function openSecurityModal(): void {
 
 export function closeSecurityModal(): void {
   closeModal('securityModal');
-  const pw = el<HTMLInputElement>('deletionPassword');
+  const pw = findEl<HTMLInputElement>('deletionPassword');
   if (pw) pw.value = '';
 }
 
@@ -62,13 +59,13 @@ export function auditRowsToCsv(entries: AuditEntry[]): string {
 }
 
 export async function downloadAuditLog(): Promise<void> {
-  const fromVal = (el<HTMLInputElement>('auditFrom') || { value: '' }).value;
-  const toVal = (el<HTMLInputElement>('auditTo') || { value: '' }).value;
+  const fromVal = (findEl<HTMLInputElement>('auditFrom') || { value: '' }).value;
+  const toVal = (findEl<HTMLInputElement>('auditTo') || { value: '' }).value;
   if (!fromVal || !toVal) { showToast('Pick a start and end date', 'error'); return; }
   const from = new Date(fromVal + 'T00:00:00').getTime();
   const to = new Date(toVal + 'T23:59:59.999').getTime();
   if (!(to >= from)) { showToast('The end date is before the start date', 'error'); return; }
-  const btn = el<HTMLButtonElement>('auditDownloadBtn');
+  const btn = findEl<HTMLButtonElement>('auditDownloadBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
   try {
     const entries: AuditEntry[] = [];
@@ -89,7 +86,7 @@ export async function downloadAuditLog(): Promise<void> {
 
 // ---- Export all data ----
 export async function exportAllData(): Promise<void> {
-  const btn = el<HTMLButtonElement>('dataExportBtn');
+  const btn = findEl<HTMLButtonElement>('dataExportBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
   try {
     const res = await fetchWithReauth(API_BASE_URL + 'data/export', function (token) {
@@ -99,7 +96,7 @@ export async function exportAllData(): Promise<void> {
       const data = await res.json().catch(function () { return {}; });
       throw new Error(data.error || ('Request failed: ' + res.status));
     }
-    downloadTextFile('teamsync-export-' + toIsoDate(new Date()) + '.json', await res.text(), 'application/json', false);
+    downloadTextFile('teamsync-export-' + todayIso() + '.json', await res.text(), 'application/json', false);
     showToast('Company data exported', 'success');
   } catch (err: any) {
     showToast('Could not export: ' + err.message, 'error');
@@ -112,15 +109,15 @@ export async function exportAllData(): Promise<void> {
 let lastDeletionStatus: ScheduledDeletion | null = null;
 
 function renderDeletionSection(scheduled: ScheduledDeletion | null): void {
-  const idle = el('deletionIdle');
-  const pending = el('deletionPending');
+  const idle = findEl('deletionIdle');
+  const pending = findEl('deletionPending');
   if (!idle || !pending) return;
   idle.hidden = !!scheduled;
   pending.hidden = !scheduled;
   if (scheduled) {
-    const when = el('deletionPendingWhen');
+    const when = findEl('deletionPendingWhen');
     if (when) when.textContent = formatWhen(scheduled.executeAt);
-    const by = el('deletionPendingBy');
+    const by = findEl('deletionPendingBy');
     if (by) by.textContent = scheduled.requestedBy + ' on ' + formatWhen(scheduled.requestedAt);
   }
 }
@@ -128,10 +125,10 @@ function renderDeletionSection(scheduled: ScheduledDeletion | null): void {
 export function applyDeletionStatus(scheduled: ScheduledDeletion | null): void {
   lastDeletionStatus = scheduled;
   renderDeletionSection(scheduled);
-  const banner = el('dataDeletionBanner');
+  const banner = findEl('dataDeletionBanner');
   if (!banner) return;
   banner.classList.toggle('show', !!scheduled);
-  const text = el('dataDeletionBannerText');
+  const text = findEl('dataDeletionBannerText');
   if (text && scheduled) {
     text.textContent = 'All company data is scheduled for permanent deletion on ' + formatWhen(scheduled.executeAt) +
       ' (requested by ' + scheduled.requestedBy + '). An admin can cancel this in Settings → Security & data.';
@@ -148,8 +145,8 @@ export async function refreshDeletionStatus(): Promise<void> {
 }
 
 export async function scheduleDeletion(): Promise<void> {
-  const pw = el<HTMLInputElement>('deletionPassword');
-  const phrase = el<HTMLInputElement>('deletionPhrase');
+  const pw = findEl<HTMLInputElement>('deletionPassword');
+  const phrase = findEl<HTMLInputElement>('deletionPhrase');
   if (!pw || !phrase) return;
   if (phrase.value !== DELETION_CONFIRM_PHRASE) { showToast('Type ' + DELETION_CONFIRM_PHRASE + ' exactly to confirm', 'error'); return; }
   if (!pw.value) { showToast('Enter your password', 'error'); return; }

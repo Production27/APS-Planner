@@ -7,10 +7,8 @@
 // of the panel (it used to be "Replay Tour" in Settings).
 import { render } from 'preact';
 import { GanttKeyBody } from './gantt-key';
-
-declare global {
-  function tutorialNotifShow(): void;
-}
+import { tutorialNotifShow } from '../app/onboarding';
+import { API_BASE_URL } from '../core/constants';
 
 interface Section {
   id: string;

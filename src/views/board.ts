@@ -2,7 +2,7 @@
 // deleteBoardColumn/renameBoardColumn), card visibility
 // (isCardFromArchivedJob/isCardVisibleToMe), workflow items
 // (openWorkflowItemsModal and friends), the card detail modal and its
-// autosave (openEditCard and friends), renderBoard()/buildCardEl(), the
+// autosave (openEditCard and friends), renderBoard()/buildCardProps(), the
 // column settings dropdown (⋮ menu: isDarkColor/toggleColSettings/
 // toggleColColorPanel/changeColumnColor/closeAllColSettings/
 // toggleColumnScheduleVisibility/toggleColumnScheduleSync/
@@ -19,82 +19,50 @@
 // other at module-evaluation time, only from within functions).
 //
 // The checklist system (ensureCardChecklists/isChecklistStageVisibleToMe/
-// getChecklistForStageInProject/toggleMyChecklistItemRequired and the
+// toggleMyChecklistItemRequired and the
 // whole "My Checklist" tab) is deliberately NOT part of Board — it's
 // cross-cutting (also used by Job Manager and its own dedicated tab) —
 // see src/views/checklist.ts, which this file imports
 // ensureCardChecklists()/isChecklistStageVisibleToMe()/
 // confirmChecklistBeforeMove() from.
 //
-// isDarkColor() is a real function here; src/views/calendar.ts still
-// declares it as an ambient global rather than importing it from here.
-//
-// Custom fields (renderCustomFieldsGrid/renderTeamFieldsGrid/
-// collectCustomFieldValues/renderFieldDefHtml) and attachments
-// (renderAttachmentPanel and friends) live here because the card modal
-// above owns the "real" implementation both surfaces share — Job
-// Manager's own mirrored grids/attachment panel (renderJobCustomFieldsGrid/
-// renderJobTeamFieldsGrid/collectJobCustomFieldValues/
-// JM_ATTACHMENT_PANEL_CONFIG, in src/views/job-form.ts) call these as
-// ambient globals rather than importing them.
-//
-// Several functions this file calls but does NOT define — setCardColumn(),
-// isJobVisibleToMe(), renderGantt(), renderJobList(), renderCalendar(),
-// saveWorkflowItems(), hasMinTier(), saveFieldOptions(),
-// renderJobCustomFieldsGrid(), renderJobTeamFieldsGrid(),
-// collectJobCustomFieldValues(), deleteCardFromShared(),
-// refreshJobFormIfOpen(), syncCardColumns(), isFinishedColumn(),
-// isFinishedColumnId(), applyPermissionGating(),
-// saveJobs(), renderHomeDashboard(),
-// renderFixedTaskGrid() — stay in index.html on purpose (checklist
-// business rules, modal-chrome/permission plumbing shared across many
-// modals, Job Manager's own still-inline mirror functions, or genuinely
-// separate concerns like the Gantt/Calendar/Job List re-renders a rename
-// triggers). Referenced below as ambient globals: an ordinary top-level
-// `function` declaration already attaches to `window` on its own (unlike
-// `let`/`const`), so none of those needed any change to stay visible here
-// — only genuinely mutated DATA globals do.
+// What the card modal shares with the job form (src/views/job-form.ts) is in
+// custom-fields.ts and attachments.ts.
 import { formatDate } from '../utils/date';
-import type { BoardCard, BoardColumn, WorkflowItem, Job, Task, Phase, CustomFieldDef } from '../core/types';
-import { findJob } from '../core/models';
-import { ensureJobTasksMatchColumns, setCardColumn, syncCardColumns } from '../core/jobs';
+import type { BoardCard, BoardColumn, Job, Task, Phase } from '../core/types';
+import { findJob, isFinishedColumn, isFinishedColumnId } from '../core/models';
+import { ensureJobTasksMatchColumns, setCardColumn, syncCardColumns, isJobVisibleToMe } from '../core/jobs';
 import { escapeHtml } from '../utils/html';
 import { refreshFolderButtons, safeFolderLink } from './job-folder';
 import { genId } from '../utils/id';
 import { createAutosaveController, newFieldEdits, noteFieldEdit, applyFieldEdits } from '../utils/autosave';
 import { tintedTextColor, JOB_NAME_CONTRAST, BOARD_COLORS, boardColumnColors } from '../utils/color';
-import { openModal, closeModal, showToast, onPanelResize, toggleMsDropdown, msSetAll, msDropdownLabelText, isPanelActive } from '../utils/ui';
+import { openModal, closeModal, showToast, onPanelResize, isPanelActive } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
-import { getStoredSessionToken } from '../auth/session';
-import { fetchWithReauth } from '../app/worker-client';
 import { cardProgress, stagePct, designPct } from '../app/progress';
 import { offerUndo } from '../app/undo';
-import { pushProjectToShared } from '../sync/outbound';
-import { archiveJob } from './job-list';
-import { redrawJobFormFields, refreshJobAttachmentsIfOpen } from './job-form';
-import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove } from './checklist';
-import { buildHomeStageSummary, buildHomeStalledRows, computeColumnStalledFloors } from './home';
-import { displayNameForUsername, getLeadRoster, whenUserRosterLoads } from '../app/user-roster';
+import { deleteCardFromShared, logActivity } from '../sync/outbound';
+import { archiveJob, renderJobList } from './job-list';
+import { refreshJobFormIfOpen } from './job-form';
+import { stageItems } from '../core/checklist';
+import { CUSTOM_FIELD_DEFS, TEAM_FIELD_KEYS, renderFieldDefHtml } from './custom-fields';
+import { renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem, type Attachment, type AttachmentPanelConfig } from './attachments';
+import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove, openManageColumnChecklist } from './checklist';
+import { buildHomeStageSummary, buildHomeStalledRows, computeColumnStalledFloors, renderHomeDashboard } from './home';
+import { displayNameForUsername, whenUserRosterLoads } from '../app/user-roster';
 import { renderBoardCardsInto, type BoardCardProps, type CardMetaLine, type CardDueBadge, type CardStalledBadge, type CardChecklistBadge } from './board-card';
 import { renderBoardColumnsChromeInto, type BoardColumnChromeProps, type SelectOption, type ColorSwatch, type AddColumnFormProps } from './board-column-chrome';
+import { applyPermissionGating, saveJobs, saveBoardColumns, saveWorkflowItems, saveBoardCards } from '../app/project';
+import { DEFAULT_STALLED_AFTER_DAYS } from '../core/constants';
+import { renderCalendar } from './calendar';
+import { renderGantt } from './gantt';
 
 // Ambient globals this file shares verbatim with other src/ files
 // (BOARD_COLUMNS, jobs, saveJobs(), hasMinTier(), etc.) are
 // declared once in src/shared-globals.d.ts, not repeated here.
 declare global {
   // eslint-disable-next-line no-var
-  var editingCardId: string | null;
-  // eslint-disable-next-line no-var
-  var draftAttachments: unknown[];
-  // eslint-disable-next-line no-var
   var fieldOptions: Record<string, string[]>;
-  function saveBoardCards(): void;
-  function saveWorkflowItems(): void;
-  function saveFieldOptions(): void;
-  function renderCalendar(): void;
-  function deleteCardFromShared(projectId: string | null, cardId: string): void;
-  function isFinishedColumn(col: BoardColumn): boolean;
-  function openManageColumnChecklist(colId: string, event?: Event): void;
 }
 
 // The Board's column colors are Trello's list palette (BOARD_COLORS in
@@ -106,48 +74,8 @@ const BOARD_CARD_DARK_BG = '#303030';
 
 // Fallback only — per-board default lives on col.defaultDuration, set from
 // each board's ⋮ settings menu (see setColumnDefaultDuration). Read by
-// src/views/job-form.ts too — see its own ambient declaration of this in
-// src/shared-globals.d.ts.
+// src/views/job-form.ts too.
 export const DEFAULT_TASK_DURATION_DAYS = 5;
-
-// job.customFields is the store; this defines what fields exist, in what
-// order, and how each renders. Read by src/views/job-form.ts too — see
-// its own ambient declaration of this in src/shared-globals.d.ts.
-export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
-  // Real-account single-select, same source as Members (cachedUserRoster)
-  // just one value instead of an array — see renderCustomFieldsGrid()'s
-  // 'user-select' branch. Existing free-text values (from before this
-  // change) don't match an account; they show as typed (getLeadRoster()).
-  { key: 'pm', label: 'Project Manager', type: 'user-select' },
-  { key: 'foreman', label: 'Project Lead/Foreman', type: 'user-select' },
-  { key: 'customer', label: 'Customer', type: 'select' },
-  { key: 'poNumber', label: 'Job / P.O. Number', type: 'text' },
-  { key: 'location', label: 'Location', type: 'text' },
-  { key: 'jobType', label: 'Job Type', type: 'select' },
-  // The APS job system (Karl 2026-12-09): Claude fills these when a job is bid / sells
-  // (connector tool update_job); kept here so saving the job form keeps them.
-  { key: 'jobFolder', label: 'Job Folder', type: 'link', linkText: 'Open job folder' },
-  { key: 'bidHours', label: 'Bid Hours (Design / Cut / Panel)', type: 'text' },
-  // Hours really worked, from the QuickBooks Time export (aps-hub tools/real_hours.py; Claude writes it).
-  { key: 'realHours', label: 'Real Hours (Design / Cut / Panel)', type: 'text' },
-  { key: 'timeframe', label: 'Timeframe', type: 'select' },
-  { key: 'incentivePeriod', label: 'Incentive Period', type: 'select' },
-  // Unlike every field above (one value each), a job can have any number of
-  // Members — rendered as a checkbox list instead of a dropdown, and stored
-  // as an array (see renderCustomFieldsGrid()/collectCustomFieldValues()).
-  // Its option pool (the roster of people who CAN be added) is still
-  // managed the same way as a 'select' field's dropdown choices — see
-  // renderManageFieldsBody()'s type filter.
-  { key: 'members', label: 'Members', type: 'multiselect' },
-];
-// pm/foreman/members render in their own "Team" section instead of
-// Custom Fields (see renderTeamFieldsGrid()/renderJobTeamFieldsGrid()) —
-// still defined in CUSTOM_FIELD_DEFS above and stored under the same
-// card.customFields keys, just filtered into a different grid at render
-// time. Nothing about storage/collection/visibility logic changes. Read
-// by src/views/job-form.ts too — see its own ambient declaration of this
-// in src/shared-globals.d.ts.
-export const TEAM_FIELD_KEYS = ['pm', 'foreman', 'members'];
 
 // ===== BOARD: COLUMN DRAG & DROP =====
 
@@ -405,6 +333,29 @@ function dropNeedsManualOverride(targetColumnId: string): boolean {
   return !(targetCol && targetCol.hideFromSchedule);
 }
 
+// What a person moving a card to another column does to it, by drag or by the
+// phone's column menu. Returns the column's name.
+function moveCardByHand(card: BoardCard, targetColumnId: string): string {
+  const targetCol = BOARD_COLUMNS.find((c) => c.id === targetColumnId);
+  const label = targetCol ? targetCol.label : targetColumnId;
+  setCardColumn(card, targetColumnId);
+  if (card.jobId) {
+    // Job-linked cards are normally auto-positioned by date; a manual
+    // move overrides that for 24 hours, or until the job's dates are
+    // re-saved (see autoSaveJobForm()), whichever comes first — unless
+    // the target is a hideFromSchedule board, which doesn't need one.
+    if (dropNeedsManualOverride(targetColumnId)) {
+      card.manualColumn = targetColumnId;
+      card.manualColumnUntil = Date.now() + 24 * 60 * 60 * 1000;
+    } else {
+      card.manualColumn = null;
+      card.manualColumnUntil = null;
+    }
+    logActivity('manually moved "' + card.title + '" to "' + label + '"');
+  }
+  return label;
+}
+
 function handleColumnDrop(e: DragEvent, body = e.currentTarget as HTMLElement): void {
   if (draggedColId) return;
   e.preventDefault();
@@ -437,52 +388,24 @@ function handleColumnDrop(e: DragEvent, body = e.currentTarget as HTMLElement): 
   }
   if (!confirmChecklistBeforeMove(card)) return;
 
-  setCardColumn(card, targetColumnId);
-  if (card.jobId) {
-    // Job-linked cards are normally auto-positioned by date; a manual
-    // drop overrides that for 24 hours, or until the job's dates are
-    // re-saved (see autoSaveJobForm()), whichever comes first — unless
-    // the target is a hideFromSchedule board, which doesn't need one.
-    if (dropNeedsManualOverride(targetColumnId)) {
-      card.manualColumn = targetColumnId;
-      card.manualColumnUntil = Date.now() + 24 * 60 * 60 * 1000;
-    } else {
-      card.manualColumn = null;
-      card.manualColumnUntil = null;
-    }
-    const targetCol = BOARD_COLUMNS.find((c) => c.id === targetColumnId);
-    logActivity('manually moved "' + card.title + '" to "' + (targetCol ? targetCol.label : targetColumnId) + '"');
-  }
-
+  moveCardByHand(card, targetColumnId);
   syncBoardCardsFromDOM(card, next, previous);
   saveBoardCards();
   requestAnimationFrame(() => renderBoard());
 }
 
 // Touch-friendly equivalent of dropping a card into a different column via
-// handleColumnDrop() above — same logic (manual-override on job-linked
-// cards, activity log, save+re-render), just triggered from the mobile
-// <select> in buildCardEl() instead of a native HTML5 drag, which doesn't
+// handleColumnDrop() above — same rules (moveCardByHand()), just triggered from the mobile
+// <select> in buildCardProps() instead of a native HTML5 drag, which doesn't
 // fire on touchscreens.
 function moveCardToColumn(cardId: string, targetColumnId: string): void {
   const card = boardCards.find((c) => String(c.id) === String(cardId));
   if (!card || card.column === targetColumnId) return;
   if (!confirmChecklistBeforeMove(card)) return;
-  const targetCol = BOARD_COLUMNS.find((c) => c.id === targetColumnId);
-  setCardColumn(card, targetColumnId);
-  if (card.jobId) {
-    if (dropNeedsManualOverride(targetColumnId)) {
-      card.manualColumn = targetColumnId;
-      card.manualColumnUntil = Date.now() + 24 * 60 * 60 * 1000;
-    } else {
-      card.manualColumn = null;
-      card.manualColumnUntil = null;
-    }
-    logActivity('manually moved "' + card.title + '" to "' + (targetCol ? targetCol.label : targetColumnId) + '"');
-  }
+  const label = moveCardByHand(card, targetColumnId);
   saveBoardCards();
   renderBoard();
-  showToast('Moved to "' + (targetCol ? targetCol.label : targetColumnId) + '"', 'success');
+  showToast('Moved to "' + label + '"', 'success');
 }
 
 function getDragAfterElement(container: HTMLElement, y: number): Element | null {
@@ -868,6 +791,10 @@ function resolveCardNameTarget(card: BoardCard): { type: 'card' } | { type: 'job
   return { type: 'job', job: job };
 }
 
+// The card the modal shows, and the attachments listed in it.
+let editingCardId: string | null = null;
+let draftAttachments: unknown[] = [];
+
 function openEditCard(id: string): void {
   // Flush whatever card this modal was previously open on (defensive —
   // normally you close before opening another).
@@ -1207,7 +1134,7 @@ onPanelResize('panel-board', renderBoardWorkflowStrip, 0);
 // dozen columns' worth of settings-menu markup just because one card
 // moved), and it's the same "fresh container every render" trap fixed for
 // Gantt's barsLayer (see gantt.ts's getOrCreateGanttGridLayers()) —
-// col-body-<id> can't become Preact's to own (see buildCardEl()'s own
+// col-body-<id> can't become Preact's to own (see buildCardProps()'s own
 // comment) while it's destroyed and recreated on every card move.
 //
 // The column CHROME (header/dropdown/color-grid) is fully determined by
@@ -1456,144 +1383,8 @@ function renderBoard(): void {
   }
 }
 
-// Still imperative, unchanged: the pre-Preact card-building logic, which
-// Home's old expanded-in-place Board widget used (that widget is gone;
-// Karl 2026-12-14). The real Board tab's col-body-<id> is Preact's — see
-// buildCardProps() below. Kept because its tests pin the badges' rules.
-function buildCardEl(card: BoardCard, stalledFloors?: Record<string, number>): HTMLElement {
-  const el = document.createElement('div');
-  const hasOverride = !!(card.manualColumn && card.manualColumnUntil && Date.now() < card.manualColumnUntil);
-  el.className = 'board-card' + (hasOverride ? ' manual-override' : '');
-  el.draggable = hasMinTier('editor');
-  el.dataset.id = card.id;
-  // Same de-chromed, job-colored title treatment as the real Board's
-  // Preact card (see buildCardProps()'s own comment on titleColorLight/
-  // Dark below) — custom properties inherit, so setting them here reaches
-  // the child .board-card-title div's `color: var(--bct-light, ...)` rule
-  // without needing to find that div separately.
-  const cardTitleColor = card.color || '#3949ab';
-  el.style.setProperty('--bct-light', tintedTextColor(cardTitleColor, '#ffffff', JOB_NAME_CONTRAST));
-  el.style.setProperty('--bct-dark', tintedTextColor(cardTitleColor, BOARD_CARD_DARK_BG, JOB_NAME_CONTRAST));
-  if (hasOverride) {
-    el.title = 'Manually placed — auto-sync resumes at ' + formatDate(new Date(card.manualColumnUntil!), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  }
-
-  const badges: string[] = [];
-  const overrideBadge = hasOverride
-    ? '<span class="board-card-override-badge" tabindex="0" role="button" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();this.click();}" onclick="reconnectCard(\'' + card.id + '\', event)" title="Manually placed — auto-sync resumes at ' + formatDate(new Date(card.manualColumnUntil!), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '. Click to reconnect now."><svg viewBox="0 0 24 24" width="12" height="12" style="vertical-align:-2px" xmlns="http://www.w3.org/2000/svg"><path d="M13 3l-9 10h6l-1 8 9-10h-6l1-8z" fill="#f0ad4e"/></svg> Manual <span style="text-decoration:underline;margin-left:2px;">Reconnect</span></span>'
-    : '';
-
-  if (card.due) {
-    const isOverdue = !isFinishedColumnId(card.column) && new Date(card.due + 'T00:00:00') < new Date(new Date().toDateString());
-    const dueLabel = formatDate(new Date(card.due + 'T00:00:00'), { month: 'short', day: 'numeric' });
-    badges.push('<span class="board-card-due' + (isOverdue ? ' overdue' : '') + '"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="5" width="18" height="16" rx="2" fill="#fff" stroke="#e53935" stroke-width="1.5"/><rect x="3" y="5" width="18" height="4" rx="2" fill="#e53935"/><rect x="6" y="13" width="3" height="3" fill="#e53935"/><rect x="10.5" y="13" width="3" height="3" fill="#e53935"/><rect x="15" y="13" width="3" height="3" fill="#e53935"/></svg> ' + dueLabel + '</span>');
-  }
-
-  // Time-in-stage, not a due date — see buildHomeStalledRows() for the
-  // matching Home widget. Skipped on a finished-trigger column for the
-  // same reason the overdue badge above is: a job that's already done
-  // sitting in Complete isn't "stalled," it's just parked. thresholdDays
-  // comes from computeColumnStalledFloors() (see home.ts) when the caller
-  // passed it — the admin-configured floor raised to this column's own
-  // current median dwell time, so a column where long dwell is simply
-  // normal doesn't badge nearly every card in it. Falls back to the
-  // plain configured floor if no floors map was passed in.
-  if (card.columnEnteredAt && !isFinishedColumnId(card.column)) {
-    const col = BOARD_COLUMNS.find((c) => c.id === card.column);
-    const configuredThresholdDays = (col && col.stalledAfterDays) || DEFAULT_STALLED_AFTER_DAYS;
-    const thresholdDays = (stalledFloors && stalledFloors[card.column]) || configuredThresholdDays;
-    const daysInStage = Math.floor((Date.now() - card.columnEnteredAt) / 86400000);
-    if (daysInStage >= thresholdDays) {
-      badges.push('<span class="board-card-due overdue" title="' + daysInStage + ' days in this board"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="13" r="8" fill="#fff" stroke="#e53935" stroke-width="1.5"/><path d="M12 9v4l3 2" stroke="#e53935" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> ' + daysInStage + 'd stalled</span>');
-    }
-  }
-
-  // Plain "Label: value" text rows (Trello-style) instead of icon
-  // pills/badges — driven straight off CUSTOM_FIELD_DEFS so a field's
-  // label here always matches its label in the Team/Custom Fields forms.
-  // 'members' is skipped (would be a long name list, not a fit for a
-  // single line on the card face).
-  const cf = card.customFields || {};
-  const cfLines: string[] = [];
-  CUSTOM_FIELD_DEFS.forEach((def) => {
-    if (def.key === 'members' || def.type === 'link') return; // the folder is an icon below, never its address
-    let val = cf[def.key] as string;
-    if (!val) return;
-    if (def.type === 'user-select') val = displayNameForUsername(val);
-    cfLines.push('<div class="board-card-meta-line">' + escapeHtml(def.label) + ': ' + escapeHtml(val) + '</div>');
-  });
-
-  // Current stage's checklist only — a pure read (no lazy-seed/write here,
-  // this renders on every board paint and could race a remote sync if it
-  // wrote to card.checklists). Previews exactly what
-  // getChecklistForStageInProject() (the My Checklist tab) would
-  // materialize if this stage were opened right now: stored items
-  // (minus any soft-deleted ones — see deleteMyChecklistItem()) plus any
-  // template item this stage hasn't seen yet (matched by id, so a
-  // deliberately-removed template item never gets counted back in just
-  // because the template gained an unrelated new item).
-  ensureCardChecklists(card);
-  const stageCol = BOARD_COLUMNS.find((c) => c.id === card.column);
-  const templ = (stageCol && stageCol.defaultChecklist) || [];
-  const stored = (card.checklists && card.checklists[card.column]) || [];
-  const storedIds = stored.map((i: any) => i.id);
-  let checklist: any[] = stored.filter((i: any) => !i.removed).concat(
-    (templ as any[]).filter((d: any) => storedIds.indexOf(d.id) === -1).map((d: any) => ({ id: d.id, text: d.text, done: false, assignee: '' }))
-  );
-  // A stage assigned to someone else (see setMyChecklistStageAssignee()) is
-  // private — no badge leaking its progress to viewers who can't open it.
-  if (!isChecklistStageVisibleToMe(card.checklistAssignees, card.column)) checklist = [];
-  // Sub-items count toward this badge too — see My Checklist's own
-  // matching per-item rendering.
-  const allDoneFlags: boolean[] = checklist.reduce((acc: boolean[], i: any) => acc.concat([i.done], (i.subItems || []).map((s: any) => s.done)), []);
-  if (allDoneFlags.length) {
-    const doneCount = allDoneFlags.filter(Boolean).length;
-    const allDone = doneCount === allDoneFlags.length;
-    badges.push('<span class="mini-badge' + (allDone ? ' checklist-complete' : '') + '"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> ' + doneCount + '/' + allDoneFlags.length + '</span>');
-  }
-
-  const attachments = card.attachments || [];
-  const folderHref = safeFolderLink(cf.jobFolder);
-  if (folderHref) badges.push('<a class="mini-badge board-card-folder" href="' + escapeHtml(folderHref) + '" target="_blank" rel="noopener noreferrer" draggable="false" title="Open the job folder" onclick="event.stopPropagation()"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px" xmlns="http://www.w3.org/2000/svg"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f5c04a" stroke="#d49a1f" stroke-width="1.2"/></svg></a>');
-  if (attachments.length) badges.push('<span class="mini-badge"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M8 12.5V7a4 4 0 018 0v9a2.5 2.5 0 01-5 0V8.5" stroke="#78909c" stroke-width="2" fill="none" stroke-linecap="round"/></svg> ' + attachments.length + '</span>');
-
-  el.innerHTML = overrideBadge +
-    '<button type="button" class="board-card-title">' + escapeHtml(card.title || '') + '</button>' +
-    (cfLines.length ? '<div class="board-card-meta">' + cfLines.join('') + '</div>' : '') +
-    (badges.length ? '<div class="board-card-badges">' + badges.join('') + '</div>' : '');
-
-  // Mobile-only "Move to" fallback — hidden above 480px (see the
-  // .board-card-move-select rules), where dragging still works. Built as
-  // a real element rather than an innerHTML string so the card id doesn't
-  // need escaping into an inline onchange handler.
-  const moveSelect = document.createElement('select');
-  moveSelect.className = 'board-card-move-select';
-  moveSelect.title = 'Move to a different board';
-  moveSelect.setAttribute('aria-label', 'Move ' + (card.title || 'card') + ' to board');
-  BOARD_COLUMNS.forEach((col) => {
-    const opt = document.createElement('option');
-    opt.value = col.id;
-    opt.textContent = col.label;
-    if (col.id === card.column) opt.selected = true;
-    moveSelect.appendChild(opt);
-  });
-  moveSelect.addEventListener('click', function (e) { e.stopPropagation(); });
-  moveSelect.addEventListener('change', function () { moveCardToColumn(card.id, moveSelect.value); });
-  el.appendChild(moveSelect);
-
-  // A click anywhere on the card opens it. The keyboard/screen-reader
-  // path is the title <button> (its click bubbles here) — the card itself
-  // isn't role="button" any more, since it also holds the "Move to"
-  // <select> and override badge, and a control can't contain controls.
-  // Dragging stays mouse/touch-only; "Move to" is its keyboard equivalent.
-  el.addEventListener('click', () => openEditCard(card.id));
-  el.addEventListener('dragstart', handleCardDragStart);
-  el.addEventListener('dragend', handleCardDragEnd);
-  return el;
-}
-
-// Preact-rendered replacement for buildCardEl(), used by the real Board
-// tab's col-body-<id> (see renderBoard() above) now that it's a stable,
+// What one Board card shows, for the Board
+// tab's col-body-<id> (see renderBoard() above): a stable,
 // persistent container Preact can diff against across renders — see
 // board-card.tsx's own header comment for why that's safe even with
 // native HTML5 drag-and-drop.
@@ -1645,29 +1436,16 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
     metaLines.push({ label: def.label, value: val });
   });
 
-  // Current stage's checklist only — a pure read (no lazy-seed/write here,
-  // this renders on every board paint and could race a remote sync if it
-  // wrote to card.checklists). Previews exactly what
-  // getChecklistForStageInProject() (the My Checklist tab) would
-  // materialize if this stage were opened right now: stored items
-  // (minus any soft-deleted ones — see deleteMyChecklistItem()) plus any
-  // template item this stage hasn't seen yet (matched by id, so a
-  // deliberately-removed template item never gets counted back in just
-  // because the template gained an unrelated new item).
+  // Current stage's checklist only.
   ensureCardChecklists(card);
   const stageCol = BOARD_COLUMNS.find((c) => c.id === card.column);
-  const templ = (stageCol && stageCol.defaultChecklist) || [];
-  const stored = (card.checklists && card.checklists[card.column]) || [];
-  const storedIds = stored.map((i: any) => i.id);
-  let checklist: any[] = stored.filter((i: any) => !i.removed).concat(
-    (templ as any[]).filter((d: any) => storedIds.indexOf(d.id) === -1).map((d: any) => ({ id: d.id, text: d.text, done: false, assignee: '' }))
-  );
+  let checklist = stageItems(card, card.column, stageCol);
   // A stage assigned to someone else (see setMyChecklistStageAssignee()) is
   // private — no badge leaking its progress to viewers who can't open it.
   if (!isChecklistStageVisibleToMe(card.checklistAssignees, card.column)) checklist = [];
   // Sub-items count toward this badge too — see My Checklist's own
   // matching per-item rendering.
-  const allDoneFlags: boolean[] = checklist.reduce((acc: boolean[], i: any) => acc.concat([i.done], (i.subItems || []).map((s: any) => s.done)), []);
+  const allDoneFlags = checklist.reduce((acc: boolean[], i) => acc.concat([i.done], (i.subItems || []).map((s) => s.done)), []);
   let checklistBadge: CardChecklistBadge | null = null;
   if (allDoneFlags.length) {
     const doneCount = allDoneFlags.filter(Boolean).length;
@@ -1686,9 +1464,8 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
   // approximation, since a board card (unlike the Gantt panel) is a flat,
   // non-translucent fill.
   // The stage the card is in, while it is Cut or Panel: how far that stage is (app/progress.ts).
-  const cardCol = BOARD_COLUMNS.find((c) => c.id === card.column);
-  const cardStage = cardCol ? String(cardCol.label || '') : '';
-  const cardDesign = designPct(card, cardCol);
+  const cardStage = stageCol ? String(stageCol.label || '') : '';
+  const cardDesign = designPct(card, stageCol);
   const cardPct = cardDesign !== null ? cardDesign : stagePct(cardProgress(card.jobId, card.phaseId), cardStage);
   const titleColor = card.color || '#3949ab';
   const titleColorLight = tintedTextColor(titleColor, '#ffffff', JOB_NAME_CONTRAST);
@@ -1967,84 +1744,7 @@ function reconnectCard(cardId: string, event?: Event): void {
   showToast('Card reconnected to schedule', 'success');
 }
 
-// ===== BOARD: CUSTOM FIELDS =====
-// One shared per-field renderer for both grids (Team + Custom Fields) and
-// both surfaces (card modal here + Job Manager's own renderJobCustomFieldsGrid()/
-// renderJobTeamFieldsGrid()/collectJobCustomFieldValues() in
-// src/views/job-form.ts, which mirror this file's own three below, reading/
-// writing the same card.customFields).
-// `onNeedsRoster` is called when the team list the user-select/multiselect
-// branches need has loaded; each caller passes its own "draw me again"
-// closure, which starts from the stored values, never from what is on screen.
-function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: () => void, idPrefix: string): string {
-  const rosterKey = idPrefix + 'Fields' + (TEAM_FIELD_KEYS.indexOf(def.key) !== -1 ? 'Team' : '');
-  if (def.type === 'select') {
-    let opts = fieldOptions[def.key] || [];
-    // A stored value since removed from the choice list stays selected.
-    if (typeof val === 'string' && val && opts.indexOf(val) === -1) opts = opts.concat([val]);
-    const optionsHtml = '<option value="">Select...</option>' + opts.map((o) =>
-      '<option value="' + escapeHtml(o) + '"' + (o === val ? ' selected' : '') + '>' + escapeHtml(o) + '</option>'
-    ).join('');
-    return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><select data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '">' + optionsHtml + '</select></div>';
-  }
-  if (def.type === 'user-select') {
-    // Real-account single-select (PM/Foreman) — same roster source as
-    // Members' multiselect just below, but narrowed to Lead-classified
-    // accounts only via getLeadRoster() (see Manage Users' Classification
-    // field).
-    if (!cachedUserRoster) {
-      whenUserRosterLoads(rosterKey, onNeedsRoster);
-      return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><select disabled aria-label="' + escapeHtml(def.label) + '"><option>Loading…</option></select></div>';
-    }
-    const optionsHtml = '<option value="">Select...</option>' + getLeadRoster(val as string).map(function (u) {
-      return '<option value="' + escapeHtml(u.username) + '"' + (u.username === val ? ' selected' : '') + '>' + escapeHtml(u.displayName) + '</option>';
-    }).join('');
-    return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><select data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '">' + optionsHtml + '</select></div>';
-  }
-  if (def.type === 'multiselect') {
-    // Backed by the REAL account roster (same one the "Visible to"
-    // checklist-stage picker uses — see src/app/user-roster.ts), not a
-    // free-text fieldOptions pool like a 'select' field — a Member has to
-    // be a real, matchable account for isJobVisibleToMe() to work.
-    // Checkbox value = username (what gets stored/matched), label =
-    // displayName. Lazy-loaded once per session; re-renders this same grid
-    // once it resolves. Collapsed behind a toggle button + Select
-    // All/Unselect All instead of listing every account inline —
-    // dropdownId needs to be unique per grid (card modal's teamFieldsGrid
-    // vs Job Manager's jmTeamFieldsGrid can both be in the DOM/rendered
-    // independently), hence idPrefix.
-    const selected = Array.isArray(val) ? (val as string[]) : [];
-    if (!cachedUserRoster) {
-      whenUserRosterLoads(rosterKey, onNeedsRoster);
-      return '<div class="cf-field cf-field-wide"><label>' + escapeHtml(def.label) + '</label><div class="cf-multiselect-loading">Loading team roster…</div></div>';
-    }
-    const dropdownId = (idPrefix || '') + 'MsDropdown_' + def.key;
-    const optionsId = dropdownId + '_options';
-    // Someone picked earlier whose account is gone still counts, so show them.
-    const people = cachedUserRoster.map((u) => ({ username: u.username, displayName: u.displayName }));
-    selected.forEach((who) => { if (!people.some((u) => u.username === who)) people.push({ username: who, displayName: who }); });
-    const optionsHtml = people.length
-      ? people.map((u) => '<label class="cf-multiselect-option"><input type="checkbox" data-field="' + def.key + '" value="' + escapeHtml(u.username) + '" data-min-tier="editor"' + (selected.indexOf(u.username) !== -1 ? ' checked' : '') + '> ' + escapeHtml(u.displayName) + '</label>').join('')
-      : '<span class="cf-multiselect-empty">No team accounts yet</span>';
-    return '<div class="cf-field cf-field-wide"><label>' + escapeHtml(def.label) + '</label>' +
-      '<div class="ms-dropdown" id="' + dropdownId + '">' +
-        '<button type="button" class="ms-dropdown-toggle" aria-label="' + escapeHtml(def.label) + ': ' + escapeHtml(msDropdownLabelText(selected.length)) + '" onclick="toggleMsDropdown(\'' + dropdownId + '\')"><span>' + msDropdownLabelText(selected.length) + '</span><span class="ms-dropdown-arrow">▾</span></button>' +
-        '<div class="ms-dropdown-panel">' +
-          (people.length ? '<div class="ms-dropdown-actions"><button type="button" data-min-tier="editor" onclick="msSetAll(\'' + optionsId + '\', true)">Select All</button><button type="button" data-min-tier="editor" onclick="msSetAll(\'' + optionsId + '\', false)">Unselect All</button></div>' : '') +
-          '<div class="cf-multiselect" id="' + optionsId + '">' + optionsHtml + '</div>' +
-        '</div>' +
-      '</div>' +
-    '</div>';
-  }
-  if (def.type === 'link') {
-    // Karl 2026-12-09: the job folder isn't a custom field on screen any more: a folder button opens it and
-    // a link button sets it, both next to Duplicate (job-folder.ts). The value rides along in this hidden
-    // input so saving the job or card keeps it.
-    const v = typeof val === 'string' ? val.trim() : '';
-    return '<input type="hidden" data-field="' + def.key + '" value="' + escapeHtml(v) + '">';
-  }
-  return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><input type="text" data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '" value="' + escapeHtml(val as string) + '" placeholder="Add ' + escapeHtml(def.label) + '..."></div>';
-}
+// ===== CARD MODAL: CUSTOM FIELDS =====
 
 function renderCustomFieldsGrid(values: Record<string, unknown>): void {
   values = values || {};
@@ -2058,9 +1758,7 @@ function renderCustomFieldsGrid(values: Record<string, unknown>): void {
 // Project Manager / Project Lead-Foreman / Members — split out of Custom
 // Fields into their own "Team" section (still CUSTOM_FIELD_DEFS entries,
 // still stored under the same card.customFields keys — see
-// TEAM_FIELD_KEYS). collectCustomFieldValues() reads [data-field] from
-// BOTH grids, so either one re-rendering after a lazy roster load still
-// collects the other grid's current values correctly.
+// TEAM_FIELD_KEYS).
 function renderTeamFieldsGrid(values: Record<string, unknown>): void {
   values = values || {};
   const grid = document.getElementById('teamFieldsGrid');
@@ -2076,230 +1774,13 @@ function currentCardFields(): Record<string, unknown> {
   return applyFieldEdits((card && card.customFields) || {}, cardEdits.fields);
 }
 function redrawCardTeamFields(): void { if (editingCardId != null) renderTeamFieldsGrid(currentCardFields()); }
-function redrawCardFields(): void {
+export function redrawCardFields(): void {
   if (editingCardId == null) return;
   renderCustomFieldsGrid(currentCardFields());
   redrawCardTeamFields();
 }
 
-function collectCustomFieldValues(): Record<string, unknown> {
-  const values: Record<string, unknown> = {};
-  document.querySelectorAll('#customFieldsGrid [data-field], #teamFieldsGrid [data-field]').forEach((el) => {
-    const input = el as HTMLInputElement;
-    if (input.type === 'checkbox') {
-      if (!values[input.dataset.field!]) values[input.dataset.field!] = [];
-      if (input.checked) (values[input.dataset.field!] as string[]).push(input.value);
-    } else {
-      values[input.dataset.field!] = input.value.trim();
-    }
-  });
-  return values;
-}
-
-// ===== BOARD: ATTACHMENTS (R2, via the Worker) =====
-// Files upload to R2 (attachments/<uuid>.<ext>) instead of being embedded
-// as inline base64 — a single job/card object staying small regardless of
-// how many photos/PDFs get attached to it matters a lot now that the whole
-// project gets pushed/broadcast as one message on every routine save (see
-// pushProjectToShared() in sync/outbound.ts). Existing attachments from
-// before this migration still carry `dataUrl` instead of `key` —
-// attachmentSrc() below renders either shape so nothing already attached
-// silently breaks.
-const MAX_ATTACHMENT_SIZE = 25 * 1024 * 1024; // 25MB — was 3MB when attachments lived inline in localStorage; R2 has no such pressure
-
-interface Attachment {
-  id: number;
-  name: string;
-  size: number;
-  isImage?: boolean;
-  key?: string;
-  dataUrl?: string;
-}
-
-// Synchronous, so it can be dropped straight into a rendered href/src
-// attribute — reads whatever session token is already cached rather than
-// minting/refreshing one (that needs a network round-trip, which a
-// synchronous render can't wait on). By the time attachments are being
-// rendered at all, a valid token is essentially always already cached from
-// login/the room connection; a missing or expired one just makes the
-// resulting link 401 when clicked, same failure mode as a stale link would
-// show anyway.
-function attachmentDownloadUrl(key: string): string {
-  const token = getStoredSessionToken();
-  return API_BASE_URL + 'attachments/download?token=' + encodeURIComponent(token || '') + '&key=' + encodeURIComponent(key);
-}
-function attachmentSrc(att: Attachment): string {
-  return att.key ? attachmentDownloadUrl(att.key) : (att.dataUrl || '');
-}
-
-async function uploadAttachmentFile(file: File): Promise<{ key: string; name: string }> {
-  // Token as a header, not a query param — this request's body IS the raw
-  // file, so there's no JSON body to put it in the way every other POST
-  // endpoint does (matches the Worker's handleAttachmentUpload()).
-  const url = API_BASE_URL + 'attachments/upload?name=' + encodeURIComponent(file.name) +
-    '&type=' + encodeURIComponent(file.type || 'application/octet-stream');
-  const res = await fetchWithReauth(url, function (token) {
-    return { method: 'POST', headers: { 'X-Aps-Token': token }, body: file };
-  });
-  if (!res.ok) throw new Error('Upload failed: ' + res.status);
-  return res.json(); // { key, name }
-}
-
-// Best-effort, fire-and-forget — a failed cleanup leaves an orphaned R2
-// object (harmless, just unused storage) rather than blocking the user's
-// actual intent (removing the attachment from the job/card). Uses
-// whatever token is already cached, same reasoning as attachmentDownloadUrl()
-// above — not worth minting a fresh one for a call this disposable.
-function deleteAttachmentFile(key: string): void {
-  if (!key) return;
-  const token = getStoredSessionToken();
-  fetch(API_BASE_URL + 'attachments/delete', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: token, key: key }),
-  }).catch(function (err) { console.error('Failed to delete attachment file ' + key, err); });
-}
-
-// The card an attachment belongs to, fixed when an upload starts: it goes
-// there however long it takes, whatever is open by then. A new job that isn't
-// saved yet has no card; its form keeps the files (draftArrayGetter) until the
-// job is created, which fills in cardId, or is abandoned, which sets `gone`.
-interface AttachmentTarget {
-  projectId: string;
-  cardId: string | null;
-  gone?: boolean;
-}
-
-interface AttachmentPanelConfig {
-  draftArrayGetter: () => Attachment[];
-  draftArraySetter: (arr: Attachment[]) => void;
-  containerId: string;
-  removeHandlerName: string;
-  getTarget: () => AttachmentTarget | null;
-}
-
-// Changes the stored list of the target's card, as it is right now, so a file
-// a teammate just added stays. False if there is no such card any more.
-function changeStoredAttachments(target: AttachmentTarget, change: (list: Attachment[]) => Attachment[]): boolean {
-  const isActive = target.projectId === activeProjectId;
-  const proj = projects[target.projectId];
-  const cards: BoardCard[] = isActive ? boardCards : ((proj && proj.boardCards) || []);
-  const card = target.cardId === null ? undefined : cards.find((c) => String(c.id) === String(target.cardId));
-  if (!card) return false;
-  card.attachments = change((card.attachments || []) as Attachment[]);
-  if (!isActive) {
-    // The user has switched projects since the upload started.
-    saveProjects();
-    pushProjectToShared(target.projectId);
-    return true;
-  }
-  saveBoardCards();
-  logActivity('updated card "' + card.title + '"');
-  if (isPanelActive('board')) renderBoard();
-  if (editingCardId === card.id) {
-    draftAttachments = card.attachments.slice();
-    renderAttachments();
-  }
-  refreshJobAttachmentsIfOpen(card.id);
-  return true;
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return bytes + ' B';
-  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
-  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
-// Shared behind Job Manager's and the card modal's attachment panels
-// (previously renderJobAttachments()/renderAttachments(),
-// handleJobAttachmentUpload()/handleAttachmentUpload(),
-// removeJobAttachment()/removeAttachment() — near-full duplicates of each
-// other, confirmed already drifted once). config shape: {draftArrayGetter,
-// draftArraySetter, containerId, removeHandlerName, getTarget} — the
-// getter/setter pair exists because each caller's draft array is
-// reassigned (filtered), not just mutated in place, so a plain reference
-// wouldn't see removals. removeHandlerName is the caller's own
-// thin-wrapper function name (e.g. "removeJobAttachment"), embedded
-// literally in the rendered onclick= so each panel's remove button keeps
-// calling its own stable global name rather than this shared one plus a
-// config object.
-function renderAttachmentPanel(config: AttachmentPanelConfig): void {
-  const container = document.getElementById(config.containerId);
-  if (!container) return;
-  const items = config.draftArrayGetter();
-  if (!items.length) {
-    container.innerHTML = '<p style="font-size: var(--t-xs);color:var(--text-light);">No attachments yet.</p>';
-    return;
-  }
-  container.innerHTML = items.map((att) => {
-    const src = attachmentSrc(att);
-    const thumb = att.isImage
-      ? '<img class="att-thumb" src="' + escapeHtml(src) + '">'
-      : '<div class="att-icon"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right: var(--s-0-75)" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="4" width="18" height="16" rx="2" fill="#e8eaf6" stroke="#3949ab" stroke-width="1.5"/><circle cx="8" cy="9" r="1.8" fill="#f0ad4e"/><path d="M4 18l5-6 4 4 3-3 5 5" stroke="#3949ab" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>';
-    return '<div class="attachment-item">' +
-      '<a href="' + escapeHtml(src) + '" download="' + escapeHtml(att.name) + '" target="_blank" style="display:flex;align-items:center;gap: var(--s-2-5);flex:1;min-width:0;text-decoration:none;">' +
-      thumb +
-      '<div class="att-info"><span class="att-name">' + escapeHtml(att.name) + '</span><span class="att-size">' + formatFileSize(att.size) + '</span></div>' +
-      '</a>' +
-      '<button class="att-remove" data-min-tier="editor" onclick="' + config.removeHandlerName + '(' + escapeHtml(JSON.stringify(att.id)) + ')">×</button>' +
-      '</div>';
-  }).join('');
-  applyPermissionGating(); // rebuilt on every attachment change, outside renderAll()'s own sweep
-}
-
-function handleAttachmentPanelUpload(e: Event, config: AttachmentPanelConfig): void {
-  if (!hasMinTier('editor')) return;
-  const files = Array.from((e.target as HTMLInputElement).files || []);
-  const target = config.getTarget();
-  if (!target) { showToast('There is no card to attach this to', 'error'); return; }
-  files.forEach(function (file) {
-    if (file.size > MAX_ATTACHMENT_SIZE) {
-      showToast('"' + file.name + '" is too large (max 25MB)', 'error');
-      return;
-    }
-    const localId = Date.now() + Math.random();
-    uploadAttachmentFile(file).then(function (result) {
-      const item: Attachment = {
-        id: localId,
-        name: file.name,
-        size: file.size,
-        // Matches the Worker's own isSafeInlineImageType() — svg+xml is
-        // excluded because it's now always force-downloaded server-side
-        // (can carry embedded scripts), so treating it as isImage here
-        // would just render as a broken thumbnail.
-        isImage: file.type.startsWith('image/') && file.type !== 'image/svg+xml',
-        key: result.key,
-      };
-      if (target.cardId === null && !target.gone) {
-        config.draftArraySetter(config.draftArrayGetter().concat([item]));
-        renderAttachmentPanel(config);
-        return;
-      }
-      if (changeStoredAttachments(target, (list) => list.concat([item]))) return;
-      deleteAttachmentFile(result.key);
-      showToast('"' + file.name + '" was not attached: the job it was for is gone', 'error');
-    }).catch(function (err) {
-      console.error('Attachment upload failed', err);
-      showToast('"' + file.name + '" failed to upload — ' + err.message, 'error');
-    });
-  });
-  (e.target as HTMLInputElement).value = '';
-}
-
-// A duplicated job's attachments have text ids, an uploaded one's a number.
-function removeAttachmentPanelItem(id: number | string, config: AttachmentPanelConfig): void {
-  if (!hasMinTier('editor')) return;
-  const att = config.draftArrayGetter().find(function (a) { return String(a.id) === String(id); });
-  const without = (list: Attachment[]) => list.filter((a) => String(a.id) !== String(id));
-  const target = config.getTarget();
-  if (target && target.cardId === null) {
-    config.draftArraySetter(without(config.draftArrayGetter()));
-    renderAttachmentPanel(config);
-  } else if (!target || !changeStoredAttachments(target, without)) {
-    return;
-  }
-  if (att && att.key) deleteAttachmentFile(att.key);
-}
+// ===== CARD MODAL: ATTACHMENTS =====
 
 const CARD_ATTACHMENT_PANEL_CONFIG: AttachmentPanelConfig = {
   draftArrayGetter: function () { return draftAttachments as Attachment[]; },
@@ -2308,77 +1789,15 @@ const CARD_ATTACHMENT_PANEL_CONFIG: AttachmentPanelConfig = {
   removeHandlerName: 'removeAttachment',
   getTarget: function () { return editingCardId == null ? null : { projectId: activeProjectId as string, cardId: editingCardId }; },
 };
+// The card window's list, when it is this card that is open.
+export function refreshCardAttachmentsIfOpen(card: BoardCard): void {
+  if (editingCardId !== card.id) return;
+  draftAttachments = (card.attachments || []).slice();
+  renderAttachments();
+}
 function renderAttachments(): void { renderAttachmentPanel(CARD_ATTACHMENT_PANEL_CONFIG); }
 function handleAttachmentUpload(e: Event): void { handleAttachmentPanelUpload(e, CARD_ATTACHMENT_PANEL_CONFIG); }
 function removeAttachment(id: number | string): void { removeAttachmentPanelItem(id, CARD_ATTACHMENT_PANEL_CONFIG); }
-
-// ===== MANAGE CUSTOM FIELD OPTIONS =====
-let fieldOptionsWhenOpened: string | null = null;
-
-function openManageFields(): void {
-  fieldOptionsWhenOpened = JSON.stringify(fieldOptions);
-  renderManageFieldsBody();
-  openModal('manageFieldsModal');
-}
-
-function closeManageFields(): void {
-  closeModal('manageFieldsModal', function () {
-    // Only when a choice was added or removed: this sends the whole list.
-    if (JSON.stringify(fieldOptions) !== fieldOptionsWhenOpened) saveFieldOptions();
-    fieldOptionsWhenOpened = null;
-    // Both the card modal and Job Manager can have this open behind it —
-    // refresh whichever grid(s) actually exist right now, so a newly
-    // added/removed option (Job Type, Timeframe, etc.) shows up in an open
-    // field's dropdown immediately instead of only after reopening.
-    redrawCardFields();
-    redrawJobFormFields();
-  });
-}
-
-function renderManageFieldsBody(): void {
-  const container = document.getElementById('manageFieldsBody')!;
-  // 'multiselect' (Members) is deliberately excluded — it's backed by the
-  // real account roster (see renderCustomFieldsGrid()), not a free-text
-  // fieldOptions pool, so there's nothing here to add/remove; who's
-  // addable is managed via Manage Users instead.
-  const selectDefs = CUSTOM_FIELD_DEFS.filter((d) => d.type === 'select');
-  const groups = selectDefs.map((def) => buildManageFieldGroup(def.key, def.label));
-  container.innerHTML = groups.join('');
-  // The option's text rides in a data attribute rather than inside an inline
-  // onclick, where a quote in it (6" wall) broke the button.
-  container.onclick = function (e) {
-    const btn = (e.target as HTMLElement).closest('.manage-field-remove') as HTMLElement | null;
-    if (btn) removeFieldOption(btn.dataset.fieldKey!, btn.dataset.option!);
-  };
-}
-
-function buildManageFieldGroup(key: string, label: string): string {
-  const opts = fieldOptions[key] || [];
-  const chips = opts.map((o) => '<span class="manage-field-chip">' + escapeHtml(o) +
-    '<button type="button" class="manage-field-remove" data-field-key="' + escapeHtml(key) + '" data-option="' + escapeHtml(o) + '" aria-label="Remove ' + escapeHtml(o) + '">×</button></span>').join('');
-  return '<div class="manage-field-group">' +
-    '<h5>' + escapeHtml(label) + '</h5>' +
-    '<div class="manage-field-chips">' + (chips || '<span style="font-size: var(--t-xs);color:var(--text-light);">No options yet</span>') + '</div>' +
-    '<div class="manage-field-add-row">' +
-    '<input type="text" id="mf_new_' + key + '" placeholder="Add option..." onkeydown="if(event.key===\'Enter\'){event.preventDefault();addFieldOption(\'' + key + '\');}">' +
-    '<button class="btn btn-secondary" onclick="addFieldOption(\'' + key + '\')">Add</button>' +
-    '</div></div>';
-}
-
-function addFieldOption(key: string): void {
-  const input = document.getElementById('mf_new_' + key) as HTMLInputElement;
-  const val = input.value.trim();
-  if (!val) return;
-  if (!fieldOptions[key]) fieldOptions[key] = [];
-  if (!fieldOptions[key].includes(val)) fieldOptions[key].push(val);
-  input.value = '';
-  renderManageFieldsBody();
-}
-
-function removeFieldOption(key: string, val: string): void {
-  fieldOptions[key] = (fieldOptions[key] || []).filter((o) => o !== val);
-  renderManageFieldsBody();
-}
 
 export {
   handleColumnDragStart,
@@ -2430,7 +1849,6 @@ export {
   initCardFormAutosaveListeners,
   deleteCardFromModal,
   renderBoard,
-  buildCardEl,
   isDarkColor,
   toggleColSettings,
   toggleColColorPanel,
@@ -2445,28 +1863,10 @@ export {
   setColumnDefaultDuration,
   setColumnStalledThreshold,
   reconnectCard,
-  renderFieldDefHtml,
   renderCustomFieldsGrid,
   renderTeamFieldsGrid,
-  collectCustomFieldValues,
   redrawCardTeamFields,
-  MAX_ATTACHMENT_SIZE,
-  attachmentDownloadUrl,
-  attachmentSrc,
-  uploadAttachmentFile,
-  deleteAttachmentFile,
-  formatFileSize,
-  renderAttachmentPanel,
-  handleAttachmentPanelUpload,
-  type AttachmentTarget,
-  removeAttachmentPanelItem,
   renderAttachments,
   handleAttachmentUpload,
   removeAttachment,
-  openManageFields,
-  closeManageFields,
-  renderManageFieldsBody,
-  buildManageFieldGroup,
-  addFieldOption,
-  removeFieldOption,
 };

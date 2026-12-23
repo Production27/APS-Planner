@@ -56,7 +56,8 @@ export interface Job {
   // in src/app/project.ts) — link points back at its real counterpart.
   isLinkedReference?: boolean;
   linkedFromProjectName?: string;
-  link?: { jobId: string } | null;
+  linkedFromProjectId?: string;
+  link?: { jobId: string; projectId: string } | null;
   [key: string]: unknown;
 }
 
@@ -84,7 +85,7 @@ export interface ChecklistItem {
 // A column's default-checklist TEMPLATE only ever carries {id, text} —
 // materialized into a full ChecklistItem (done/assignee added) the first
 // time a card's stage actually needs it (see getOpenChecklistItemsForCard()/
-// getChecklistForStageInProject() in src/views/checklist.ts).
+// getChecklistForStageInProject() in src/core/checklist.ts).
 export interface ChecklistDefaultItem {
   id: string;
   text: string;
@@ -168,6 +169,37 @@ export interface WorkflowItem {
   id: string;
   label: string;
   color: string;
+}
+
+export interface ProjectHeader {
+  title?: string;
+  subtitle?: string;
+  theme?: string;
+  logo?: string | null;
+  bgPhoto?: string | null;
+  boardBgPhoto?: string | null;
+  archived?: boolean;
+  [key: string]: unknown;
+}
+
+// One entry of the `projects` map, as it is stored on this device. The lists
+// can be missing on a project that hasn't been opened since it arrived; the
+// open project's are filled in by loadActiveProjectData() (src/app/project.ts).
+export interface Project {
+  id: string;
+  name: string;
+  jobs?: Job[];
+  boardCards?: BoardCard[];
+  boardColumns?: BoardColumn[];
+  calendarEvents?: CalendarEvent[];
+  workflowItems?: WorkflowItem[];
+  fieldOptions?: Record<string, string[]>;
+  header: ProjectHeader;
+  // Missing on a project stored before its first delete or sync.
+  deletedIds: Record<string, number>;
+  activityLog?: unknown[];
+  fieldRevisions?: Record<string, number>;
+  [key: string]: unknown;
 }
 
 export interface FoundJob {

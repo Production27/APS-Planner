@@ -6,6 +6,7 @@
 // the cross-project job-link data model. switchProject()'s own
 // flush-before-switch/fail-closed/scope-restriction guards and the
 // linked-job data model are covered by tests/unit-project.spec.js.
+import type { Job, Project } from '../core/types';
 import { genId, safeJsonParse } from '../utils/id';
 import { noteMyEdit } from './notifications';
 import { showToast, isPanelActive } from '../utils/ui';
@@ -24,7 +25,7 @@ import { renderJobList, updateJobCount } from '../views/job-list';
 import { renderMyChecklist } from '../views/checklist';
 import { renderHomeDashboard } from '../views/home';
 import { renderJobChatIfShown } from '../views/job-chat';
-import { cancelEdit } from '../views/job-form';
+import { cancelEdit, editJob } from '../views/job-form';
 import { applyThemeColor, applyProjectBgVisual, getSavedThemeColor, normalizeThemeColor, DEFAULT_THEME_COLOR } from './theme';
 import { ensureCardIds, ensureJobTasksMatchColumns, ensureJobHasCards, migrateOrphanedCards, ensureJobAndTaskIds, syncCardColumns } from '../core/jobs';
 import { renderActivityLogSidebar } from './activity-log';
@@ -35,10 +36,7 @@ import { commitPendingUndo } from './undo';
 import { ensureProgressLoaded } from './progress';
 import { refreshStagePages, refreshVisibleStage } from './stage-today';
 import { isBusyEditing } from '../sync/connection';
-
-declare global {
-  function editJob(jobId: string, phaseId?: string | null, subPhaseId?: string | null): void;
-}
+import { DEFAULT_BOARD_COLUMNS } from '../core/constants';
 
 // ===== PROJECT MANAGEMENT =====
 export const PROJECTS_KEY = 'aps-planner:projects-v2';
@@ -76,7 +74,7 @@ export function migrateFromLegacy(): void {
   const oldBoardBg = localStorage.getItem('gantt_board_bg_photo_v1');
 
   const defaultId = 'project-' + Date.now();
-  let jobList: any[] = [];
+  let jobList: Job[] = [];
   if (oldTasks) {
     const parsed = JSON.parse(oldTasks);
     parsed.forEach(function (t: any) {
@@ -120,7 +118,7 @@ export function migrateFromLegacy(): void {
       boardBgPhoto: oldBoardBg || null,
     },
   };
-  projects[defaultId] = project;
+  projects[defaultId] = project as unknown as Project;
   activeProjectId = defaultId;
   saveProjects();
   localStorage.setItem(ACTIVE_PROJECT_KEY, defaultId);
@@ -262,7 +260,7 @@ export function showLiveArrays(): void {
   if (p.header.theme) localStorage.setItem('gantt_theme_color_v1', normalizeThemeColor(p.header.theme));
 }
 
-export function getActiveProject(): any {
+export function getActiveProject(): Project {
   return projects[activeProjectId as string];
 }
 
@@ -362,7 +360,7 @@ export const STARTER_PROJECT_NAME = 'Main project';
 
 // Archived projects stay in the room (nothing is deleted) but drop out of
 // the project list, notifications and the user-admin project picker.
-export function isProjectArchived(p: any): boolean {
+export function isProjectArchived(p: Project | undefined): boolean {
   return !!(p && p.header && p.header.archived);
 }
 export function activeProjectIds(): string[] {
@@ -385,8 +383,8 @@ export function enforceFixedProjectSet(): string[] {
   const changedIds: string[] = [];
   if (Object.keys(projects).length >= 1) return changedIds;
 
-  function makeProject(id: string, name: string) {
-    const p: any = {
+  function makeProject(id: string, name: string): Project {
+    const p: Project & { jobs: Job[] } = {
       id: id,
       name: name,
       jobs: JSON.parse(JSON.stringify(DEFAULT_JOBS)),
@@ -401,7 +399,7 @@ export function enforceFixedProjectSet(): string[] {
       },
       header: { title: name, subtitle: '', theme: DEFAULT_THEME_COLOR, bgPhoto: null, boardBgPhoto: null },
     };
-    p.jobs.forEach(function (j: any) { if (!j.notes) j.notes = ''; });
+    p.jobs.forEach(function (j) { if (!j.notes) j.notes = ''; });
     return p;
   }
 
@@ -428,9 +426,9 @@ export function loadActiveProjectData(): void {
   const p = getActiveProject();
   if (!p) return;
   if (p.tasks && !p.jobs) {
-    p.jobs = [];
-    p.tasks.forEach(function (t: any) {
-      p.jobs.push({
+    const converted: Job[] = p.jobs = [];
+    (p.tasks as any[]).forEach(function (t) {
+      converted.push({
         id: genId(),
         name: t.job || 'Untitled',
         color: t.color || '#3949ab',
@@ -738,24 +736,21 @@ export function setLinkEnabledLocally(jobId: string, otherJobId: string, enabled
 export function getOtherProjectIds(projectId: string | null): string[] {
   return activeProjectIds().filter(function (id) { return id !== projectId; });
 }
-export function getOtherFixedProjectId(projectId: string | null): string | null {
-  return getOtherProjectIds(projectId)[0] || null;
-}
 
 // One entry per active-project job whose link is turned on for THIS
 // browser (see isLinkEnabledLocally), carrying the *referenced* job's own
 // data (tasks/phases) tagged so every render seam can treat it as a
 // normal-but-read-only row.
-export function getLinkedReferenceJobs(): any[] {
+export function getLinkedReferenceJobs(): Job[] {
   // Admin/Project Admin only — a stale "on" flag from before a tier
   // downgrade (see toggleJobLinkEnabledUI()) shouldn't keep leaking a
   // linked job in here.
   if (!hasMinTier('projectAdmin')) return [];
-  return jobs.reduce(function (acc: any[], job) {
-    const link = job.link as { jobId: string; projectId: string } | null | undefined;
+  return jobs.reduce(function (acc: Job[], job) {
+    const link = job.link;
     if (!link || !isLinkEnabledLocally(job.id)) return acc;
     const otherProj = projects[link.projectId];
-    const refJob = otherProj && (otherProj.jobs || []).find(function (j: any) { return j.id === link.jobId; });
+    const refJob = otherProj && (otherProj.jobs || []).find(function (j) { return j.id === link.jobId; });
     if (!refJob) return acc; // the other job was deleted/unlinked remotely — nothing to show
     acc.push(Object.assign({}, refJob, {
       isLinkedReference: true,
@@ -769,7 +764,7 @@ export function getLinkedReferenceJobs(): any[] {
 // Read-only rows/bars for a linked reference job route clicks here instead
 // of editJob() — switches to its home project (if needed) and opens it
 // there, rather than trying to edit a job that isn't this project's own.
-export function jumpToLinkedJobReference(job: any): void {
+export function jumpToLinkedJobReference(job: Job): void {
   if (!job.isLinkedReference || !job.linkedFromProjectId) return;
   switchProject(job.linkedFromProjectId);
   editJob(job.id);
@@ -782,13 +777,13 @@ export function jumpToLinkedJobReference(job: any): void {
 // isLinkEnabledLocally above), so there's no "enabled" here at all
 // anymore; "link" and "turn on" are still deliberately two separate
 // steps, the second one just doesn't leave this browser.
-export function linkJobs(jobA: any, projectAId: string | null, jobBId: string, projectBId: string): boolean {
-  const jobB = ((projects[projectBId] && projects[projectBId].jobs) || []).find(function (j: any) { return j.id === jobBId; });
+export function linkJobs(jobA: Job, projectAId: string, jobBId: string, projectBId: string): boolean {
+  const jobB = ((projects[projectBId] && projects[projectBId].jobs) || []).find(function (j) { return j.id === jobBId; });
   if (!jobB) return false;
   jobA.link = { jobId: jobB.id, projectId: projectBId };
   jobB.link = { jobId: jobA.id, projectId: projectAId };
   saveJobs();
-  queueSharedSync(projectAId as string);
+  queueSharedSync(projectAId);
   queueSharedSync(projectBId);
   return true;
 }
@@ -800,19 +795,19 @@ export function linkJobs(jobA: any, projectAId: string | null, jobBId: string, p
 // way the old shared version mirrored it for both sides remotely.
 export function setJobLinkEnabled(jobId: string, projectId: string | null, enabled: boolean): void {
   const proj = projects[projectId as string];
-  const job = proj && (proj.jobs || []).find(function (j: any) { return j.id === jobId; });
+  const job = proj && (proj.jobs || []).find(function (j) { return j.id === jobId; });
   if (!job || !job.link) return;
   setLinkEnabledLocally(job.id, job.link.jobId, enabled);
 }
 
 export function unlinkJobById(jobId: string, projectId: string | null): void {
   const proj = projects[projectId as string];
-  const job = proj && (proj.jobs || []).find(function (j: any) { return j.id === jobId; });
+  const job = proj && (proj.jobs || []).find(function (j) { return j.id === jobId; });
   if (!job || !job.link) return;
   const otherProjectId = job.link.projectId;
   const otherJobId = job.link.jobId;
   const otherProj = projects[otherProjectId];
-  const otherJob = otherProj && (otherProj.jobs || []).find(function (j: any) { return j.id === otherJobId; });
+  const otherJob = otherProj && (otherProj.jobs || []).find(function (j) { return j.id === otherJobId; });
   // Local on/off state has no meaning once the link itself is gone.
   delete localEnabledLinks[jobId];
   delete localEnabledLinks[otherJobId];
