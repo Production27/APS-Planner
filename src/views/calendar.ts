@@ -2,7 +2,7 @@
 // DOM dependency), the calendar-event modal (openAddCalendarEvent and
 // friends), view navigation and the render dispatcher (setCalendarView/
 // calendarPrev/calendarNext/calendarToday/calendarExitDayView/
-// renderCalendar), the render engine (buildCalBarHtml()/
+// renderCalendar), the render engine (buildCalBarProps()/
 // renderMonthCalendar()/renderWeekCalendar()/renderWeekHourGrid()/
 // calendarOpenJob()/getScheduledItemsForDate()/openDayView()/
 // renderDayCalendarView()), the bar-drag-to-reschedule logic
@@ -607,158 +607,9 @@ function renderCalendar(): void {
 
 // ===== CALENDAR: RENDER ENGINE (month/week/day grids) =====
 
-// Still imperative, unchanged — this is home.ts's own reuse of the
-// pre-Preact bar-building logic for its mini-calendar dashboard widget, a
-// totally separate concern from the real Calendar tab's .cal-bars-layer
-// (which is now Preact's — see buildCalBarProps() below). Kept as its own
-// separate function rather than unified with buildCalBarProps() to keep
-// this piece scoped to the real Calendar tab; Home's own mini-calendar
-// widget converting to Preact is its own separate, not-yet-investigated
-// piece (same call as buildCardEl()/buildCardProps() in board.ts).
-function buildCalBarHtml(seg: CalSeg, left: number, top: number, width: number): string {
-  const job = seg.job;
-  const task = seg.task;
-  const isDue = !!task.isDueMarker;
-  const isCalEvt = !!task.isCalendarEvent;
-  const isTimedCalEvt = isCalEvt && !!task.time;
-  const isJobSpan = !!task.isJobSpan;
-  const classes = ['cal-event-bar'];
-  if (isDue) classes.push('due-marker');
-  if (isCalEvt) classes.push('calendar-event-bar');
-  if (isTimedCalEvt) classes.push('timed-style');
-  if (job.isLinkedReference) classes.push('linked-ref');
-  classes.push(seg.isTrueStart ? 'cap-start' : 'cont-start');
-  classes.push(seg.isTrueEnd ? 'cap-end' : 'cont-end');
-  if (isTaskFinished(job, task)) classes.push('finished');
-
-  const barColor = task.color || job.color || '#3949ab';
-  // Same treatment as every Gantt task bar, span or not (see renderGantt(),
-  // "Left at full saturation (unsoftened) so it still reads as a crisp
-  // edge against the softened fill"): a softened/pastel fill in the
-  // task's own color, plus a full-saturation job-color border drawn on
-  // top. The border is deliberately NOT softened/darkened — a same-color
-  // border would be invisible against a same-color fill, but a raw
-  // saturated border against an always-lighter softened fill is
-  // guaranteed to contrast, by construction, regardless of which color
-  // the task/job happen to be. Applied to both a regular task bar and a
-  // collapsed span so both look like the same family of bar. Due markers
-  // and standalone calendar-only events keep their own distinct look
-  // instead — neither has a "job" identity this border would be showing.
-  const showJobBorder = !isDue && !isCalEvt;
-  // A collapsed-span bar can cover a cluster of multiple touching/
-  // overlapping tasks (task.clusterSegments, from buildSubUnitClusters) —
-  // one bordered bar per cluster, never split into a separate bar just
-  // for the overlapping stretch. A single-segment cluster fills solid or
-  // (if that one segment is itself an overlap, taskCount > 1) hatched,
-  // same two-path fallback as Gantt's own collapsed-row overlap segments
-  // (renderGantt()'s "job-span-task-hatch" branch): genuinely different
-  // task colors stripe as-is; tasks that overlap but happen to share one
-  // color (common — see buildSubUnitClusters' taskCount comment) stripe
-  // that color against a darkened shade of itself, so the overlap still
-  // reads as a hatch instead of a plain single-color fill. A
-  // multi-segment cluster paints that same solid/hatch fill as the bar's
-  // own base background — the base is what's visible for a scheduled day
-  // no individual segment covers... except every day IN a cluster is
-  // covered by construction (that's what makes it one cluster), so this
-  // is really just here to give buildInnerBlocks below something sane to
-  // sit on top of before the per-segment blocks paint over it.
-  function segmentFill(colors: string[], taskCount: number): string {
-    if (taskCount <= 1) return ganttPastel(colors[0]);
-    if (colors.length > 1) return 'repeating-linear-gradient(45deg, ' + colors.map(function (c: string, idx: number) { const sc = ganttPastel(c); return sc + ' ' + (idx * 6) + 'px, ' + sc + ' ' + ((idx + 1) * 6) + 'px'; }).join(', ') + ')';
-    const base = ganttPastel(colors[0]);
-    const dark = ganttPastel(colors[0], true);
-    return 'repeating-linear-gradient(45deg, ' + base + ' 0px, ' + base + ' 6px, ' + dark + ' 6px, ' + dark + ' 12px)';
-  }
-  const clusterSegs = isJobSpan ? task.clusterSegments : null;
-  const isMultiSegmentCluster = !!(clusterSegs && clusterSegs.length > 1);
-  let fillColor: string;
-  if (clusterSegs && clusterSegs.length === 1) {
-    fillColor = segmentFill(clusterSegs[0].colors, clusterSegs[0].taskCount);
-  } else if (isMultiSegmentCluster && clusterSegs) {
-    fillColor = segmentFill(clusterSegs[0].colors, clusterSegs[0].taskCount);
-  } else {
-    fillColor = isDue ? barColor : ganttPastel(barColor);
-  }
-  // Softening the fill (see showJobBorder above) means it's often light
-  // enough that the bar's own hardcoded white text (see .cal-event-bar)
-  // reads as barely-there — same isDarkColor()/darkenColor() pairing the
-  // board-column header title already uses for the same reason: keep
-  // white text on a genuinely dark fill, otherwise fall back to a heavily
-  // darkened shade of the fill's own color rather than plain black. Tests
-  // against a plain softened color even for a hatch fill (softenColor's
-  // own output, ignoring the stripe) — close enough to representative for
-  // picking readable text, and isDarkColor() can't evaluate a gradient.
-  const contrastColor = clusterSegs && clusterSegs.length ? ganttPastelHex(clusterSegs[0].colors[0]) : (isDue ? barColor : ganttPastelHex(barColor));
-  const textColor = isDarkColor(contrastColor) ? '#fff' : darkenColor(contrastColor, 0.6);
-  const styleExtra = isTimedCalEvt ? ('--dot-color:' + barColor + ';') :
-    ('background:' + fillColor + '; color: ' + textColor + ';' +
-     (showJobBorder ? ' border: 2px solid ' + (job.color || '#3949ab') + ';' + (job.isLinkedReference ? ' border-style: dashed;' : '') : ''));
-
-  // Read-only: no drag handles for a linked reference (its real data
-  // lives in, and can only be edited from, its home project) or a
-  // collapsed span (see isJobSpan above). Clicking either still works —
-  // handleCalBarMouseDown routes a linked reference to
-  // jumpToLinkedJobReference(), and a span to calendarOpenJob() via its
-  // own isCalendarJobSpanTaskId() branch.
-  const dragHandles = (isDue || job.isLinkedReference || isJobSpan) ? '' :
-    '<div class="cal-bar-drag-left" data-drag="left"></div>' +
-    '<div class="cal-bar-drag-body" data-drag="move"></div>' +
-    '<div class="cal-bar-drag-right" data-drag="right"></div>';
-
-  const phaseLabel = seg.subPhaseName ? (seg.subPhaseName + (seg.phaseName ? ' (' + seg.phaseName + ')' : '')) : seg.phaseName;
-
-  let content: string;
-  if (isDue) {
-    content = '🚩';
-  } else if (isTimedCalEvt) {
-    const timeLabel = formatTimeLabel(task.time);
-    content = (timeLabel ? '<span class="cal-event-time">' + escapeHtml(timeLabel) + '</span>' : '') + escapeHtml(task.name);
-  } else {
-    const linkGlyph = job.isLinkedReference ? '🔗 ' : '';
-    // A span's task.name is already "Job — Phase — SubPhase" (see
-    // buildCalendarJobRows()) — the usual job-name tag alongside it would
-    // just repeat that.
-    const tagLabel = isCalEvt ? formatTimeLabel(task.time) : (isJobSpan ? '' : linkGlyph + job.name + (phaseLabel ? ' — ' + phaseLabel : ''));
-    content = (isJobSpan ? linkGlyph : '') + escapeHtml(task.name) + (tagLabel ? ' <span class="cal-jobname-tag" style="background:' + (job.color || '#3949ab') + ';">' + escapeHtml(tagLabel) + '</span>' : '');
-  }
-
-  // A cluster with more than one internal segment (a hand-off between two
-  // tasks, or an overlap sitting inside an otherwise-solo run) still
-  // renders as ONE bordered bar (see isMultiSegmentCluster above) — but
-  // paints each of its own segments as its own colored block inside that
-  // one bar, so a hand-off between different-colored tasks still shows
-  // both colors instead of flattening to the first segment's fill.
-  // Position is in the bar's content-box coordinate space (a
-  // position:absolute child's containing block, per spec, is the padding
-  // box — padding doesn't shift it, but the 2px border does, hence only
-  // subtracting the border below). seg.spanWindowOffset (set by
-  // renderMonthCalendar/renderWeekCalendar) accounts for a cluster bar
-  // that's only a clamped slice of a multi-week range.
-  let innerBlocksHtml = '';
-  if (isMultiSegmentCluster && clusterSegs) {
-    const windowOffset = seg.spanWindowOffset || 0;
-    const windowDays = Math.max(1, (seg.colEnd - seg.colStart) + 1);
-    const borderW = 2; // matches the bar's own border: 2px, see showJobBorder above
-    const perDayPx = Math.max(0, width - borderW * 2) / windowDays;
-    clusterSegs.forEach(function (s) {
-      const clipStart = Math.max(0, s.startOffset - windowOffset);
-      const clipEnd = Math.min(windowDays - 1, s.endOffset - windowOffset);
-      if (clipEnd < clipStart) return;
-      const segLeft = clipStart * perDayPx;
-      const segWidth = (clipEnd - clipStart + 1) * perDayPx;
-      innerBlocksHtml += '<div class="cal-bar-segment" style="left:' + segLeft + 'px; width:' + segWidth + 'px; background:' + segmentFill(s.colors, s.taskCount) + ';"></div>';
-    });
-  }
-  if (innerBlocksHtml) content = '<span class="cal-bar-content">' + content + '</span>';
-
-  return '<div class="' + classes.join(' ') + '" style="left:' + left + 'px; top:' + top + 'px; width:' + width + 'px; height:' + CAL_BAR_H + 'px; ' + styleExtra + '" tabindex="0" role="button" title="' +
-    escapeHtml(task.name) + (isCalEvt || isJobSpan ? '' : ' — ' + escapeHtml(job.name) + (seg.phaseName ? ' — ' + escapeHtml(seg.phaseName) : '') + (seg.subPhaseName ? ' — ' + escapeHtml(seg.subPhaseName) : '')) + (job.isLinkedReference ? ' (linked, read-only — click to open in ' + escapeHtml(job.linkedFromProjectName || 'its project') + ')' : '') + '" data-cal-job-id="' + job.id + '" data-cal-task-id="' + task.id + '" data-cal-phase-id="' + (seg.phaseId || '') + '" data-cal-sub-phase-id="' + (seg.subPhaseId || '') + '" data-cal-linked="' + (job.isLinkedReference ? '1' : '') + '" data-cal-seg-start="' + seg.isTrueStart + '" data-cal-seg-end="' + seg.isTrueEnd + '" data-cal-task-start="' + (task.start || '') + '" data-cal-task-finish="' + (task.finish || '') + '">' +
-    dragHandles + innerBlocksHtml + content + '</div>';
-}
-
-// Preact-rendered replacement for buildCalBarHtml(), used by the real
+// What one calendar bar shows, for the
 // Calendar tab's .cal-bars-layer (see renderMonthCalendar()/
-// renderWeekCalendar() below) now that it's a stable, persistent
+// renderWeekCalendar() below): a stable, persistent
 // container Preact can diff against across renders — see
 // getOrCreateCalBarsLayer()'s own comment for why that fix was needed,
 // and calendar-bar.tsx's own header comment for why event delegation
@@ -988,7 +839,7 @@ function renderMonthCalendar(): void {
           isTrueStart: j.start.getTime() === clampedStart.getTime(),
           isTrueEnd: j.finish.getTime() === clampedFinish.getTime(),
           // Days from the cluster's own true start to THIS row's clamped
-          // display window — buildCalBarHtml needs it to slice
+          // display window — buildCalBarProps needs it to slice
           // task.clusterSegments (offsets relative to the cluster's own
           // start) down to just what's visible in this particular week row.
           spanWindowOffset: Math.round((clampedStart.getTime() - j.start.getTime()) / 86400000),
@@ -1152,7 +1003,7 @@ function renderWeekCalendar(): void {
         isTrueEnd: j.finish.getTime() === clampedFinish.getTime(),
         // See the identical field in renderMonthCalendar() — how far this
         // week's clamped display window starts into the cluster's own
-        // full range, so buildCalBarHtml can slice task.clusterSegments
+        // full range, so buildCalBarProps can slice task.clusterSegments
         // down to just what's visible here.
         spanWindowOffset: Math.round((clampedStart.getTime() - j.start.getTime()) / 86400000),
         lane: 0
@@ -2063,7 +1914,6 @@ export {
   calendarToday,
   calendarExitDayView,
   renderCalendar,
-  buildCalBarHtml,
   renderMonthCalendar,
   renderWeekCalendar,
   renderWeekHourGrid,

@@ -180,7 +180,7 @@ function phaseLastFinish(phase: ReturnType<typeof getJobPhases>[number]): Date |
 // falls back to its phase's last stage finish, so jobs the Gantt shows
 // wrapping up appear here too. Finished work never counts, by the same rule
 // Reports uses: a card in a finished-trigger column (isFinishedColumnId(),
-// same columns buildCardEl()'s overdue badge excludes), or one whose last
+// same columns buildCardProps()'s overdue badge excludes), or one whose last
 // stage has already ended.
 function buildHomeOverdueRows(): HomeOverdueRow[] {
   const todayMidnight = new Date(new Date().toDateString());

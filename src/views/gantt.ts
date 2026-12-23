@@ -3598,7 +3598,7 @@ function getHiddenTaskOrders(): Set<number> {
 // Tasks view's own collapsed-sub-phase day-sweep, renderGantt()'s
 // job-span drawing pass) so an overlap still reads as a hatch and a
 // hand-off between two tasks still reads as two different colors — but
-// that's rendered as ONE bordered bar per cluster (buildCalBarHtml's
+// that's rendered as ONE bordered bar per cluster (buildCalBarProps's
 // nested inner blocks), not a separate bar for the overlap itself. A
 // real gap gets no bar at all over those days. Per the user: don't
 // connect a bar across an unscheduled day, but don't fragment a
@@ -3672,7 +3672,7 @@ function buildSubUnitClusters(job: any, subUnit: SubPhase, hiddenOrders: Set<num
     return {
       start: start, finish: finish,
       // Re-based to the CLUSTER's own start (not the whole sub-phase's) —
-      // buildCalBarHtml positions these relative to the bar it's building,
+      // buildCalBarProps positions these relative to the bar it's building,
       // which is now exactly this cluster.
       segments: c.segs.map(function (s: any) {
         return { startOffset: s.startOffset - c.startOffset, endOffset: s.endOffset - c.startOffset, taskCount: s.taskCount, colors: s.colors, taskId: s.taskId, taskOffset: s.taskStart - c.startOffset, taskDays: s.taskDays };

@@ -2,7 +2,7 @@
 // deleteBoardColumn/renameBoardColumn), card visibility
 // (isCardFromArchivedJob/isCardVisibleToMe), workflow items
 // (openWorkflowItemsModal and friends), the card detail modal and its
-// autosave (openEditCard and friends), renderBoard()/buildCardEl(), the
+// autosave (openEditCard and friends), renderBoard()/buildCardProps(), the
 // column settings dropdown (⋮ menu: isDarkColor/toggleColSettings/
 // toggleColColorPanel/changeColumnColor/closeAllColSettings/
 // toggleColumnScheduleVisibility/toggleColumnScheduleSync/
@@ -30,11 +30,11 @@
 // declares it as an ambient global rather than importing it from here.
 //
 // Custom fields (renderCustomFieldsGrid/renderTeamFieldsGrid/
-// collectCustomFieldValues/renderFieldDefHtml) and attachments
+// renderFieldDefHtml) and attachments
 // (renderAttachmentPanel and friends) live here because the card modal
 // above owns the "real" implementation both surfaces share — Job
 // Manager's own mirrored grids/attachment panel (renderJobCustomFieldsGrid/
-// renderJobTeamFieldsGrid/collectJobCustomFieldValues/
+// renderJobTeamFieldsGrid/
 // JM_ATTACHMENT_PANEL_CONFIG, in src/views/job-form.ts) call these as
 // ambient globals rather than importing them.
 //
@@ -42,7 +42,7 @@
 // isJobVisibleToMe(), renderGantt(), renderJobList(), renderCalendar(),
 // saveWorkflowItems(), hasMinTier(), saveFieldOptions(),
 // renderJobCustomFieldsGrid(), renderJobTeamFieldsGrid(),
-// collectJobCustomFieldValues(), deleteCardFromShared(),
+// deleteCardFromShared(),
 // refreshJobFormIfOpen(), syncCardColumns(), isFinishedColumn(),
 // isFinishedColumnId(), applyPermissionGating(),
 // saveJobs(), renderHomeDashboard(),
@@ -134,7 +134,7 @@ export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
   { key: 'incentivePeriod', label: 'Incentive Period', type: 'select' },
   // Unlike every field above (one value each), a job can have any number of
   // Members — rendered as a checkbox list instead of a dropdown, and stored
-  // as an array (see renderCustomFieldsGrid()/collectCustomFieldValues()).
+  // as an array (see renderCustomFieldsGrid()).
   // Its option pool (the roster of people who CAN be added) is still
   // managed the same way as a 'select' field's dropdown choices — see
   // renderManageFieldsBody()'s type filter.
@@ -462,7 +462,7 @@ function handleColumnDrop(e: DragEvent, body = e.currentTarget as HTMLElement): 
 // Touch-friendly equivalent of dropping a card into a different column via
 // handleColumnDrop() above — same logic (manual-override on job-linked
 // cards, activity log, save+re-render), just triggered from the mobile
-// <select> in buildCardEl() instead of a native HTML5 drag, which doesn't
+// <select> in buildCardProps() instead of a native HTML5 drag, which doesn't
 // fire on touchscreens.
 function moveCardToColumn(cardId: string, targetColumnId: string): void {
   const card = boardCards.find((c) => String(c.id) === String(cardId));
@@ -1182,7 +1182,7 @@ onPanelResize('panel-board', renderBoardWorkflowStrip, 0);
 // dozen columns' worth of settings-menu markup just because one card
 // moved), and it's the same "fresh container every render" trap fixed for
 // Gantt's barsLayer (see gantt.ts's getOrCreateGanttGridLayers()) —
-// col-body-<id> can't become Preact's to own (see buildCardEl()'s own
+// col-body-<id> can't become Preact's to own (see buildCardProps()'s own
 // comment) while it's destroyed and recreated on every card move.
 //
 // The column CHROME (header/dropdown/color-grid) is fully determined by
@@ -1431,144 +1431,8 @@ function renderBoard(): void {
   }
 }
 
-// Still imperative, unchanged: the pre-Preact card-building logic, which
-// Home's old expanded-in-place Board widget used (that widget is gone;
-// Karl 2026-12-14). The real Board tab's col-body-<id> is Preact's — see
-// buildCardProps() below. Kept because its tests pin the badges' rules.
-function buildCardEl(card: BoardCard, stalledFloors?: Record<string, number>): HTMLElement {
-  const el = document.createElement('div');
-  const hasOverride = !!(card.manualColumn && card.manualColumnUntil && Date.now() < card.manualColumnUntil);
-  el.className = 'board-card' + (hasOverride ? ' manual-override' : '');
-  el.draggable = hasMinTier('editor');
-  el.dataset.id = card.id;
-  // Same de-chromed, job-colored title treatment as the real Board's
-  // Preact card (see buildCardProps()'s own comment on titleColorLight/
-  // Dark below) — custom properties inherit, so setting them here reaches
-  // the child .board-card-title div's `color: var(--bct-light, ...)` rule
-  // without needing to find that div separately.
-  const cardTitleColor = card.color || '#3949ab';
-  el.style.setProperty('--bct-light', tintedTextColor(cardTitleColor, '#ffffff', JOB_NAME_CONTRAST));
-  el.style.setProperty('--bct-dark', tintedTextColor(cardTitleColor, BOARD_CARD_DARK_BG, JOB_NAME_CONTRAST));
-  if (hasOverride) {
-    el.title = 'Manually placed — auto-sync resumes at ' + formatDate(new Date(card.manualColumnUntil!), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  }
-
-  const badges: string[] = [];
-  const overrideBadge = hasOverride
-    ? '<span class="board-card-override-badge" tabindex="0" role="button" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();this.click();}" onclick="reconnectCard(\'' + card.id + '\', event)" title="Manually placed — auto-sync resumes at ' + formatDate(new Date(card.manualColumnUntil!), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '. Click to reconnect now."><svg viewBox="0 0 24 24" width="12" height="12" style="vertical-align:-2px" xmlns="http://www.w3.org/2000/svg"><path d="M13 3l-9 10h6l-1 8 9-10h-6l1-8z" fill="#f0ad4e"/></svg> Manual <span style="text-decoration:underline;margin-left:2px;">Reconnect</span></span>'
-    : '';
-
-  if (card.due) {
-    const isOverdue = !isFinishedColumnId(card.column) && new Date(card.due + 'T00:00:00') < new Date(new Date().toDateString());
-    const dueLabel = formatDate(new Date(card.due + 'T00:00:00'), { month: 'short', day: 'numeric' });
-    badges.push('<span class="board-card-due' + (isOverdue ? ' overdue' : '') + '"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="5" width="18" height="16" rx="2" fill="#fff" stroke="#e53935" stroke-width="1.5"/><rect x="3" y="5" width="18" height="4" rx="2" fill="#e53935"/><rect x="6" y="13" width="3" height="3" fill="#e53935"/><rect x="10.5" y="13" width="3" height="3" fill="#e53935"/><rect x="15" y="13" width="3" height="3" fill="#e53935"/></svg> ' + dueLabel + '</span>');
-  }
-
-  // Time-in-stage, not a due date — see buildHomeStalledRows() for the
-  // matching Home widget. Skipped on a finished-trigger column for the
-  // same reason the overdue badge above is: a job that's already done
-  // sitting in Complete isn't "stalled," it's just parked. thresholdDays
-  // comes from computeColumnStalledFloors() (see home.ts) when the caller
-  // passed it — the admin-configured floor raised to this column's own
-  // current median dwell time, so a column where long dwell is simply
-  // normal doesn't badge nearly every card in it. Falls back to the
-  // plain configured floor if no floors map was passed in.
-  if (card.columnEnteredAt && !isFinishedColumnId(card.column)) {
-    const col = BOARD_COLUMNS.find((c) => c.id === card.column);
-    const configuredThresholdDays = (col && col.stalledAfterDays) || DEFAULT_STALLED_AFTER_DAYS;
-    const thresholdDays = (stalledFloors && stalledFloors[card.column]) || configuredThresholdDays;
-    const daysInStage = Math.floor((Date.now() - card.columnEnteredAt) / 86400000);
-    if (daysInStage >= thresholdDays) {
-      badges.push('<span class="board-card-due overdue" title="' + daysInStage + ' days in this board"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="13" r="8" fill="#fff" stroke="#e53935" stroke-width="1.5"/><path d="M12 9v4l3 2" stroke="#e53935" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> ' + daysInStage + 'd stalled</span>');
-    }
-  }
-
-  // Plain "Label: value" text rows (Trello-style) instead of icon
-  // pills/badges — driven straight off CUSTOM_FIELD_DEFS so a field's
-  // label here always matches its label in the Team/Custom Fields forms.
-  // 'members' is skipped (would be a long name list, not a fit for a
-  // single line on the card face).
-  const cf = card.customFields || {};
-  const cfLines: string[] = [];
-  CUSTOM_FIELD_DEFS.forEach((def) => {
-    if (def.key === 'members' || def.type === 'link') return; // the folder is an icon below, never its address
-    let val = cf[def.key] as string;
-    if (!val) return;
-    if (def.type === 'user-select') val = displayNameForUsername(val);
-    cfLines.push('<div class="board-card-meta-line">' + escapeHtml(def.label) + ': ' + escapeHtml(val) + '</div>');
-  });
-
-  // Current stage's checklist only — a pure read (no lazy-seed/write here,
-  // this renders on every board paint and could race a remote sync if it
-  // wrote to card.checklists). Previews exactly what
-  // getChecklistForStageInProject() (the My Checklist tab) would
-  // materialize if this stage were opened right now: stored items
-  // (minus any soft-deleted ones — see deleteMyChecklistItem()) plus any
-  // template item this stage hasn't seen yet (matched by id, so a
-  // deliberately-removed template item never gets counted back in just
-  // because the template gained an unrelated new item).
-  ensureCardChecklists(card);
-  const stageCol = BOARD_COLUMNS.find((c) => c.id === card.column);
-  const templ = (stageCol && stageCol.defaultChecklist) || [];
-  const stored = (card.checklists && card.checklists[card.column]) || [];
-  const storedIds = stored.map((i: any) => i.id);
-  let checklist: any[] = stored.filter((i: any) => !i.removed).concat(
-    (templ as any[]).filter((d: any) => storedIds.indexOf(d.id) === -1).map((d: any) => ({ id: d.id, text: d.text, done: false, assignee: '' }))
-  );
-  // A stage assigned to someone else (see setMyChecklistStageAssignee()) is
-  // private — no badge leaking its progress to viewers who can't open it.
-  if (!isChecklistStageVisibleToMe(card.checklistAssignees, card.column)) checklist = [];
-  // Sub-items count toward this badge too — see My Checklist's own
-  // matching per-item rendering.
-  const allDoneFlags: boolean[] = checklist.reduce((acc: boolean[], i: any) => acc.concat([i.done], (i.subItems || []).map((s: any) => s.done)), []);
-  if (allDoneFlags.length) {
-    const doneCount = allDoneFlags.filter(Boolean).length;
-    const allDone = doneCount === allDoneFlags.length;
-    badges.push('<span class="mini-badge' + (allDone ? ' checklist-complete' : '') + '"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="18" height="18" rx="3" fill="#28a745"/><path d="M7 12l3 3 7-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> ' + doneCount + '/' + allDoneFlags.length + '</span>');
-  }
-
-  const attachments = card.attachments || [];
-  const folderHref = safeFolderLink(cf.jobFolder);
-  if (folderHref) badges.push('<a class="mini-badge board-card-folder" href="' + escapeHtml(folderHref) + '" target="_blank" rel="noopener noreferrer" draggable="false" title="Open the job folder" onclick="event.stopPropagation()"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px" xmlns="http://www.w3.org/2000/svg"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f5c04a" stroke="#d49a1f" stroke-width="1.2"/></svg></a>');
-  if (attachments.length) badges.push('<span class="mini-badge"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M8 12.5V7a4 4 0 018 0v9a2.5 2.5 0 01-5 0V8.5" stroke="#78909c" stroke-width="2" fill="none" stroke-linecap="round"/></svg> ' + attachments.length + '</span>');
-
-  el.innerHTML = overrideBadge +
-    '<button type="button" class="board-card-title">' + escapeHtml(card.title || '') + '</button>' +
-    (cfLines.length ? '<div class="board-card-meta">' + cfLines.join('') + '</div>' : '') +
-    (badges.length ? '<div class="board-card-badges">' + badges.join('') + '</div>' : '');
-
-  // Mobile-only "Move to" fallback — hidden above 480px (see the
-  // .board-card-move-select rules), where dragging still works. Built as
-  // a real element rather than an innerHTML string so the card id doesn't
-  // need escaping into an inline onchange handler.
-  const moveSelect = document.createElement('select');
-  moveSelect.className = 'board-card-move-select';
-  moveSelect.title = 'Move to a different board';
-  moveSelect.setAttribute('aria-label', 'Move ' + (card.title || 'card') + ' to board');
-  BOARD_COLUMNS.forEach((col) => {
-    const opt = document.createElement('option');
-    opt.value = col.id;
-    opt.textContent = col.label;
-    if (col.id === card.column) opt.selected = true;
-    moveSelect.appendChild(opt);
-  });
-  moveSelect.addEventListener('click', function (e) { e.stopPropagation(); });
-  moveSelect.addEventListener('change', function () { moveCardToColumn(card.id, moveSelect.value); });
-  el.appendChild(moveSelect);
-
-  // A click anywhere on the card opens it. The keyboard/screen-reader
-  // path is the title <button> (its click bubbles here) — the card itself
-  // isn't role="button" any more, since it also holds the "Move to"
-  // <select> and override badge, and a control can't contain controls.
-  // Dragging stays mouse/touch-only; "Move to" is its keyboard equivalent.
-  el.addEventListener('click', () => openEditCard(card.id));
-  el.addEventListener('dragstart', handleCardDragStart);
-  el.addEventListener('dragend', handleCardDragEnd);
-  return el;
-}
-
-// Preact-rendered replacement for buildCardEl(), used by the real Board
-// tab's col-body-<id> (see renderBoard() above) now that it's a stable,
+// What one Board card shows, for the Board
+// tab's col-body-<id> (see renderBoard() above): a stable,
 // persistent container Preact can diff against across renders — see
 // board-card.tsx's own header comment for why that's safe even with
 // native HTML5 drag-and-drop.
@@ -1945,8 +1809,8 @@ function reconnectCard(cardId: string, event?: Event): void {
 // ===== BOARD: CUSTOM FIELDS =====
 // One shared per-field renderer for both grids (Team + Custom Fields) and
 // both surfaces (card modal here + Job Manager's own renderJobCustomFieldsGrid()/
-// renderJobTeamFieldsGrid()/collectJobCustomFieldValues() in
-// src/views/job-form.ts, which mirror this file's own three below, reading/
+// renderJobTeamFieldsGrid() in
+// src/views/job-form.ts, which mirror this file's own two below, reading/
 // writing the same card.customFields).
 // `onNeedsRoster` is called when the team list the user-select/multiselect
 // branches need has loaded; each caller passes its own "draw me again"
@@ -2033,9 +1897,7 @@ function renderCustomFieldsGrid(values: Record<string, unknown>): void {
 // Project Manager / Project Lead-Foreman / Members — split out of Custom
 // Fields into their own "Team" section (still CUSTOM_FIELD_DEFS entries,
 // still stored under the same card.customFields keys — see
-// TEAM_FIELD_KEYS). collectCustomFieldValues() reads [data-field] from
-// BOTH grids, so either one re-rendering after a lazy roster load still
-// collects the other grid's current values correctly.
+// TEAM_FIELD_KEYS).
 function renderTeamFieldsGrid(values: Record<string, unknown>): void {
   values = values || {};
   const grid = document.getElementById('teamFieldsGrid');
@@ -2055,20 +1917,6 @@ function redrawCardFields(): void {
   if (editingCardId == null) return;
   renderCustomFieldsGrid(currentCardFields());
   redrawCardTeamFields();
-}
-
-function collectCustomFieldValues(): Record<string, unknown> {
-  const values: Record<string, unknown> = {};
-  document.querySelectorAll('#customFieldsGrid [data-field], #teamFieldsGrid [data-field]').forEach((el) => {
-    const input = el as HTMLInputElement;
-    if (input.type === 'checkbox') {
-      if (!values[input.dataset.field!]) values[input.dataset.field!] = [];
-      if (input.checked) (values[input.dataset.field!] as string[]).push(input.value);
-    } else {
-      values[input.dataset.field!] = input.value.trim();
-    }
-  });
-  return values;
 }
 
 // ===== BOARD: ATTACHMENTS (R2, via the Worker) =====
@@ -2405,7 +2253,6 @@ export {
   initCardFormAutosaveListeners,
   deleteCardFromModal,
   renderBoard,
-  buildCardEl,
   isDarkColor,
   toggleColSettings,
   toggleColColorPanel,
@@ -2423,7 +2270,6 @@ export {
   renderFieldDefHtml,
   renderCustomFieldsGrid,
   renderTeamFieldsGrid,
-  collectCustomFieldValues,
   redrawCardTeamFields,
   MAX_ATTACHMENT_SIZE,
   attachmentDownloadUrl,

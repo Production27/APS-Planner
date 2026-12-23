@@ -92,7 +92,7 @@ function isChecklistStageVisibleToMe(assigneesMap: Record<string, unknown> | und
 }
 
 // Open (not-done) checklist items on a card's CURRENT stage, respecting
-// per-stage visibility the same way buildCardEl()'s progress badge does —
+// per-stage visibility the same way buildCardProps()'s progress badge does —
 // feeds confirmChecklistBeforeMove() below, used by both drag-and-drop
 // (handleColumnDrop) and the mobile column <select> (moveCardToColumn) to
 // warn before a card leaves a stage with unfinished items still on it. A
@@ -221,7 +221,7 @@ function removeColumnChecklistDefaultItem(itemId: string): void {
 // actually on you" the moment the app opens.
 //
 // Scoped to each card's CURRENT stage only (card.checklists[card.column])
-// — the same scope buildCardEl()'s own checklist-progress badge already
+// — the same scope buildCardProps()'s own checklist-progress badge already
 // uses. A stage the job has already passed through isn't actionable
 // right now.
 

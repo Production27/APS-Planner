@@ -70,12 +70,12 @@ import {
   openWorkflowItemsModal, closeWorkflowItemsModal, renderWorkflowItemsBody, toggleWorkflowItemColorPanel, changeWorkflowItemColor,
   addWorkflowItem, removeWorkflowItem, handleColorSwatchKeydown,
   resolveCardNameTarget, openEditCard, closeCardModal, scheduleCardAutosave, flushCardAutosave, cancelPendingCardAutosave,
-  setCardTitleHint, autoSaveCardForm, initCardFormAutosaveListeners, deleteCardFromModal, renderBoard, buildCardEl,
+  setCardTitleHint, autoSaveCardForm, initCardFormAutosaveListeners, deleteCardFromModal, renderBoard, 
   isDarkColor, toggleColSettings, toggleColColorPanel, changeColumnColor, closeAllColSettings,
   toggleColumnScheduleVisibility, toggleColumnScheduleSync, toggleColumnFinishedTrigger, setColumnWorkflowItem,
   toggleColumnAutoAssignChecklist, setColumnChecklistAssignee, setColumnDefaultDuration, setColumnStalledThreshold,
   reconnectCard,
-  renderFieldDefHtml, renderCustomFieldsGrid, renderTeamFieldsGrid, collectCustomFieldValues,
+  renderFieldDefHtml, renderCustomFieldsGrid, renderTeamFieldsGrid, 
   MAX_ATTACHMENT_SIZE, attachmentDownloadUrl, attachmentSrc, uploadAttachmentFile, deleteAttachmentFile, formatFileSize,
   renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem,
   renderAttachments, handleAttachmentUpload, removeAttachment,
@@ -93,7 +93,7 @@ import {
   toggleCalendarEventVisibilityFields, collectCalendarEventVisibilityMembers, toggleCalendarEventColorPanel,
   updateCalendarEventColorSwatch, buildCalendarEventColorPresets, saveCalendarEventFromModal, deleteCalendarEventFromModal,
   setCalendarView, calendarPrev, calendarNext, calendarToday, calendarExitDayView, renderCalendar,
-  buildCalBarHtml, renderMonthCalendar, renderWeekCalendar, renderWeekHourGrid, calendarOpenJob,
+   renderMonthCalendar, renderWeekCalendar, renderWeekHourGrid, calendarOpenJob,
   getScheduledItemsForDate, openDayView, renderDayCalendarView,
   handleCalBarMouseDown, handleCalBarMouseMove, applyCalBarMouseMove, handleCalBarMouseUp,
   initCalendarDragHandlers, calSwipeTargets, handleCalSwipeStart, handleCalSwipeMove,
@@ -165,7 +165,7 @@ import {
   flushAutoSaveJobForm, cancelPendingJobAutosave, setJobNameHint, showTaskRowWarnings,
   autoSaveJobForm, initJobFormAutosaveListeners, cancelEdit,
   buildColorPresets, updateJobColorSwatch, toggleJobColorPanel, toggleMobileField, collapseAllMobileFields,
-  renderJobCustomFieldsGrid, renderJobTeamFieldsGrid, collectJobCustomFieldValues, renderJobAttachments,
+  renderJobCustomFieldsGrid, renderJobTeamFieldsGrid, renderJobAttachments,
   handleJobAttachmentUpload, removeJobAttachment,
 } from './views/job-form';
 import {
@@ -357,7 +357,6 @@ declare global {
     initCardFormAutosaveListeners: typeof initCardFormAutosaveListeners;
     deleteCardFromModal: typeof deleteCardFromModal;
     renderBoard: typeof renderBoard;
-    buildCardEl: typeof buildCardEl;
     isDarkColor: typeof isDarkColor;
     toggleColSettings: typeof toggleColSettings;
     toggleColColorPanel: typeof toggleColColorPanel;
@@ -451,7 +450,6 @@ declare global {
     renderFieldDefHtml: typeof renderFieldDefHtml;
     renderCustomFieldsGrid: typeof renderCustomFieldsGrid;
     renderTeamFieldsGrid: typeof renderTeamFieldsGrid;
-    collectCustomFieldValues: typeof collectCustomFieldValues;
     MAX_ATTACHMENT_SIZE: typeof MAX_ATTACHMENT_SIZE;
     attachmentDownloadUrl: typeof attachmentDownloadUrl;
     attachmentSrc: typeof attachmentSrc;
@@ -551,7 +549,6 @@ declare global {
     collapseAllMobileFields: typeof collapseAllMobileFields;
     renderJobCustomFieldsGrid: typeof renderJobCustomFieldsGrid;
     renderJobTeamFieldsGrid: typeof renderJobTeamFieldsGrid;
-    collectJobCustomFieldValues: typeof collectJobCustomFieldValues;
     renderJobAttachments: typeof renderJobAttachments;
     handleJobAttachmentUpload: typeof handleJobAttachmentUpload;
     removeJobAttachment: typeof removeJobAttachment;
@@ -579,7 +576,6 @@ declare global {
     calendarToday: typeof calendarToday;
     calendarExitDayView: typeof calendarExitDayView;
     renderCalendar: typeof renderCalendar;
-    buildCalBarHtml: typeof buildCalBarHtml;
     renderMonthCalendar: typeof renderMonthCalendar;
     renderWeekCalendar: typeof renderWeekCalendar;
     renderWeekHourGrid: typeof renderWeekHourGrid;
@@ -945,7 +941,6 @@ window.autoSaveCardForm = autoSaveCardForm;
 window.initCardFormAutosaveListeners = initCardFormAutosaveListeners;
 window.deleteCardFromModal = deleteCardFromModal;
 window.renderBoard = renderBoard;
-window.buildCardEl = buildCardEl;
 window.isDarkColor = isDarkColor;
 window.toggleColSettings = toggleColSettings;
 window.toggleColColorPanel = toggleColColorPanel;
@@ -1031,7 +1026,6 @@ window.boot = boot;
 window.renderFieldDefHtml = renderFieldDefHtml;
 window.renderCustomFieldsGrid = renderCustomFieldsGrid;
 window.renderTeamFieldsGrid = renderTeamFieldsGrid;
-window.collectCustomFieldValues = collectCustomFieldValues;
 window.MAX_ATTACHMENT_SIZE = MAX_ATTACHMENT_SIZE;
 window.attachmentDownloadUrl = attachmentDownloadUrl;
 window.attachmentSrc = attachmentSrc;
@@ -1131,7 +1125,6 @@ window.toggleMobileField = toggleMobileField;
 window.collapseAllMobileFields = collapseAllMobileFields;
 window.renderJobCustomFieldsGrid = renderJobCustomFieldsGrid;
 window.renderJobTeamFieldsGrid = renderJobTeamFieldsGrid;
-window.collectJobCustomFieldValues = collectJobCustomFieldValues;
 window.renderJobAttachments = renderJobAttachments;
 window.handleJobAttachmentUpload = handleJobAttachmentUpload;
 window.removeJobAttachment = removeJobAttachment;
@@ -1159,7 +1152,6 @@ window.calendarNext = calendarNext;
 window.calendarToday = calendarToday;
 window.calendarExitDayView = calendarExitDayView;
 window.renderCalendar = renderCalendar;
-window.buildCalBarHtml = buildCalBarHtml;
 window.renderMonthCalendar = renderMonthCalendar;
 window.renderWeekCalendar = renderWeekCalendar;
 window.renderWeekHourGrid = renderWeekHourGrid;

@@ -1343,20 +1343,6 @@ export function redrawJobFormFields(): void {
   redrawJobTeamFields();
 }
 
-export function collectJobCustomFieldValues(): Record<string, unknown> {
-  const values: Record<string, unknown> = {};
-  document.querySelectorAll('#jmCustomFieldsGrid [data-field], #jmTeamFieldsGrid [data-field]').forEach((el) => {
-    const input = el as HTMLInputElement;
-    if (input.type === 'checkbox') {
-      if (!values[input.dataset.field!]) values[input.dataset.field!] = [];
-      if (input.checked) (values[input.dataset.field!] as string[]).push(input.value);
-    } else {
-      values[input.dataset.field!] = input.value.trim();
-    }
-  });
-  return values;
-}
-
 const JM_ATTACHMENT_PANEL_CONFIG = {
   draftArrayGetter: function () { return jmDraftAttachments as any[]; },
   draftArraySetter: function (arr: unknown[]) { jmDraftAttachments = arr; },
