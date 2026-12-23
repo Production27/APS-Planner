@@ -200,6 +200,7 @@ function handleColumnDragEnd(e: DragEvent): void {
 
 function handleColumnReorderOver(e: DragEvent): void {
   e.preventDefault();
+  if (draggedCardId && e.dataTransfer) e.dataTransfer.dropEffect = 'move';
   if (!draggedColId) return;
   const colEl = (e.currentTarget as HTMLElement).closest('.board-column') as HTMLElement | null;
   if (!colEl || colEl.dataset.column === draggedColId) return;
@@ -225,6 +226,12 @@ function handleColumnReorderLeave(e: DragEvent): void {
 }
 
 function handleColumnReorderDrop(e: DragEvent): void {
+  if (draggedCardId) {
+    const body = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('.board-column-body');
+    if (body) handleColumnDrop(e, body);
+    return;
+  }
+  if (!draggedColId) return;
   e.preventDefault();
   document.querySelectorAll('.board-column').forEach((c) => c.classList.remove('drag-over-col'));
   syncColumnsFromDOM();
@@ -281,9 +288,23 @@ function syncColumnsFromDOM(): void {
 
 // ===== BOARD: DRAG & DROP =====
 
+// A drag preview temporarily moves a Preact-owned node. Return it to its
+// original position before reconciliation, including on Esc or a declined move.
+let cardOrigin: { node: HTMLElement; parent: HTMLElement; next: ChildNode | null } | null = null;
+
+function restoreCardPreview(): void {
+  dragOverLatestEvent = null;
+  if (!cardOrigin) return;
+  const { node, parent, next } = cardOrigin;
+  cardOrigin = null;
+  node.classList.remove('dragging');
+  if (node.isConnected && parent.isConnected) parent.insertBefore(node, next?.parentNode === parent ? next : null);
+}
+
 function handleCardDragStart(e: DragEvent): void {
   e.stopPropagation();
   const target = e.currentTarget as HTMLElement;
+  cardOrigin = { node: target, parent: target.parentElement!, next: target.nextSibling };
   draggedCardId = target.dataset.id || null;
   e.dataTransfer!.setData('text/plain', target.dataset.id || '');
   e.dataTransfer!.effectAllowed = 'move';
@@ -292,6 +313,7 @@ function handleCardDragStart(e: DragEvent): void {
 
 function handleCardDragEnd(e: DragEvent): void {
   e.stopPropagation();
+  restoreCardPreview();
   draggedCardId = null;
   (e.currentTarget as HTMLElement).classList.remove('dragging');
   document.querySelectorAll('.board-column-body').forEach((b) => b.classList.remove('drag-over'));
@@ -373,21 +395,14 @@ function dropNeedsManualOverride(targetColumnId: string): boolean {
   return !(targetCol && targetCol.hideFromSchedule);
 }
 
-function handleColumnDrop(e: DragEvent): void {
+function handleColumnDrop(e: DragEvent, body = e.currentTarget as HTMLElement): void {
   e.preventDefault();
   e.stopPropagation();
-  // Flush any dragover reposition still waiting on its rAF (see
-  // handleColumnDragOver()) before syncBoardCardsFromDOM() below reads
-  // the DOM's card order -- drop fires as its own event, so without this
-  // the last dragover's reorder could still be pending when we read the
-  // order, and applying it a moment later (between drop and dragend,
-  // when dragend is what actually clears .dragging) would silently
-  // reorder the DOM again after boardCards had already been captured.
-  if (dragOverLatestEvent) {
-    applyColumnDragOver(dragOverLatestEvent.body, dragOverLatestEvent.clientY);
-    dragOverLatestEvent = null;
-  }
-  const body = e.currentTarget as HTMLElement;
+  // The actual drop target wins over a queued preview in another column.
+  if (draggedCardId && cardOrigin) applyColumnDragOver(body, e.clientY);
+  const next = cardOrigin?.node.nextElementSibling as HTMLElement | null;
+  const previous = cardOrigin?.node.previousElementSibling as HTMLElement | null;
+  restoreCardPreview();
   body.classList.remove('drag-over');
   const colEl = body.closest('.board-column');
   if (colEl) colEl.classList.remove('card-drag-over');
@@ -398,7 +413,17 @@ function handleColumnDrop(e: DragEvent): void {
   if (!cardId || !targetColumnId) return;
 
   const card = boardCards.find((c) => String(c.id) === String(cardId));
-  if (!card) return;
+  if (!card || !BOARD_COLUMNS.some(c => c.id === targetColumnId)) {
+    renderBoard();
+    showToast('The card or board was deleted. Nothing changed.', 'error');
+    return;
+  }
+  if (card.column === targetColumnId) {
+    syncBoardCardsFromDOM(card, next, previous);
+    saveBoardCards();
+    renderBoard();
+    return;
+  }
   if (!confirmChecklistBeforeMove(card)) return;
 
   setCardColumn(card, targetColumnId);
@@ -418,7 +443,7 @@ function handleColumnDrop(e: DragEvent): void {
     logActivity('manually moved "' + card.title + '" to "' + (targetCol ? targetCol.label : targetColumnId) + '"');
   }
 
-  syncBoardCardsFromDOM();
+  syncBoardCardsFromDOM(card, next, previous);
   saveBoardCards();
   requestAnimationFrame(() => renderBoard());
 }
@@ -462,17 +487,19 @@ function getDragAfterElement(container: HTMLElement, y: number): Element | null 
   ).element;
 }
 
-function syncBoardCardsFromDOM(): void {
-  const ordered: BoardCard[] = [];
-  BOARD_COLUMNS.forEach((col) => {
-    const body = document.getElementById('col-body-' + col.id);
-    if (!body) return;
-    body.querySelectorAll('.board-card').forEach((el) => {
-      const card = boardCards.find((c) => String(c.id) === (el as HTMLElement).dataset.id);
-      if (card) { setCardColumn(card, col.id); ordered.push(card); }
-    });
-  });
-  boardCards = ordered;
+// The DOM is filtered and may lag a teammate's edits. Only use its
+// neighbours as insertion points in the complete, current array.
+function syncBoardCardsFromDOM(card: BoardCard, next: HTMLElement | null, previous: HTMLElement | null): void {
+  const index = (el: HTMLElement | null) => boardCards.findIndex(c =>
+    c.column === card.column && String(c.id) === el?.dataset.id);
+  const from = boardCards.indexOf(card);
+  if (from < 0) return;
+  const before = index(next);
+  const after = index(previous);
+  if (before < 0 && after < 0) return;
+  const to = before >= 0 ? before : after + 1;
+  boardCards.splice(from, 1);
+  boardCards.splice(to > from ? to - 1 : to, 0, card);
 }
 
 // ===== BOARD: COLUMN CRUD =====
