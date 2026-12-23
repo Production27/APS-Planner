@@ -74,6 +74,28 @@ test('computeRoleProjectChange: promoting to admin forces assignedProjectId to n
   assert.equal(result.projectChanged, true);
 });
 
+test('editing one field changes only that field, and an unconfirmed address stays unconfirmed', async () => {
+  const env = makeFakeEnv([
+    { username: 'alice', role: 'admin', assignedProjectId: null },
+    { username: 'bob', role: 'editor', assignedProjectId: 'p1', email: 'bob@x.co', emailConfirmed: false }
+  ]);
+  const token = await tokenFor(env, { username: 'alice', role: 'admin' });
+  const update = async (fields) => {
+    assert.equal((await handleUsersUpdate(makeRequest({ token, targetUsername: 'bob', ...fields }), env, {})).status, 200);
+    const b = await env.USERS_KV.get('user:bob').then(JSON.parse);
+    return [b.role, b.assignedProjectId, !!b.isLead, b.email, b.emailConfirmed];
+  };
+  assert.deepEqual(await update({ newIsLead: true }), ['editor', 'p1', true, 'bob@x.co', false]);
+  // A form from before this sends everything it shows, the same address included.
+  assert.deepEqual(await update({ newRole: 'viewer', newAssignedProjectId: 'p1', newIsLead: false, newEmail: 'Bob@x.co' }), ['viewer', 'p1', false, 'bob@x.co', false]);
+  assert.deepEqual(await update({ newAssignedProjectId: null }), ['viewer', null, false, 'bob@x.co', false]);
+  assert.deepEqual(await update({ newEmail: 'robert@x.co' }), ['viewer', null, false, 'robert@x.co', true], 'a new one from an admin is confirmed');
+  // Someone else promoted him while this form was open; it only changes the address.
+  await update({ newRole: 'projectAdmin', newAssignedProjectId: 'p2' });
+  assert.deepEqual(await update({ newEmail: '' }), ['projectAdmin', 'p2', false, undefined, undefined]);
+  assert.equal((await handleUsersUpdate(makeRequest({ token, targetUsername: 'bob', newRole: 'boss' }), env, {})).status, 400);
+});
+
 test('requireAdmin rejects a null caller', async () => {
   const env = makeFakeEnv([]);
   const result = await requireAdmin(env, null, {});

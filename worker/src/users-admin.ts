@@ -112,9 +112,11 @@ interface RoleProjectChangeBody {
 // Pure decision logic pulled out of handleUsersUpdate() below so it's
 // independently testable — an isLead-only edit shouldn't force a
 // reconnect, only an actual role/project change should.
+// A field that isn't in `body` stays as it is.
 export function computeRoleProjectChange(target: UserRecord, body: RoleProjectChangeBody): { roleChanged: boolean; projectChanged: boolean; newAssignedProjectId: string | null } {
-  const roleChanged = target.role !== body.newRole;
-  const newAssignedProjectId = (body.newRole !== "admin" && typeof body.newAssignedProjectId === "string" && body.newAssignedProjectId)
+  const role = body.newRole === undefined ? target.role : body.newRole;
+  const roleChanged = target.role !== role;
+  const newAssignedProjectId = role !== "admin" && body.newAssignedProjectId === undefined ? target.assignedProjectId : (role !== "admin" && typeof body.newAssignedProjectId === "string" && body.newAssignedProjectId)
     ? body.newAssignedProjectId : null;
   const projectChanged = target.assignedProjectId !== newAssignedProjectId;
   return { roleChanged, projectChanged, newAssignedProjectId };
@@ -149,17 +151,23 @@ export const handleUsersUpdate = signedIn('admin', async ({ request, env, cors: 
   const target = await currentUser(env, targetUsername);
   if (!target) return jsonResponse({ error: "User not found" }, 404, corsHeaders);
 
-  if (!body.newRole || !VALID_TIERS.includes(body.newRole)) {
+  // Only what is sent is changed, so a form opened before someone else's change
+  // doesn't undo it. (Tabs from before this send every field.)
+  if (body.newRole !== undefined && !VALID_TIERS.includes(body.newRole)) {
     return jsonResponse({ error: "Invalid role" }, 400, corsHeaders);
   }
   if (body.newAssignedProjectId !== null && body.newAssignedProjectId !== undefined && typeof body.newAssignedProjectId !== "string") {
     return jsonResponse({ error: "Invalid project assignment" }, 400, corsHeaders);
   }
 
+  const set: Partial<UserRecord> = {};
+  if (body.newRole !== undefined) set.role = body.newRole;
+  if (body.newAssignedProjectId !== undefined || body.newRole === "admin") set.assignedProjectId = computeRoleProjectChange(target, body).newAssignedProjectId;
+  if (body.newIsLead !== undefined) set.isLead = !!body.newIsLead;
   const saved = await changeAccount(env, {
-    op: 'change', username: targetUsername, actor: user.username,
-    set: { role: body.newRole, assignedProjectId: computeRoleProjectChange(target, body).newAssignedProjectId, isLead: !!body.newIsLead },
-    email: body.newEmail !== undefined ? { address: body.newEmail, confirmed: true } : undefined,
+    op: 'change', username: targetUsername, actor: user.username, set,
+    // One an admin enters is confirmed; one that was already there stays as it was.
+    email: body.newEmail !== undefined ? { address: body.newEmail, confirmed: true, keepStatus: true } : undefined,
   });
   if (saved.problem === 'last-admin') return jsonResponse({ error: "Can't demote the last admin account" }, 400, corsHeaders);
   if (!saved.ok) return accountProblem(saved, corsHeaders);
