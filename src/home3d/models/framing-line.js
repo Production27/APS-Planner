@@ -715,7 +715,7 @@ APS3D.models['shop-crane'] = function(T, kit, opts){
           gantryX:0..1 (rest position along the table, default .94), bridge:true, table:true, screens:true}
    animate(t): the bridge travels from one end of the table to the other (t 0..1).
    Origin: floor centre of the table. Electrical end +Z, operator -Z. */
-APS3D.models['framing-gantry'] = function(T, kit, opts){
+APS3D.models['framing-gantry'] = function*(T, kit, opts){
   opts = opts || {};
   const L = opts.length || 300, WALL = opts.wall || 100, H = opts.height || 34;
   const group = new T.Group(), parts = {};
@@ -971,6 +971,7 @@ APS3D.models['framing-gantry'] = function(T, kit, opts){
     [-1,1].forEach(s=>kit.mesh(kit.rbox(.6,9,5,.2,.1), orange, L/2+.3,stopY,s*ZR, table));
   }
 
+  yield;
   /* ---------------- green tool bridge ---------------- */
   const bridge = parts.bridge = kit.group(group);
   if(opts.bridge !== false){
@@ -1638,6 +1639,7 @@ APS3D.models['framing-gantry'] = function(T, kit, opts){
   }
   // merge every plain mesh under root into one mesh per material (keeps root as the named part)
   const mergePart = root => mergeFramingPart(T,parts,root);
+  yield;
   [parts.railFront,parts.railBack,parts.tool,parts.tank,parts.controlBox,parts.frames,parts.tracks,parts.table,parts.bridge].filter(Boolean).forEach(mergePart);
   const rest = opts.gantryX==null?.94:opts.gantryX;
   if(opts.bridge!==false && opts.screens!==false){
@@ -1676,7 +1678,7 @@ APS3D.models['framing-gantry'] = function(T, kit, opts){
    animate(t): bridge travels the table (t 0..1); use parts.craneModel.animate for the crane.
    Origin: floor, 57 in short of the centre of the framing table (layout.gx = 57; the bridge rests at x ~179); electrical end +Z.
    Edit the six factories together in this file. */
-APS3D.models['framing-line'] = function(T, kit, opts){
+APS3D.models['framing-line'] = function*(T, kit, opts){
   opts = opts || {};
   // the whole line is seen from 20-60 ft away: build every part with a lighter copy of the kit (fewer bevel, round
   // and tube segments). Standalone factories retain the close-up detail.
@@ -1690,9 +1692,10 @@ APS3D.models['framing-line'] = function(T, kit, opts){
   const L = Object.assign({ wall:90, tl:306, gx:57, tlen:137, tgap:67.9, craneX:490, craneZ:-5.85, craneL:318, craneS:297.7, craneH:194,
     wz:-173.5, wh:232, slope:.045, fx:716, x0:-720, zr:1000 }, opts.layout||{});
   const H = 34, WALL = L.wall, ZR = WALL/2, TL = L.tl;
-  const sub = (name, o, x,y,z, ry)=>{ const m = M[name](T, kit, o||{}); m.group.position.set(x||0,y||0,z||0); if(ry) m.group.rotation.y = ry; m.group.userData.model = m; group.add(m.group); return m; };
+  const place = (m,x,y,z,ry)=>{ m.group.position.set(x||0,y||0,z||0); if(ry) m.group.rotation.y = ry; m.group.userData.model = m; group.add(m.group); return m; };
+  const sub = (name,o,...pos)=>place(M[name](T,kit,o||{}),...pos);
   // framing table + bridge
-  const GX = L.gx; const gan = sub('framing-gantry', {length:TL, wall:WALL, height:H, release:opts.release, gantryX:opts.gantryX,screens:opts.screens}, GX,0,0); parts.gantry = gan.group; parts.bridge = gan.parts.bridge;
+  const GX = L.gx; const gan = place(yield* M['framing-gantry'](T,kit,{length:TL, wall:WALL, height:H, release:opts.release, gantryX:opts.gantryX,screens:opts.screens}), GX,0,0); parts.gantry = gan.group; parts.bridge = gan.parts.bridge;
   // Keep both strips on the rail axes. Plate stock projects .5 past each frame edge.
   const TLEN=L.tlen, frontLength=L.frontLength ?? (opts.layout?.tlen!=null ? TLEN : 141);
   const farX=GX-TL/2-L.tgap;
@@ -1702,6 +1705,7 @@ APS3D.models['framing-line'] = function(T, kit, opts){
   }
   parts.tableBack=bench(TLEN,60,-ZR-2.5);
   parts.tableFront=bench(frontLength,59,ZR+2.75);
+  yield;
   // 713 picks out the near stand. The overview resolves two pairs at the steel end.
   if(L.tgap>14){
     const feed=parts.infeed=kit.group(group,GX-TL/2-L.tgap/2,0,0);

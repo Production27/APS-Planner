@@ -22,12 +22,28 @@ function countsOf(step: Step, aps: boolean): string {
     (mine ? '<span class="hg-stn-you">' + mine + ' waiting on you</span>' : '');
 }
 
+const preference = 'teamsync-home3d';
+let sessionChoice: boolean | undefined;
+function usePicture(): boolean {
+  if (sessionChoice !== undefined) return sessionChoice;
+  try {
+    const choice = localStorage.getItem(preference);
+    if (choice !== null) return choice === 'on';
+  } catch { /* storage disabled */ }
+  const device = navigator as Navigator & { connection?: { saveData?: boolean }, deviceMemory?: number };
+  if (device.connection?.saveData || matchMedia('(prefers-reduced-data: reduce)').matches) return false;
+  if (/iPhone|iPod|Android.*Mobile|Windows Phone/i.test(device.userAgent)) return false;
+  const tablet = device.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
+  return !tablet || (Math.min(screen.width, screen.height) > 600 &&
+    (device.deviceMemory ?? 4) > 4 && device.hardwareConcurrency > 4);
+}
+
 function draw(): void {
   const body = document.getElementById('homeGuideBody');
   if (!body) return;
   const { steps, aps } = stepsNow();
   // Every one of the seven steps must be there once (two columns both called "Bid ..." would leave a scene with no step).
-  if (aps && steps.length === 7 && new Set(steps.map((s) => s.kind && s.kind.key)).size === 7 && steps.every((s) => !!s.kind)) {
+  if (usePicture() && aps && steps.length === 7 && new Set(steps.map((s) => s.kind && s.kind.key)).size === 7 && steps.every((s) => !!s.kind)) {
     showScene(body, steps, step => {
       const page = pageOf(step);
       if (page) goTab(page);
@@ -65,6 +81,15 @@ function wire(): void {
   const body = document.getElementById('homeGuideBody');
   if (!body) return;
   wired = true;
+  const choice = document.querySelector<HTMLInputElement>('#home3dChoice');
+  if (choice) {
+    choice.checked = usePicture();
+    choice.onchange = () => {
+      sessionChoice = choice.checked;
+      try { localStorage.setItem(preference, choice.checked ? 'on' : 'off'); } catch { /* session only */ }
+      if (homeShown()) draw();
+    };
+  }
   body.addEventListener('click', (e) => {
     const stn = (e.target as HTMLElement).closest('.hg-stn') as HTMLElement | null;
     if (!stn) return;

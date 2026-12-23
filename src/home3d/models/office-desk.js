@@ -71,7 +71,7 @@ APS3D.models['office-desk'] = function(T, kit, opts){
       legends.push([key,x+w/2,z]);x+=w;
     });
   });
-  const keys=new T.InstancedMesh(new T.ExtrudeGeometry(kit.rshape(.88,.617,.055),{depth:.115,bevelThickness:.06,bevelSize:.06,bevelSegments:1,curveSegments:2}).translate(0,0,-.0575).rotateX(-Math.PI/2),ivory,caps.length);
+  const keys=new T.InstancedMesh(new T.ExtrudeGeometry(kit.rshape(.88,.617,.055),{depth:.115,bevelThickness:.06,bevelSize:.06,bevelSegments:1,curveSegments:1}).translate(0,0,-.0575).rotateX(-Math.PI/2),ivory,caps.length);
   caps.forEach((mat,i)=>keys.setMatrixAt(i,mat));keys.castShadow=true;tray.add(keys);
   const face=kit.canvas(2048,600,(ctx,w,h)=>{
     ctx.fillStyle='#323942';ctx.textAlign='center';ctx.textBaseline='middle';

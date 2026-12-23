@@ -14,11 +14,12 @@
    Needs plan-sheet.js and wall-panel.js (loaded automatically when opened alone in the viewer). */
 (function(){
 'use strict';
-APS3D.deps = APS3D.deps || {}; APS3D.deps['building-frame'] = ['wall-panel','plan-sheet'];      // load these model files before this one
+APS3D.deps = APS3D.deps || {}; APS3D.deps['building-frame'] = ['wall-panel'];      // load these model files before this one
 // viewer.html loads only one model file, so in the viewer (window.__v) fetch the deps first. A real page loads the files in order and skips this.
 (function(){ const cs = document.currentScript, deps = APS3D.deps['building-frame'].filter(n=>!APS3D.models[n]); if(!window.__v || !deps.length || !cs || !cs.onload) return; const orig = cs.onload; cs.onload = null; let i = 0;
   (function next(){ if(i >= deps.length){ orig.call(cs); return; } const s = document.createElement('script'); s.src = cs.src.replace(/[^\/]+$/, deps[i++]+'.js'); s.onload = next; s.onerror = next; document.head.appendChild(s); })(); })();
 
+const panelLabels=new Map();
 APS3D.models['building-frame'] = function(T, kit, opts){
   opts = opts || {}; const F = APS3D.framing, plan = APS3D.plan; const group = new T.Group(), parts = {walls:{}}; const base = opts.base || 'deck';
   const DECK = base==='deck' ? 12.625 : base==='sheet' ? .06 : 0;       // 11 7/8 rim + 3/4 subfloor
@@ -64,9 +65,10 @@ APS3D.models['building-frame'] = function(T, kit, opts){
     const ex = [d[0], -d[1]], ez = [n[0], -n[1]];                       // world X,Z of the panel's local x and z
     const world = list.map(q=>{ const c = (lx,lz)=>[pl.x + ex[0]*lx + ez[0]*lz, pl.z + ex[1]*lx + ez[1]*lz]; const a = c(q.x0,q.z0), b = c(q.x1,q.z1);
       const along = Math.abs(d[0]) > .5; return {kind:q.kind, x0:Math.min(a[0],b[0]), x1:Math.max(a[0],b[0]), z0:Math.min(a[1],b[1]), z1:Math.max(a[1],b[1]), y0:q.y0, y1:q.y1, axis:q.axis==='y' ? 'y' : (along ? 'x' : 'z'), red:q.red}; });
-    const g = F.instanced(T, kit, world, {red:!!opts.redHeaders}); g.userData.panel = p; g.userData.mats = []; g.traverse(o=>{ if(o.isInstancedMesh) o.material.forEach(m=>{ if(g.userData.mats.indexOf(m)<0) g.userData.mats.push(m); }); });
+    const g = F.instanced(T, kit, world, {red:!!opts.redHeaders,groupFaces:true}); g.userData.panel = p; g.userData.mats = []; g.traverse(o=>{ if(o.isInstancedMesh) o.material.forEach(m=>{ if(g.userData.mats.indexOf(m)<0) g.userData.mats.push(m); }); });
     // Printed panel IDs move with their individual wall sections.
-    const text=kit.label(p.id,{w:6.3,h:1.06,font:'bold 72px monospace',color:'#3e3428'});
+    const text=panelLabels.get(p.id)?.clone() || kit.label(p.id,{w:6.3,h:1.06,font:'bold 72px monospace',color:'#3e3428'});
+    panelLabels.set(p.id,text);
     text.position.set(pl.x+ex[0]*plan.len(p)*.5+ez[0]*(plan.depth(p)/2+.025),
       spec.height-2.25,pl.z+ex[1]*plan.len(p)*.5+ez[1]*(plan.depth(p)/2+.025));
     text.rotation.y=Math.atan2(ez[0],ez[1]);g.add(text);

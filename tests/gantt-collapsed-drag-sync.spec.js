@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { APP_URL, seedSession, mockRoomWebSocket } = require('./helpers');
+const { APP_URL, seedSession, mockRoomWebSocket, waitForGanttReady } = require('./helpers');
 
 // Regression test for a live-drag desync in the Jobs/Leads condensed view
 // (src/views/gantt.ts's startBarMove()). A phase collapsed into one row
@@ -25,8 +25,7 @@ test('dragging one segment of a collapsed multi-subphase row hides its border in
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1500);
+  await waitForGanttReady(page);
 
   const setup = await page.evaluate(() => {
     const jobA = jobs[0];

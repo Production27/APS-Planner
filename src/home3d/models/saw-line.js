@@ -15,20 +15,10 @@
    Origin: floor, under the saw blade line (x=0). Infeed is on -X, outfeed on +X, operator side is +Z.
    Deck top y=36, fence face z=-10, wall face z=-33.
 
-   Dependencies: easyframe-table.js, easyframe-cabinet.js, (optional) miter-saw.js. If they are not registered
-   yet (viewer.html loads one file), this file loads them itself and holds the viewer's "ready" flag until they
-   are in; a page that loads all the model files first gets a fully built group synchronously.
+   Home registers the dependencies before starting this assembly.
    parts: infeed, outfeed, cabinet, shelf, saw, duct, hose, boxes, pedal, wall, floor, lumber.  animate(t): pusher travel. */
 (function(){
-const DEPS = ['easyframe-table','easyframe-cabinet','miter-saw'];
-const base = (document.currentScript && document.currentScript.src) ? document.currentScript.src.replace(/[^\/]*$/, '') : 'models/';
-let pending = 0; const waiters = [];
-DEPS.forEach(n=>{ if(APS3D.models[n]) return; pending++; const s = document.createElement('script'); s.src = base + n + '.js';
-  const done = ()=>{ pending--; if(pending===0) waiters.splice(0).forEach(f=>f()); }; s.onload = done; s.onerror = done; document.head.appendChild(s); });
-// hold the viewer's ready flag until the dependencies are in (only matters inside viewer.html)
-if(pending && window.__v){ const V = window.__v; let r = V.ready; try{ Object.defineProperty(V, 'ready', {configurable:true, get(){ return r && pending===0; }, set(v){ r = v; }}); }catch(e){} }
-
-APS3D.models['saw-line'] = function(T, kit, opts){
+APS3D.models['saw-line'] = function*(T, kit, opts){
   opts = opts || {}; const M = kit.mat, mesh = kit.mesh;
   const LIN = opts.infeed || 240, LOUT = opts.outfeed || 156, TOP = 36, WALLZ = -33, ZFENCE = -10, DX = 27, DZ = WALLZ + 3.6;      // DX,DZ: dust drop on the wall
   let GAP = opts.gap || 45, SO = opts.sawOffset == null ? 14 : opts.sawOffset;
@@ -64,10 +54,10 @@ APS3D.models['saw-line'] = function(T, kit, opts){
     const fm = new T.MeshStandardMaterial({map:kit.tex(fc), roughness:.93, metalness:0});
     const f = mesh(new T.PlaneGeometry(X1-X0+120, 150).rotateX(-Math.PI/2), fm, (X0+X1)/2, .03, WALLZ+75, group, false, true); parts.floor = f; }
 
-  function build(){
+  function* build(){
     const tf = APS3D.models['easyframe-table'], cf = APS3D.models['easyframe-cabinet'], sf = APS3D.models['miter-saw'];
     let sawStand = false;
-    if(sf && opts.saw !== false){ let s = null; try{ s = sf(T, kit, {legs:false, merge:opts.merge, slide:opts.slide, arborHeight:opts.arborHeight, top:TOP, hoseEnd:[DX, 90, DZ - (ZFENCE + 4)]}); }catch(e){ s = null; }
+    if(sf && opts.saw !== false){ const s = yield* sf(T, kit, {legs:false, merge:opts.merge, slide:opts.slide, arborHeight:opts.arborHeight, top:TOP, hoseEnd:[DX, 90, DZ - (ZFENCE + 4)]});
       if(s && s.group){ const fzv = s.dims && s.dims.fenceZ != null ? s.dims.fenceZ : -4; s.group.position.set(0, 0, ZFENCE - fzv); if(s.animate) s.animate(0);
         group.add(s.group); parts.saw = s.group; api.saw = s; sawStand = !!(s.parts && s.parts.stand);
         const sh = s.dims && s.dims.shelf; if(sh && opts.gap == null){ XI = sh.x0; XO = XI + 43.25;
@@ -98,8 +88,8 @@ APS3D.models['saw-line'] = function(T, kit, opts){
             });
           }
            GAP = XO - XI; SO = -XI; XS = (XI+XO)/2; api.dims.sawShelfTop = sh.top; } } }
-    if(tf){ table = tf(T, kit, {side:'infeed', length:LIN, cabinetFeed:!!cf && opts.cabinet!==false, barReach:15, stopShort:Math.max(0,15+3.4+XI)}); table.group.position.x = XI - LIN/2; group.add(table.group); parts.infeed = table.group; api.table = table;
-      const o = tf(T, kit, {side:'outfeed', length:LOUT}); o.group.position.x = XO + LOUT/2; group.add(o.group); parts.outfeed = o.group; api.outfeed = o; }
+    if(tf){ table = yield* tf(T, kit, {side:'infeed', length:LIN, cabinetFeed:!!cf && opts.cabinet!==false, barReach:15, stopShort:Math.max(0,15+3.4+XI)}); table.group.position.x = XI - LIN/2; group.add(table.group); parts.infeed = table.group; api.table = table;
+      const o = yield* tf(T, kit, {side:'outfeed', length:LOUT}); o.group.position.x = XO + LOUT/2; group.add(o.group); parts.outfeed = o.group; api.outfeed = o; }
     Object.assign(api.dims, {x0:XI-LIN, x1:XO+LOUT, length:XO+LOUT-(XI-LIN), gap:GAP});
     if(cf && opts.cabinet !== false){ const c = cf(T, kit, {row:opts.row, screen:opts.screen}); c.group.position.set(XI - 35.9, 0, WALLZ + 16); group.add(c.group); parts.cabinet = c.group; api.cabinet = c; api.drawScreen = c.drawScreen; }
 
@@ -381,13 +371,12 @@ APS3D.models['saw-line'] = function(T, kit, opts){
       [[XO+10, 30.375],[XO+44, 30.375],[XO+78, 36.125]].forEach(p=>{ const c = kit.board({size:'2x6', length:p[1]}); c.position.set(p[0], TOP+.75+.03, -10+2.85); lg.add(c);
         const l = kit.label((p[1]===30.375?'30 3/8"':'36 1/8"')+'   3E-1', {w:9, h:1.2, color:'#2a2c33', align:'left'}); l.rotation.x = -Math.PI/2; l.position.set(p[0]+5.2, TOP+1.55, -10+2.85+1.6); lg.add(l); }); }
     if(lastT != null && table && table.animate) table.animate(lastT);                     // a pose asked for before the dependencies loaded
-    if(window.__v && window.__v.render && pending===0 && window.__v._late){ try{ window.__v.render(); }catch(e){} }
   }
   let lastT = null;
   const api = {group, parts, animate(t){ lastT = t; if(table && table.animate) table.animate(t); },
     dims:{length:X1-X0, x0:X0, x1:X1, deckTop:TOP, wallZ:WALLZ, sawShelfTop:null, infeed:LIN, outfeed:LOUT, gap:GAP},
     notes:'Assembly. Table/cabinet/saw come from their own model files. Shelf supplied by miter-saw when present. See saw-line.notes.md.'};
-  if(pending === 0) build(); else { if(window.__v) window.__v._late = true; waiters.push(build); }
+  yield* build();
   return api;
 };
 })();

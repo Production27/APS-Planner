@@ -1,6 +1,6 @@
 {
   "scripts": {
-    "build": "node src/home3d/build.cjs",
+    "build": "node src/home3d/build.cjs && node src/stage.cjs",
     "typecheck": "tsc --noEmit",
     "typecheck:worker": "cd worker && npx wrangler types && npx tsc --noEmit",
     "test": "playwright test --config=tests/playwright.config.js",

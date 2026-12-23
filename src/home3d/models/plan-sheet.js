@@ -5,12 +5,7 @@
      style    'blueprint' (slate sheet, light lines; default) | 'white' (white bond, dark lines)
      caption  text of the set stamp, e.g. 'BID PLAN' (default) or 'BUILD PLAN'
      po       job number in the title block, e.g. 'APS 2656'. '' = not assigned yet (Bid). Default ''.
-     flat     true = lying on a desk (face up, bottom edge toward +Z). Default false = standing, facing +Z.
-     pins     false = no push pins. Default true when standing.
-     curl     0..1 how much the corners lift (default 1)
-     panels   true = also print the panel marks (3E-1 ...) on the plan. Default false.
-   returns parts.sheet (front face), setState({caption, po, panels, style}) to redraw, animate(t): 0 = Bid plan,
-   1 = Build plan (stamp changes and the job number appears at t = .5).
+     panels   also print panel marks on the plan
 
    APS3D.plan: all in inches. Plan x = east, plan y = north. World: X = plan x - cx, Z = -(plan y - cy).
      outline   outside face of the exterior framing (counter-clockwise)
@@ -167,22 +162,4 @@ function drawSheet(g, W, Hc, st){
   yb -= ppi*1.6; row(yb); g.fillStyle = mid; font(ppi*.26,600); g.fillText('JOB NO.', cx, yb+ppi*.38); if(st.po){ g.fillStyle = red; font(ppi*.66,800); g.fillText(st.po, cx, yb+ppi*1.05); } else { g.fillStyle = mid; font(ppi*.5,600); g.fillText('—', cx, yb+ppi*1.0); }
 }
 
-APS3D.models['plan-sheet'] = function(T, kit, opts){
-  opts = opts || {}; const SW = 36, SH = 24, group = new T.Group(), parts = {}; const st = {homeView:opts.homeView, style:opts.style||'blueprint', caption:opts.caption||'BID PLAN', po:opts.po||'', panels:!!opts.panels, red:kit.red, redLight:'#'+new T.Color(kit.red).lerp(new T.Color('#ffffff'),.42).getHexString()};
-  const cv = kit.canvas(3072, 2048, (g,w,h)=>drawSheet(g,w,h,st)); const tex = kit.tex(cv); tex.anisotropy = 16;
-  const curl = opts.curl==null ? 1 : opts.curl; const geo = new T.PlaneGeometry(SW, SH, 48, 32), pos = geo.attributes.position;
-  for(let i=0;i<pos.count;i++){ const u = pos.getX(i)/SW+.5, v = pos.getY(i)/SH+.5; const c1 = Math.max(0,(u-.72)/.28)*Math.max(0,(.34-v)/.34), c2 = Math.max(0,(.2-u)/.2)*Math.max(0,(v-.78)/.22), c3 = Math.max(0,(u-.85)/.15)*Math.max(0,(v-.85)/.15);
-    pos.setZ(i, curl*(1.5*c1*c1 + .7*c2*c2 + .5*c3*c3) + .015*Math.sin(u*7)*Math.sin(v*5)*curl); }
-  geo.computeVertexNormals();
-  const holder = new T.Group(); group.add(holder);
-  parts.sheet = kit.mesh(geo, new T.MeshStandardMaterial({map:tex, roughness:.82, metalness:0}), 0,0,0, holder);
-  parts.back = kit.mesh(geo, new T.MeshStandardMaterial({color:st.style==='white'?'#f4f3ee':'#e9ecf1', roughness:.9, side:T.BackSide}), 0,0,0, holder, false, false);
-  if(opts.pins !== false && !opts.flat){ parts.pins = new T.Group(); holder.add(parts.pins);
-    [[-SW/2+.9, SH/2-.9], [SW/2-.9, SH/2-.9], [-SW/2+.9, -SH/2+.9]].forEach(p=>{ const pin = kit.group(parts.pins, p[0], p[1], .05);
-      kit.mesh(kit.lathe([[0,0],[.26,0],[.3,.06],[.16,.12],[.12,.34],[.24,.42],[.24,.5],[0,.52]], 20).rotateX(Math.PI/2), kit.plastic(kit.red,{roughness:.35}), 0,0,0, pin); }); }
-  if(opts.flat){ holder.rotation.x = -Math.PI/2; holder.position.y = .03; } else holder.position.y = SH/2;
-  function setState(n){ Object.assign(st, n||{}); drawSheet(cv.getContext('2d'), cv.width, cv.height, st); tex.needsUpdate = true; }
-  let last = -1; function animate(t){ const s = t >= .5 ? 1 : 0; if(s !== last){ last = s; setState(s ? {caption:'BUILD PLAN', po:opts.po || plan.po} : {caption:'BID PLAN', po:''}); } }
-  return { group, parts, setState, animate, canvas:cv, dims:{w:SW, h:SH}, notes:'ARCH D half size (36 x 24 in) sheet, plan drawn at 1/2 in = 1 ft from APS3D.plan (40 ft x 28 ft L-shaped house, 2x6 exterior, 2x4 partitions). The project name and revision dates are placeholders.' };
-};
 })();

@@ -8,9 +8,18 @@
 //   checks:     [[time ms, ms per component or -1 if down], ...]   last 7 days
 //   days:       { "YYYY-MM-DD" (UTC): { <id>: [up, total] } }       last 90 days
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { Script } from 'node:vm';
+
+export function validApp(body) {
+  const match = body.match(/<script data-app="([a-f0-9]{64})">([^]*?)<\/script>/);
+  if (!match || !match[2].trim() || !body.trimEnd().endsWith('<!-- TeamSync complete -->')) return false;
+  if (createHash('sha256').update(match[2]).digest('hex') !== match[1]) return false;
+  try { new Script(match[2]); return true; } catch { return false; }
+}
 
 export const COMPONENTS = [
-  { id: 'app', name: 'TeamSync app', url: 'https://app.useteamsync.com/', ok: (res, body) => res.ok && body.includes('TeamSync') },
+  { id: 'app', name: 'TeamSync app', url: 'https://app.useteamsync.com/', ok: (res, body) => res.ok && body.includes('TeamSync') && validApp(body) },
   { id: 'api', name: 'Sync server', url: 'https://aps-planner-staging.production-db3.workers.dev/health', ok: (res, body) => res.ok && body.includes('"status":"ok"') },
 ];
 const KEEP_CHECKS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -61,8 +70,8 @@ export function record(data, now, results) {
 if (process.argv[1] && process.argv[1].endsWith('check.mjs')) {
   const file = process.argv[2];
   if (!file) { console.error('usage: check.mjs <status.json>'); process.exit(2); }
-  let data = null;
-  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { /* first run */ }
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Array.isArray(data?.checks)) throw Error('Missing status history');
   const results = {};
   await Promise.all(COMPONENTS.map(async (c) => { results[c.id] = await check(c); }));
   fs.writeFileSync(file, JSON.stringify(record(data, Date.now(), results)));

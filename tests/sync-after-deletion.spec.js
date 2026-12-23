@@ -40,7 +40,7 @@ test('open and offline browsers with unsent changes start clean, and the room st
   await startedClean(alice);
   expect(JSON.stringify(alice.sent)).not.toMatch(OLD);
   bob.online = true;
-  await bob.open({ waitForLive: false });
+  await bob.open({ startsClean: true });
   await startedClean(bob);
   expect(await stored()).not.toMatch(OLD);
 

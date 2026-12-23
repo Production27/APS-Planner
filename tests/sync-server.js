@@ -120,13 +120,15 @@ class TestClient {
     this.answersPings = true;
   }
 
-  async open({ waitForLive = true, beforeLoad } = {}) {
+  // startsClean: the page reloads itself as soon as it connects (a deletion).
+  async open({ waitForLive = true, startsClean = false, beforeLoad } = {}) {
     this.page = await this.context.newPage();
     this.page.on('dialog', (d) => d.accept());
     await seedSession(this.page, { username: this.username, displayName: this.username, role: this.role, assignedProjectId: this.assignedProjectId });
     await this.page.routeWebSocket(/\/room\?/, (ws) => this.connect(ws));
     if (beforeLoad) await beforeLoad(this.page);
     await this.page.goto(APP_URL);
+    if (startsClean) return;
     // Reconnect attempts follow each other quickly here (normally 1-10 s).
     await this.page.waitForFunction(() => !!window.roomSocket);
     await this.page.evaluate(() => Object.assign(roomSocket._options, { minReconnectionDelay: 50, maxReconnectionDelay: 100 }));
