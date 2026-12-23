@@ -4739,7 +4739,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
           <div class="form-group mobile-collapsible">
             <label class="mobile-field-toggle" id="f_due_label">Due Date</label>
             <div class="mobile-field-body">
-              <input type="date" id="f_due" aria-labelledby="f_due_label">
+              <input type="date" id="f_due" aria-labelledby="f_due_label" data-min-tier="editor">
             </div>
           </div>
 
@@ -5374,12 +5374,12 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
       <div class="card-modal-title-row"><h4 id="cardModalTitle"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right: var(--s-0-75)" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" fill="#28a745"/><rect x="11" y="6.5" width="2" height="11" rx="1" fill="#fff"/><rect x="6.5" y="11" width="11" height="2" rx="1" fill="#fff"/></svg>New Card</h4><a class="title-icon-btn job-folder-open" id="cardFolderOpenBtn" target="_blank" rel="noopener noreferrer" title="Open the job folder" aria-label="Open the job folder" style="display:none;"><svg viewBox="0 0 24 24" width="16" height="16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg></a></div>
       <div class="form-group">
         <label for="c_title" id="c_title_label">Title *</label>
-        <input type="text" id="c_title" placeholder="e.g. Follow up on change order">
+        <input type="text" id="c_title" data-min-tier="editor" placeholder="e.g. Follow up on change order">
         <span class="field-error-hint" id="c_title_hint" style="display:none;">Title required to save</span>
       </div>
       <div class="form-group">
         <label for="c_due">Due Date</label>
-        <input type="date" id="c_due">
+        <input type="date" id="c_due" data-min-tier="editor">
       </div>
       <!-- The non-drag way to change a card's board (A5, WCAG 2.5.7) — same
            effect as dropping the card there (moveCardToColumn()). -->

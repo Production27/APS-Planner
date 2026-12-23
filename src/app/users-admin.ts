@@ -5,6 +5,15 @@ import { getStoredUsername, setStoredSessionToken } from '../auth/session';
 import { postUsersEndpoint } from './worker-client';
 import { resetUserTwoStep } from './two-step';
 import { renderAll } from './project';
+import { reloadUserRoster } from './user-roster';
+import { redrawJobTeamFields } from '../views/job-form';
+import { redrawCardTeamFields } from '../views/board';
+
+function redrawAfterRosterChange(): void {
+  renderAll();
+  redrawJobTeamFields();
+  redrawCardTeamFields();
+}
 
 // Lets an Admin preview the ENTIRE app — Job Manager, Board, Calendar,
 // Gantt — exactly as a specific Member would see it: both their DATA
@@ -218,7 +227,7 @@ export async function submitUserForm(): Promise<void> {
       logActivity('added user account "' + displayName + '"');
       showToast('User added', 'success');
     }
-    cachedUserRoster = null; // force a re-fetch so PM/Foreman/Members pickers see the change immediately
+    reloadUserRoster(redrawAfterRosterChange); // so PM/Foreman/Members pickers see the change
     hideUserFormPanel();
     loadUsersList();
   } catch (err: any) {
@@ -255,7 +264,7 @@ export async function removeUserUI(username: string, displayName: string): Promi
   try {
     await postUsersEndpoint('users/remove', { targetUsername: username });
     logActivity('removed user account "' + displayName + '"');
-    cachedUserRoster = null;
+    reloadUserRoster(redrawAfterRosterChange);
     showToast('User removed', 'success');
     loadUsersList();
   } catch (err: any) {
