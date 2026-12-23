@@ -29,8 +29,7 @@ import { queueSharedSync, logActivity } from '../sync/outbound';
 import { renderGantt } from './gantt';
 import { renderCalendar } from './calendar';
 import {
-  renderBoard, renderFieldDefHtml, renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem,
-  type AttachmentTarget, DEFAULT_TASK_DURATION_DAYS, CUSTOM_FIELD_DEFS, TEAM_FIELD_KEYS,
+  renderBoard, DEFAULT_TASK_DURATION_DAYS,
 } from './board';
 import { renderJobList, archiveJob, restoreJob } from './job-list';
 import { renderJobComments } from './job-comments';
@@ -42,6 +41,8 @@ import {
 } from '../core/jobs';
 import { applyPermissionGating, saveJobs, saveBoardCards, isLinkEnabledLocally, getOtherProjectIds, linkJobs, setJobLinkEnabled, unlinkJobById } from '../app/project';
 import { COLOR_PRESETS } from '../core/constants';
+import { CUSTOM_FIELD_DEFS, TEAM_FIELD_KEYS, renderFieldDefHtml } from './custom-fields';
+import { renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem, type AttachmentTarget } from './attachments';
 
 // The attachments the job window lists. Kept apart from the card window's own
 // (src/views/board.ts) so stale drafts in one can't reach the other.
@@ -987,7 +988,7 @@ function newJobEdits(): JobEdits { return { fields: newFieldEdits(), tasks: {} }
 let jobEdits: JobEdits = newJobEdits();
 
 // The new job being filled in, as far as attachments are concerned: null once
-// a real job is open. See AttachmentTarget (board.ts).
+// a real job is open. See AttachmentTarget (attachments.ts).
 let draftTarget: AttachmentTarget | null = null;
 function endDraft(): void {
   if (draftTarget && draftTarget.cardId === null) draftTarget.gone = true;
@@ -1126,7 +1127,7 @@ export function autoSaveJobForm(): void {
 
   // The selected phase's card carries due/attachments — the same fields
   // the Board's quick-edit popup manages. Attachments save by themselves the
-  // moment one is added or removed (changeStoredAttachments() in board.ts);
+  // moment one is added or removed (changeStoredAttachments() in attachments.ts);
   // only a new job's wait for its card, here. Checklists are no longer edited
   // here at all — see the "My Checklist" tab. Custom fields (PM/Foreman/etc.)
   // are job-wide, not per-phase, so they always go on the primary

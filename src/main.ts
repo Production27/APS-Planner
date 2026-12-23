@@ -58,9 +58,7 @@ import {
   isDarkColor, toggleColSettings, changeColumnColor, toggleColumnScheduleVisibility, toggleColumnScheduleSync,
   toggleColumnFinishedTrigger, setColumnWorkflowItem, toggleColumnAutoAssignChecklist,
   setColumnChecklistAssignee, setColumnDefaultDuration, setColumnStalledThreshold, reconnectCard,
-  renderFieldDefHtml, MAX_ATTACHMENT_SIZE, handleAttachmentUpload, removeAttachment, openManageFields,
-  closeManageFields, addFieldOption, removeFieldOption, BOARD_COLOR_PRESETS, DEFAULT_TASK_DURATION_DAYS,
-  CUSTOM_FIELD_DEFS,
+  handleAttachmentUpload, removeAttachment, BOARD_COLOR_PRESETS, DEFAULT_TASK_DURATION_DAYS,
 } from './views/board';
 import { API_BASE_URL, COLOR_PRESETS, DEFAULT_BOARD_COLUMNS, ARCHIVE_CUTOFF_DAYS } from './core/constants';
 import {
@@ -72,10 +70,9 @@ import {
 } from './views/calendar';
 import { cascadeShiftLaterTasks } from './core/schedule';
 import {
-  startBarResizeRight, startBarResizeLeft, onBarResizeEnd, startTickResize,
-  onTickResizeEnd, startBarMove, onBarMoveEnd, buildVisibleTaskRows, renderGantt, scrollToToday, zoomIn,
-  zoomOut, resetZoom, fitToView, collapseAllGantt, computeDateRange, DUE_MARKER_TASK_ID, flattenJobs,
-  buildCalendarJobRows,
+  startBarResizeRight, startBarResizeLeft, onBarResizeEnd, startTickResize, onTickResizeEnd, startBarMove,
+  onBarMoveEnd, buildVisibleTaskRows, renderGantt, scrollToToday, zoomIn, zoomOut, resetZoom, fitToView,
+  collapseAllGantt, computeDateRange, DUE_MARKER_TASK_ID, flattenJobs, buildCalendarJobRows,
 } from './views/gantt';
 import {
   presenceHeartbeat, presenceAvatarColor, presenceInitials, presenceAnimDelay, renderPresenceAvatars,
@@ -112,6 +109,11 @@ import {
 } from './views/home';
 import { toggleJobChat, buildJobChatFeed, addChatReply } from './views/job-chat';
 import { createProject } from './app/projects-admin';
+import {
+  addFieldOption, CUSTOM_FIELD_DEFS, renderFieldDefHtml, openManageFields, closeManageFields,
+  removeFieldOption,
+} from './views/custom-fields';
+import { MAX_ATTACHMENT_SIZE } from './views/attachments';
 
 // Called by index.html: its inline script, its on...="" attributes, and the
 // ones src/ files write into the HTML they build.
