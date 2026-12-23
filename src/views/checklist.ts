@@ -31,7 +31,7 @@ import { closeAllColSettings, openEditCard } from './board';
 import { openModal, closeModal, showToast, toggleMsDropdown, msSetAll, msDropdownLabelText } from '../utils/ui';
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
-import { ensureUserRosterLoaded } from '../app/user-roster';
+import { whenUserRosterLoads } from '../app/user-roster';
 import { renderMyChecklistListInto, renderMyChecklistAssigneeDropdownInto, type MyChecklistItemRowProps, type MyChecklistAssigneeDropdownProps, type MyChecklistAssigneeOptionProps } from './checklist-mylist';
 import { renderManageColumnChecklistBodyInto } from './checklist-manage-column';
 
@@ -558,7 +558,7 @@ function renderMyChecklist(): void {
   updateMyChecklistBadge(assignedRows.length);
   applyPermissionGating();
   if (!cachedUserRoster) {
-    ensureUserRosterLoaded().then(function () {
+    whenUserRosterLoads('checklist', function () {
       if (document.getElementById('panel-checklist')) renderMyChecklist();
     });
   }

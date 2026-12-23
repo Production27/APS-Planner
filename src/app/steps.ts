@@ -8,7 +8,7 @@
 // standard checklist (defaultChecklist); ITEMS below only adds words for the items APS knows.
 import type { BoardColumn, ChecklistItem } from '../core/types';
 import { getStoredUsername } from '../auth/session';
-import { displayNameForUsername, ensureUserRosterLoaded } from './user-roster';
+import { displayNameForUsername, whenUserRosterLoads } from './user-roster';
 import { normalizeChecklistAssignees } from '../views/checklist';
 
 export interface Kind { key: string; re: RegExp; area: string; line: string; starts: string; ends: string }
@@ -133,7 +133,7 @@ let rosterAsked = false;
 export function needNames(then: () => void): void {
   if (cachedUserRoster || rosterAsked || !BOARD_COLUMNS.some((c) => c.checklistAssigneeOverride)) return;
   rosterAsked = true;
-  void ensureUserRosterLoaded().then(then);
+  whenUserRosterLoads('steps', then);
 }
 
 // What APS knows about an item (never on a Board that is not APS's).
