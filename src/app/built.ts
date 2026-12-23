@@ -11,7 +11,7 @@ import { postUsersEndpoint } from './worker-client';
 import { escapeHtml } from '../utils/html';
 import { refreshAreas } from './areas';
 import { isPanelActive } from '../utils/ui';
-import { setShopPages } from './stage-today';
+import { setShopPages, afterPress } from './stage-today';
 
 interface Panel { id: string; f: number; in: number; k: string; d: string }
 interface Group { name: string; kind: string; panels: Panel[] }
@@ -280,6 +280,8 @@ export async function refreshBuilt(): Promise<void> {
     while (requested && !busy && isPanelActive('built')) {
       requested = false;
       const current = view;
+      // Still loading, or it couldn't be: don't put another job in its place.
+      if (!current && jobs.length) break;
       const list = await postUsersEndpoint('hub/built', { action: 'jobs' });
       if (!Array.isArray(list.jobs) || busy || current !== view) continue;
       const pick = list.jobs.find((j: JobRow) =>
@@ -288,6 +290,7 @@ export async function refreshBuilt(): Promise<void> {
         postUsersEndpoint('hub/built', { action: 'get', projectId: pick.projectId, jobId: pick.jobId }),
         postUsersEndpoint('hub/built', { action: 'today' }),
       ]) : [null, null];
+      await afterPress();
       const body = document.getElementById('builtBody');
       if (!body || !isPanelActive('built') || busy || current !== view) continue;
       if (pick && (!Array.isArray(next?.floors) || !Array.isArray(next.days) || !next.job || !next.today)) continue;

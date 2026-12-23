@@ -105,6 +105,25 @@ const pages: Page[] = [];
 const shownPage = () => pages.find((p) => { const el = document.getElementById('panel-' + p.tab); return !!el && el.classList.contains('active'); });
 let pendingPage: Page | undefined;
 
+// A redraw between the press and the release takes the pressed thing off the
+// page, and the browser then makes no click of it. A menu can swallow the
+// release, so choosing from it or moving without a button counts as one too.
+let pressed = false;
+let released: (() => void)[] = [];
+document.addEventListener('pointerdown', () => { pressed = true; }, true);
+['pointerup', 'pointercancel', 'change', 'pointermove'].forEach((type) => document.addEventListener(type, (e) => {
+  if (!pressed || (type === 'pointermove' && (e as PointerEvent).buttons)) return;
+  pressed = false;
+  // After the click itself, which a finger's comes a moment behind.
+  setTimeout(() => {
+    if (pressed) return;
+    const run = released;
+    released = [];
+    run.forEach((fn) => fn());
+  }, 50);
+}, true));
+export const afterPress = (): Promise<void> => (pressed ? new Promise((done) => released.push(done)) : Promise.resolve());
+
 // Redraws a page and, for someone working by keyboard, puts them back on the control they used.
 let byPointer = false;
 function redraw(p: Page, focus: string): void {
@@ -142,7 +161,8 @@ export function registerPage(page: Page): void {
   if (!body) return;
   body.addEventListener('focusout', () => {
     if (pendingPage !== page) return;
-    setTimeout(() => {
+    setTimeout(async () => {
+      await afterPress();
       if (pendingPage === page && shownPage() === page) redrawIfShown();
     }, 0);
   });
@@ -177,6 +197,10 @@ export function redrawIfShown(tab?: string): void {
   if (!body) return;
   if (body.contains(document.activeElement)) {
     if (p.tab !== 'home') pendingPage = p;
+    return;
+  }
+  if (pressed) {
+    void afterPress().then(() => redrawIfShown(tab));
     return;
   }
   pendingPage = undefined;
