@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import worker from './index.ts';
+import { ROUTES } from './routes.ts';
 import { ApsRoom } from './room-do.ts';
 import { blankProject } from './room-state.ts';
 import { signRoomToken } from './room-token.ts';
@@ -135,6 +136,11 @@ async function ask(method, path, who) {
 const real = (path) => path.replace(/^\/hub\/mail\/\*$/, '/hub/mail/pending').replace('*', 'abc');
 const GOLDEN = new URL('./routes.golden.json', import.meta.url);
 const quiet = async (fn) => { const { error, warn, log } = console; console.error = console.warn = console.log = () => {}; try { return await fn(); } finally { Object.assign(console, { error, warn, log }); } };
+
+test('the route table is exactly the list above', () => {
+  const lines = (list) => list.map((r) => `${r.method} ${r.path} ${r.auth}`).sort();
+  assert.deepEqual(lines(ROUTES), lines(ROLES));
+});
 
 test('every route answers every kind of caller as recorded', async () => {
   const people = await callers(), got = {};

@@ -36,9 +36,10 @@ import { fetchWithConnector } from './mcp/oauth.ts';
 import { handleInboundEmail } from './claude-mail.ts';
 export { ApsRoom } from './room-do.ts';
 
-// --- THE ROUTER --- every app route (the list is in routes.ts). The Worker's fetch (below) puts the
-// Claude connector's OAuth layer (mcp/oauth.ts) in front of it; that layer
-// answers only its own paths and hands everything else here unchanged.
+// --- THE ROUTER --- every app route (listed in routes.ts). The Worker's fetch
+// (below) puts the Claude connector's OAuth layer (mcp/oauth.ts) in front of
+// it; that layer answers only its own paths and hands everything else here
+// unchanged.
 const router = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
