@@ -96,9 +96,10 @@ function adoptItem(e: UnsentItem, connected: boolean): boolean {
   }
   if (!connected && e.base && (list[at].updatedAt || 0) === (e.base.updatedAt || 0)) {
     // The local copy of the project may already include this edit; what the
-    // server had is what the record says.
+    // server had is what the record says. Anything typed since this page
+    // opened goes on top.
+    list[at] = merge3(e.k, copies.get(id), e.mine, list[at]).merged;
     copies.set(id, clone(e.base));
-    list[at] = clone(e.mine);
     return true;
   }
   const base = e.sent ? settleUnanswered(e.base || undefined, e.sent, list[at]) : e.base || undefined;

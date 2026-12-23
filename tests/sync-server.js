@@ -106,6 +106,9 @@ class TestClient {
     await this.page.routeWebSocket(/\/room\?/, (ws) => this.connect(ws));
     if (beforeLoad) await beforeLoad(this.page);
     await this.page.goto(APP_URL);
+    // Reconnect attempts follow each other quickly here (normally 1-10 s).
+    await this.page.waitForFunction(() => !!window.roomSocket);
+    await this.page.evaluate(() => Object.assign(roomSocket._options, { minReconnectionDelay: 50, maxReconnectionDelay: 100 }));
     if (waitForLive) await this.live();
   }
   async live() { await expect(this.page.locator('#syncDot .sync-pill-label')).toHaveText('Live', { timeout: 15000 }); }
@@ -159,9 +162,10 @@ class TestClient {
   batches() { return this.sent.filter((m) => m.type === 'upsertProjectBatch'); }
   label() { return this.page.locator('#syncDot .sync-pill-label').innerText(); }
   notices() { return this.page.locator('.sync-notice').allInnerTexts(); }
-  // Nothing queued, sent-and-unanswered or left unsent.
+  // Nothing queued, sent-and-unanswered, or still kept on the device (also
+  // not by a tab closed a moment ago, which is picked up once it's gone).
   async settled() {
-    await expect.poll(() => this.page.evaluate(() => { flushPendingRoomPush(); return !hasPendingWriteForProject(activeProjectId); }), { timeout: 15000, intervals: [50, 100, 200] }).toBe(true);
+    await expect.poll(() => this.page.evaluate(() => { flushPendingRoomPush(); return !hasPendingWriteForProject(activeProjectId) && !Object.keys(localStorage).some((k) => k.startsWith('aps-planner:unsent:')); }), { timeout: 15000, intervals: [50, 100, 200] }).toBe(true);
     await this.live();
   }
 }

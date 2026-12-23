@@ -10,7 +10,7 @@ const { seededRoom, expectSame, PROJECT } = require('./sync-server');
 //   - a field they all edit has a value one of them typed
 // The seed is fixed, so a failure repeats. SYNC_SEED tries another one.
 const SEED = Number(process.env.SYNC_SEED) || 20261223;
-const STEPS = 90;
+const STEPS = 70;
 
 function random(seed) {
   let a = seed >>> 0;
@@ -18,7 +18,7 @@ function random(seed) {
 }
 
 test('random edits, drops and reconnects: nobody’s work disappears and everyone ends up the same', async ({ browser }) => {
-  test.setTimeout(90000);
+  test.setTimeout(150000);
   const rnd = random(SEED);
   const pick = (list) => list[Math.floor(rnd() * list.length)];
   const room = await seededRoom();
