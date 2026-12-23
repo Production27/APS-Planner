@@ -153,14 +153,14 @@ export function resetThemeDefault(): void {
 // caches it like any other website asset, full resolution, no size cap.
 // Keyed by the original two projects' names, as the fallback when a
 // project has no header.logo of its own (projectLogoUrl() below). Originally Board-only; extended to every
-// other view's own panel per explicit request. bludorn-board-bg.jpg is
+// other view's own panel per explicit request. bludorn-board-bg.webp is
 // the full source logo (icon + "BLUDORN BUILDERS" lettering), centered
 // on a white square canvas the same way APS's own asset is composed, so
 // both behave identically under background-size:cover across every
 // panel shape.
 const STATIC_PROJECT_BG_BY_NAME: Record<string, string> = {
-  'ADVANCED PRECUT SYSTEMS': 'assets/aps-board-bg.jpg',
-  'BLUDORN BUILDERS': 'assets/bludorn-board-bg.jpg',
+  'ADVANCED PRECUT SYSTEMS': 'assets/aps-board-bg.webp',
+  'BLUDORN BUILDERS': 'assets/bludorn-board-bg.webp',
 };
 // Panels that get the plain static-image treatment — full-bleed on the
 // PANEL itself, not each view's own inner content wrapper, so it reads
@@ -175,6 +175,7 @@ const STATIC_PROJECT_BG_BY_NAME: Record<string, string> = {
 export function projectLogoUrl(proj: any): string {
   if (!proj) return '';
   const own = proj.header && proj.header.logo;
+  if (typeof own === 'string' && /^assets\/(aps|bludorn)-board-bg\.jpg$/.test(own)) return own.replace(/jpg$/, 'webp');
   if (typeof own === 'string') return /^(data:image\/(png|jpeg|webp);base64,|assets\/)/.test(own) ? own : '';
   return STATIC_PROJECT_BG_BY_NAME[proj.name] || '';
 }

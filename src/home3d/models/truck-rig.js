@@ -1,22 +1,11 @@
-/* truck-rig.js  (MASTER FILE. semi-tractor.js and stepdeck-trailer.js are byte-for-byte copies of this file,
-   made with refs/truck/sync.sh, so each can be loaded on its own by viewer.html. Edit THIS file, then sync.)
-
-   Registers three models:
-     APS3D.models['stepdeck-trailer']  53 ft step-deck (drop-deck) flatbed with dovetail and flip-over ramps
-     APS3D.models['semi-tractor']      white 6x4 day-cab tractor: Freightliner Cascadia 125 day cab, first generation (2008-2017)
-     APS3D.models['truck-rig']         the tractor coupled to the trailer, optional load
-
-   All three: length runs along X, the FRONT of the vehicle points to -X, the DRIVER side faces +Z
+/* TeamSync builds the coupled rig in two slices and merges it once in scenes.js.
+   length runs along X, the FRONT of the vehicle points to -X, the DRIVER side faces +Z
    (so the standard "front" view shows the driver side). Origin at the floor, centre of the footprint.
 
    stepdeck-trailer opts: {type:'dovetail'|'short', landing:'down'|'up', ramps:0..1 (0 stowed, 1 on the ground),
                            winches:true, tape:true}
         animate(t): folds the ramps 0 stowed -> 1 down.   extra: model.spin(radians) turns the wheels.
    semi-tractor opts:     {doorText:''}        animate(t): wheels turn (t 0..1 = two turns). model.spin(radians).
-   truck-rig opts:        {type, ramps, demoLoad:true|false,
-                           load:[{deck:'upper'|'lower', at:inches back from that deck's front edge, len, wid, ht}
-                                 or {object:THREE.Object3D, deck, at}], straps:true}
-        animate(t): all wheels turn.  model.setRamps(t), model.spin(radians), model.deckPoint(deck, at) -> Vector3
 
    REAL NUMBERS USED (APS trailer drawings 11/05/2026 as coded in Documents/bunk-organizer/trailers.py):
      Dove Tail: upper deck 10'-4" (124), lower deck 42'-9" (513), 20" step.  Short: 10'-4", 37'-9" (453), 24" step.
@@ -291,17 +280,6 @@ function buildTrailer(T, kit, opts){
   function spin(a){ parts.wheels.forEach(w=>{ w.children[0].rotation.z = a*w.userData.side; }); }
 
   L.flush();
-  // merge every plain mesh under root into one mesh per material (keeps root as the named part)
-  function mergePart(root){ root.updateWorldMatrix(true,true); const inv = root.matrixWorld.clone().invert(), buckets = new Map(), gone = [], m4 = new T.Matrix4();
-    root.traverse(o=>{ for(let p=o.parent;p&&p!==root;p=p.parent)if(Object.values(parts).includes(p)&&o!==root)return; if(!o.isMesh || !o.visible || o.children.length || o.matrixWorld.determinant()<0 || o.geometry.attributes.color || !o.geometry.attributes.normal || Object.values(parts).includes(o) || o.isInstancedMesh || Array.isArray(o.material) || o.userData.keep) return; const k = o.material.uuid+o.renderOrder+(o.castShadow?'c':'')+(o.receiveShadow?'r':'');
-      let b = buckets.get(k); if(!b){ b = {mat:o.material, cast:o.castShadow, recv:o.receiveShadow, order:o.renderOrder, pos:[], nor:[], uv:[]}; buckets.set(k, b); }
-      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); g.applyMatrix4(m4.multiplyMatrices(inv, o.matrixWorld)); const n = g.attributes.position.count;
-      b.pos.push(g.attributes.position.array); b.nor.push(g.attributes.normal.array); b.uv.push(g.attributes.uv ? g.attributes.uv.array : new Float32Array(n*2)); gone.push(o); g.dispose(); });
-    gone.forEach(o=>o.parent && o.parent.remove(o));
-    const cat = (arrs)=>{ let n = 0; arrs.forEach(a=>n += a.length); const out = new Float32Array(n); let i = 0; arrs.forEach(a=>{ out.set(a, i); i += a.length; }); return out; };
-    buckets.forEach(b=>{ const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(cat(b.pos), 3)); g.setAttribute('normal', new T.BufferAttribute(cat(b.nor), 3)); g.setAttribute('uv', new T.BufferAttribute(cat(b.uv), 2));
-      const m = new T.Mesh(g, b.mat); m.castShadow = b.cast; m.receiveShadow = b.recv; m.renderOrder = b.order; root.add(m); }); return root; }
-  [parts.landing,parts.lights,parts.rear,parts.suspension,parts.guard].filter(Boolean).forEach(mergePart);
   // centre it and turn it so the nose points to -X and the driver side faces +Z
   g.position.x = LT/2; const group = new T.Group(); group.add(g); group.rotation.y = Math.PI;
   return {group, parts, inner:g, animate:setRamps, setRamps, spin, beamBot, topY,
@@ -519,17 +497,6 @@ function buildTractor(T, kit, opts){
   function spin(a){ parts.wheels.forEach(w=>{ w.children[0].rotation.z = a*w.userData.side; }); }
 
   L.flush();
-  // merge every plain mesh under root into one mesh per material (keeps root as the named part)
-  function mergePart(root){ root.updateWorldMatrix(true,true); const inv = root.matrixWorld.clone().invert(), buckets = new Map(), gone = [], m4 = new T.Matrix4();
-    root.traverse(o=>{ for(let p=o.parent;p&&p!==root;p=p.parent)if(Object.values(parts).includes(p)&&o!==root)return; if(!o.isMesh || !o.visible || o.children.length || o.matrixWorld.determinant()<0 || o.geometry.attributes.color || !o.geometry.attributes.normal || Object.values(parts).includes(o) || o.isInstancedMesh || Array.isArray(o.material) || o.userData.keep) return; const k = o.material.uuid+o.renderOrder+(o.castShadow?'c':'')+(o.receiveShadow?'r':'');
-      let b = buckets.get(k); if(!b){ b = {mat:o.material, cast:o.castShadow, recv:o.receiveShadow, order:o.renderOrder, pos:[], nor:[], uv:[]}; buckets.set(k, b); }
-      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); g.applyMatrix4(m4.multiplyMatrices(inv, o.matrixWorld)); const n = g.attributes.position.count;
-      b.pos.push(g.attributes.position.array); b.nor.push(g.attributes.normal.array); b.uv.push(g.attributes.uv ? g.attributes.uv.array : new Float32Array(n*2)); gone.push(o); g.dispose(); });
-    gone.forEach(o=>o.parent && o.parent.remove(o));
-    const cat = (arrs)=>{ let n = 0; arrs.forEach(a=>n += a.length); const out = new Float32Array(n); let i = 0; arrs.forEach(a=>{ out.set(a, i); i += a.length; }); return out; };
-    buckets.forEach(b=>{ const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(cat(b.pos), 3)); g.setAttribute('normal', new T.BufferAttribute(cat(b.nor), 3)); g.setAttribute('uv', new T.BufferAttribute(cat(b.uv), 2));
-      const m = new T.Mesh(g, b.mat); m.castShadow = b.cast; m.receiveShadow = b.recv; m.renderOrder = b.order; root.add(m); }); return root; }
-  [parts.steps,parts.exhaust,parts.tanks,parts.chassis,parts.mirrors,parts.glass,parts.rear,parts.front,parts.bumper].filter(Boolean).forEach(mergePart);
   const LEN = FEND+3; g.position.x = LEN/2; const group = new T.Group(); group.add(g); group.rotation.y = Math.PI;
   return {group, parts, inner:g, spin, animate:t=>spin(-t*Math.PI*4),
     dims:{length:LEN, width:96, height:123, frontAxle:FA, rearAxles:[RA1,RA2], wheelbase:(RA1+RA2)/2-FA, fifthWheelX:FW, fifthWheelH:48.4, backOfCab:BOC, tyreOD:TD},
@@ -537,9 +504,11 @@ function buildTractor(T, kit, opts){
 }
 
 /* ------------------------------------------------------------------ COUPLED RIG */
-function buildRig(T, kit, opts){
+function* buildRig(T, kit, opts){
   opts = opts||{}; const L = lib(T,kit), M = L.mat, mesh = kit.mesh;
-  const tr = buildTractor(T, kit, opts), tl = buildTrailer(T, kit, Object.assign({}, opts, {landing:'up'}));
+  const tr = buildTractor(T, kit, opts);
+  yield;
+  const tl = buildTrailer(T, kit, Object.assign({}, opts, {landing:'up'}));
   const g = new T.Group(), parts = {};
   // local rig frame: x = -xr from the tractor's bumper
   const off = tr.dims.fifthWheelX - tl.dims.kingpinFromNose;           // trailer nose, inches behind the bumper
@@ -563,14 +532,6 @@ function buildRig(T, kit, opts){
   // load
   const d = tl.dims; parts.load = kit.group(g);
   function deckPoint(deck, at){ const xr = off + (deck==='upper' ? at : d.upperLen+at); return new T.Vector3(-xr, deck==='upper'?d.upperDeckH:d.lowerDeckH, 0); }
-  let load = opts.load; if(!load && opts.demoLoad) load = [{deck:'upper',at:4,len:112,wid:96,ht:54},{deck:'lower',at:6,len:192,wid:98,ht:70},{deck:'lower',at:206,len:168,wid:96,ht:58}];
-  (load||[]).forEach(it=>{ const p = deckPoint(it.deck, it.at);
-    if(it.object){ it.object.position.copy(p); parts.load.add(it.object); return; }
-    const len = it.len||144, wid = it.wid||96, ht = it.ht||48, cx = p.x-len/2;
-    [-len*.3,len*.3].forEach(dx=>mesh(kit.rbox(5.5,6,wid-8,.3,.15), M.block, cx+dx, p.y+3, 0, parts.load));        // blocking = 6 in forklift gap
-    const n = Math.max(1, Math.round((ht-6)/6)), lh = (ht-6)/n; for(let i=0;i<n;i++){ const b = mesh(kit.rbox(len-(i%3)*3, lh-.5, wid-(i%2)*2, .25,.12), M.block, cx, p.y+6+lh*(i+.5), 0, parts.load); b.material = M.block; }
-    if(opts.straps!==false){ [-len*.28,len*.28].forEach(dx=>{ const x = cx+dx, y0 = p.y-5, y1 = p.y+ht+.2, zw = wid/2+.2;
-        L.bar([x,y0,-50.4],[x,y1,-zw], 4, .14, M.strap, parts.load); L.bar([x,y1,-zw],[x,y1,zw], 4, .14, M.strap, parts.load); L.bar([x,y1,zw],[x,y0,50.4], 4, .14, M.strap, parts.load); }); } });
   const LEN = off + d.length; g.position.x = LEN/2; const group = new T.Group(); group.add(g); group.rotation.y = Math.PI;
   const spin = a=>{ tr.spin(a); tl.spin(a*40/36.5); };
   return {group, parts, inner:g, tractor:tr, trailer:tl, spin, setRamps:tl.setRamps, deckPoint, animate:t=>spin(-t*Math.PI*4),

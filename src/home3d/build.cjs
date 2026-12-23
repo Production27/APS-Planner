@@ -17,6 +17,18 @@ function read(name) {
     omit("    if(opts.screen!=='cutlist')", '    const F =');
   }
   if (name === 'models/miter-saw') omit('  if(opts.merge!==false)(function mergeStatic()', '  // The shop photos show');
+  // Only specialize the outer assemblies. Their child models use some
+  // of the same option names with different values (notably wall).
+  if (name === 'models/saw-line' || name === 'models/framing-line') {
+    const model = name.slice(7);
+    const start = source.indexOf("APS3D.models['" + model + "'] = function");
+    if (start < 0) throw Error('Check Home options for ' + name);
+    const flags = model === 'saw-line'
+      ? /\bopts\.(wall|boxes|outlets|floor|lumber|coil|freestanding)\b/g
+      : /\bopts\.(crane|lumber|wall|panel|merge)\b/g;
+    source = source.slice(0,start) + source.slice(start).replace(flags,
+      (_, key) => key === 'freestanding' ? 'true' : 'false');
+  }
   return source;
 }
 const models = ['wall-panel','plan-sheet','building-frame','proposal','office-desk',
@@ -56,9 +68,10 @@ const result = require('esbuild').transformSync(source, {format:'iife', treeShak
 fs.mkdirSync('dist', { recursive: true });   // a clean checkout has no dist yet
 fs.writeFileSync('dist/home3d.js', result.code);
 
-const hash = require('node:crypto').createHash('sha256').update(result.code).digest('hex').slice(0, 20);
+const digest = require('node:crypto').createHash('sha256').update(result.code).digest();
+const hash = digest.toString('hex').slice(0, 20);
 require('esbuild').buildSync({
   entryPoints: ['src/main.ts'], bundle: true, minify: true, outfile: 'dist/app.bundle.js',
   format: 'iife', jsx: 'automatic', jsxImportSource: 'preact',
-  define: { HOME3D_HASH: JSON.stringify(hash) }
+  define: { HOME3D_INTEGRITY: JSON.stringify('sha256-' + digest.toString('base64')), HOME3D_HASH: JSON.stringify(hash) }
 });

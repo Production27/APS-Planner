@@ -7,11 +7,9 @@ export function registerOfflineSupport(): void {
   if (!('serviceWorker' in navigator)) return;
   const ok = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if (!ok) return;
-  // After the page has loaded, so it never competes with startup.
-  window.addEventListener('load', function () {
-    navigator.serviceWorker.register('sw.js').catch(function (err) {
-      console.warn('Offline support could not start', err);
-    });
+  // The published script is already here. Don't wait for optional images.
+  navigator.serviceWorker.register('sw.js').catch(function (err) {
+    console.warn('Offline support could not start', err);
   });
 }
 

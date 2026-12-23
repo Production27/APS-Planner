@@ -17,7 +17,7 @@
    animate(t): 0 = head up (rest, as in the photos) .. 1 = head fully down, lower guard retracted.
    parts: stand, bridge, estop, base, turntable, fenceL, fenceR, yoke, rails (slide carriage), head, blade, upperGuard,
           lowerGuard, motor, beltCover, carryHandle, handle, port, hose, miter */
-APS3D.models['miter-saw'] = function(T, kit, opts){
+APS3D.models['miter-saw'] = function*(T, kit, opts){
   opts = opts || {};
   const M = kit.mat, mesh = kit.mesh, PI = Math.PI;
   const TOP = opts.top || 36, TB = 3.5, Y0 = TOP - TB, FZ = -4, FSO = opts.fenceSlide == null ? [0, 0] : [].concat(opts.fenceSlide), FSL = FSO[0], FSR = FSO.length > 1 ? FSO[1] : FSO[0];
@@ -309,6 +309,7 @@ APS3D.models['miter-saw'] = function(T, kit, opts){
     for(const dg of stops){ const a=dg*PI/180; const n=mesh(new T.BoxGeometry(.24,.054,.27), DKST, Math.sin(a)*7.838,.919,Math.cos(a)*7.838, base, false, false); n.rotation.y=a; }
   })();
 
+  yield;
   /* ---------- turntable + miter arm ---------- */
   const turn = kit.group(saw); parts.turntable = turn;
   (function(){
@@ -526,6 +527,7 @@ APS3D.models['miter-saw'] = function(T, kit, opts){
     }
   })();
 
+  yield;
   /* ---------- bevel trunnion, scale, bevel arm and rail housing (turn with the table) ---------- */
   // Both slide bars share one elevation. The duct is centered below them.
   const bevel=T.MathUtils.clamp(Number(opts.bevel)||0,-49,49)*PI/180;
@@ -771,6 +773,7 @@ APS3D.models['miter-saw'] = function(T, kit, opts){
 
   })();
 
+  yield;
   /* ---------- head (origin on the chop pivot; built in the DOWN pose) ---------- */
   const SLIDE = opts.slide == null ? -.5 : opts.slide;
   const rails = kit.group(saw, 0,0,SLIDE); parts.rails = rails;
@@ -1037,6 +1040,7 @@ APS3D.models['miter-saw'] = function(T, kit, opts){
   const DOWN=Math.asin(((opts.arborHeight??5.77)-7.32)/Math.hypot(A.y,A.z))-Math.atan2(A.y,A.z);
 
   // blade
+  yield;
   // Red-coated plate with an exposed carbide edge.
   // 093633. Twenty-two intervals across a half turn, two seven-pitch slot gaps.
   const toothCount=44,teeth=[],pitch=2*PI/toothCount;
@@ -1321,6 +1325,7 @@ APS3D.models['miter-saw'] = function(T, kit, opts){
     mesh(kit.cyl(1.16,1.5,'x',24), CASTD, 0,0,0, lower);                                                     // hub
   })();
 
+  yield;
   // Motor dimensions estimated from the end badge toward the gearbox.
   const motor=parts.motor=kit.group(head,-5.27,MO.y,MO.z);
   motor.rotation.x=RAISE;

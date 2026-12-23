@@ -30,7 +30,20 @@ async function chooseStep(page, key) {
   if (!(await button.evaluate(el => el.classList.contains('active')))) await button.click();
 }
 
-async function setup(page, { built = true, bunks = false, width = 1366, height = 800, before, mock = {}, gate, user = 'testadmin', role = 'admin' } = {}) {
+async function setup(page, { built = true, bunks = false, width = 1366, height = 800, before, mock = {}, gate, user = 'testadmin', role = 'admin', reload = false } = {}) {
+  // A file:// reload can start with an empty localStorage before any app
+  // script runs. Give persistence tests an HTTP origin backed by the same
+  // local files. No server, service worker or storage reseeding.
+  let url = APP_URL;
+  if (reload) {
+    const { fileURLToPath } = require('node:url');
+    url = 'http://teamsync.test/index.html';
+    await page.route('http://teamsync.test/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (!/^\/(index\.html|dist\/app\.bundle\.js|assets\/[\w./-]+|manifest\.webmanifest|version\.txt)$/.test(path)) return route.abort();
+      return route.fulfill({ path: fileURLToPath(new URL(path.slice(1), APP_URL)) });
+    });
+  }
   // Exercise the usable loading/fallback UI without compiling scenes in every worker.
   await page.route('**/dist/home3d.js*', route => route.abort());
   await page.setViewportSize({ width, height });
@@ -53,7 +66,7 @@ async function setup(page, { built = true, bunks = false, width = 1366, height =
     await page.route('**/bo/open', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: HEADERS, body: JSON.stringify({ url: 'https://aps-planner-staging.production-db3.workers.dev/bo/s/abc.def/' }) }));
     await page.route('https://aps-planner-staging.production-db3.workers.dev/bo/s/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>bo</title><h1>Bunk Organizer here</h1>' }));
   }
-  await page.goto(APP_URL);
+  await page.goto(url);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   return asked;
 }
@@ -530,6 +543,10 @@ const APS_MOCK = {
 };
 
 async function apsBoard(page, { columns = APS_COLUMNS, plan = APS_PLAN } = {}) {
+  // The overlay starts hidden and stays hidden on a cached reload. Wait for
+  // loadActiveProjectData to install the starter jobs and Board before
+  // replacing its columns, or the IndexedDB read can overwrite this fixture.
+  await page.waitForFunction(() => typeof jobs !== 'undefined' && jobs.length > 0);
   return page.evaluate(([cols, rows, roster]) => {
     const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     const add = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
@@ -563,7 +580,7 @@ const bothThemes = async (page, sel, shot) => {
   expect(await scan(page, sel)).toEqual([]);
   if (SHOTS && shot) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/' + shot + '.png' }); }
   await page.evaluate(() => toggleDarkMode());
-  await page.waitForTimeout(300);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished)));
   expect(await scan(page, sel)).toEqual([]);
   if (SHOTS && shot) await page.screenshot({ path: SHOTS + '/' + shot + '-dark.png' });
   await page.evaluate(() => toggleDarkMode());
@@ -1355,7 +1372,7 @@ test('header: three areas fit at 1366 and at 1000 wide; Deliver and Panel have s
   await expect(page.locator('#stepPages button:visible')).toHaveText(['Panel', 'Built', 'Bunk Organizer']);
   await expect(page.locator('#appNavPage')).toHaveText('Panel');
   await page.setViewportSize({ width: 1000, height: 760 });
-  await page.waitForTimeout(200);
+  await expect.poll(fits).toBe(true);
   if (SHOTS) await page.screenshot({ path: SHOTS + '/header-1000.png', clip: { x: 0, y: 0, width: 1000, height: 120 } });
   expect(await fits()).toBe(true);
   expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
@@ -1398,7 +1415,7 @@ const stepNames = ['Bid', 'Sold', 'Design', 'Cut', 'Panel', 'Deliver', 'Billing'
 const pictureNames = page => page.locator('#appNavNotch [data-step]:visible').evaluateAll(buttons => buttons.map(b => b.title));
 
 test('Production follows job order, remembers the step and keeps the right picture on Saws', async ({ page }) => {
-  await setup(page);
+  await setup(page, { reload: true });
   await apsBoard(page, { plan: [] });
   await page.locator('#area-production').click();
   expect(await pictureNames(page)).toEqual(stepNames);
@@ -1427,6 +1444,8 @@ test('Production follows job order, remembers the step and keeps the right pictu
   await expect(page.locator('#panel-ctoday')).toHaveClass(/active/);
   await page.locator('#tab-billing').click();
   await expect(page.locator('#stepNext')).toBeHidden();
+  await expect(page.locator('#tab-billing')).toHaveClass(/active/);
+  expect(await page.evaluate(() => localStorage.getItem('teamsync_production_v1'))).toBe('billing');
   await page.reload();
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await apsBoard(page, { plan: [] });
@@ -1480,3 +1499,45 @@ test('phone puts Jobs and Job Chat before Scheduling and gives each area its own
     expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
   }
 });
+
+for (const device of ['phone','save data','weak tablet']) {
+  test('home: simple by default on ' + device + ', remembers 3D', async ({page}) => {
+    const requests = [];
+    page.on('request', r => { if (r.url().includes('/dist/home3d.js')) requests.push(r.url()); });
+    if (device === 'weak tablet') {
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator,'maxTouchPoints',{value:5});
+        Object.defineProperty(navigator,'deviceMemory',{value:2});
+        const media = window.matchMedia.bind(window);
+        window.matchMedia = q => media(q === '(pointer: coarse)' ? 'all' : q);
+      });
+    }
+    await setup(page, {reload:true, width:device === 'phone' ? 390 : 1024,
+      before:device === 'phone' ? () => Object.defineProperty(navigator,'userAgent',{value:'iPhone'}) :
+        device === 'save data' ? () => Object.defineProperty(navigator,'connection',{value:{saveData:true}}) : undefined});
+    await apsBoard(page);
+    if (device === 'phone') {
+      await expect(page.locator('#jobList')).toBeVisible();
+      await page.locator('#brandHomeBtn').click();
+      await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'home');
+    }
+    await expect(stations(page).first()).toBeVisible();
+    await expect(stations(page)).toHaveCount(7);
+    await expect(page.locator('#homeGuideBody canvas')).toHaveCount(0);
+    await expect(page.locator('#home3dChoice')).not.toBeChecked();
+    expect(requests).toEqual([]);
+    await page.evaluate(() => toggleSettingsMenu());
+    await page.locator('#home3dChoice').check();
+    await expect(stops(page)).toHaveCount(7);
+    await expect.poll(() => requests.length).toBeGreaterThan(0);
+    await page.reload();
+    await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+    await apsBoard(page);
+    if (device === 'phone') {
+      await page.locator('#brandHomeBtn').click();
+    }
+    await expect(stops(page).first()).toBeVisible();
+    await expect(stops(page)).toHaveCount(7);
+    await expect(page.locator('#home3dChoice')).toBeChecked();
+  });
+}

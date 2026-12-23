@@ -2,6 +2,7 @@ import { escapeHtml as html } from '../utils/html';
 import { KINDS, firstName, ownerOf, linesOf, type Step } from './steps';
 import { wordsOf, copy } from './step-home';
 
+declare const HOME3D_INTEGRITY: string;
 declare const HOME3D_HASH: string;
 
 type Mode = 'jump' | 'forward' | 'replay';
@@ -33,6 +34,7 @@ function start() {
   if (!window.teamSyncPicture) {
     const script = document.createElement('script');
     script.src = 'dist/home3d.js?v=' + HOME3D_HASH;
+    if (location.protocol !== 'file:') script.integrity = HOME3D_INTEGRITY;
     loading = true;
     script.onload = script.onerror = () => {
       loading = false;

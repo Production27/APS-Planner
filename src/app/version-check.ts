@@ -2,9 +2,7 @@
 // exact scenario that once caused sync to look broken: an old tab
 // running outdated merge/autosave logic against teammates already on the
 // current version. Fetches version.txt fresh (bypassing HTTP cache) and
-// compares it to this tab's own APP_VERSION (still declared in
-// index.html — the one constant a human bumps by hand on every deploy,
-// alongside version.txt itself). On a mismatch, shows a persistent
+// compares it to this tab's own APP_VERSION (stamped with version.txt by the site build). On a mismatch, shows a persistent
 // banner rather than force-reloading — an unprompted reload could drop
 // in-progress typing, which would be a worse failure mode than a stale
 // tab for a few extra minutes. Called on visibilitychange (the

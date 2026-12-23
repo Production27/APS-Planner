@@ -22,8 +22,6 @@ const PI = Math.PI;
 
 /* ---------------- world layout (inches) ---------------- */
 const L = {
-  plan:{x:-8.5, z:1.8, yaw:.03},        // plan sheet lying on the desk
-  prop:{x:19.7, z:1.7, yaw:-.08},       // proposal clipboard beside it
   saw:V3(53, 0, 5.06),                 // cabinet screen at (0,59.8,-6.4)
   frame:V3(175, 0, 10),                 // framing-line origin: 3E-1 lies centred at x 165 on the Triad table
   wallTable:V3(165, 36.75, 10 - 97.125/2),
@@ -31,7 +29,6 @@ const L = {
   XT:330, bunkZ:10,                     // trailer centre line, and where the bunk sits along it
   job:V3(330, 0, 31)                    // job-site deck: 3E-1 lying on it lines up with the bunk on the trailer
 };
-const PS = 1; // proposal canvas only
 /* camera pose at rest for each step (target, distance, azimuth, elevation) and the key light's shadow box (R) */
 const CAMS = [
   {tx:0, ty:40.78, tz:-6.39, dist:41.5, az:-4, el:7},
@@ -103,7 +100,7 @@ function miniState(walls, dim, pull, pose){
 }
 const BUILD = {
   desk(){
-    const d = M['office-desk'](T, kit, {}); scene.add(d.group); H3.prepFade(d.group);
+    const d = M['office-desk'](T, kit, {}); H3.mergeStatic(d.parts.desk); scene.add(d.group); H3.prepFade(d.group);
     const scr = d.parts.screen.material; O.scr = scr; O.elevTex = scr.emissiveMap;
     // a second picture plane over the drawing area of the screen: the live 3D model is shown on it
     const k = 23.5/1600, head = d.parts.screen.parent;
@@ -113,10 +110,17 @@ const BUILD = {
     O.desk = d;
   },
   plan(){
-    const p = M['plan-sheet'](T, kit, {flat:true,homeView:true}); p.group.position.set(L.plan.x, 29, L.plan.z); p.group.rotation.y = L.plan.yaw; scene.add(p.group);
+    // These pages only appear inside the monitor. Draw each once, without
+    // building paper, pins, a clipboard or separate GPU textures.
+    const sheet=(caption,po)=>kit.canvas(3072,2048,(g,w,h)=>APS3D.plan.drawSheet(g,w,h,{
+      homeView:true,style:'blueprint',caption,po,panels:false,red:kit.red,
+      redLight:'#'+new T.Color(kit.red).lerp(new T.Color('#ffffff'),.42).getHexString()
+    }));
+    O.plan=sheet('BID PLAN','');
+    O.planBuildCanvas=sheet('BUILD PLAN',APS3D.plan.po);
     // the takeoff: the wall lines traced in red on the bid plan (exterior first, then interior)
     const map = APS3D.plan.map, CW = 1536, CH = 1024, plan = APS3D.plan;
-    const cv = kit.canvas(CW, CH, ()=>{}), g = cv.getContext('2d'), tex = kit.tex(cv);
+    const cv = kit.canvas(CW, CH, ()=>{}), g = cv.getContext('2d');
     const P = (x, y)=>[(map.u0 + x/480*map.su)*CW, (map.v0 + (336 - y)/336*map.sv)*CH];
     const ext = plan.outline.concat([plan.outline[0]]).map(q=>P(q[0], q[1]));
     const ints = plan.panels.filter(p=>p.type === 'I').map(p=>[P(p.a[0], p.a[1]), P(p.b[0], p.b[1])]);
@@ -128,25 +132,16 @@ const BUILD = {
       for(let i=1;i<ext.length && left > 0;i++){ const a = ext[i-1], b = ext[i], l = segLen(a,b), u = Math.min(1, left/l); g.lineTo(a[0] + (b[0]-a[0])*u, a[1] + (b[1]-a[1])*u); left -= l; } g.stroke();
       const pi = clamp((prog - .62)/.38, 0, 1); g.lineWidth = 7; g.setLineDash([]);
       ints.forEach((s,i)=>{ const u = clamp(pi*ints.length - i, 0, 1); if(u <= 0) return; g.beginPath(); g.moveTo(s[0][0], s[0][1]); g.lineTo(s[0][0] + (s[1][0]-s[0][0])*u, s[0][1] + (s[1][1]-s[0][1])*u); g.stroke(); });
-      tex.needsUpdate = true; }
-    const ov = new T.Mesh(new T.PlaneGeometry(36, 24), new T.MeshBasicMaterial({map:tex, transparent:true, depthWrite:false, toneMapped:false, polygonOffset:true, polygonOffsetFactor:-4}));
-    ov.position.z = .09; ov.renderOrder = 2; p.parts.sheet.parent.add(ov);
-    // the BID PLAN and BUILD PLAN pictures are both made now and swapped at the flip (redrawing and re-uploading a
-    // 3072 x 2048 canvas in the middle of the hand-off was a visible hitch)
-    p.setState({caption:'BUILD PLAN', po:APS3D.plan.po}); const cB = document.createElement('canvas'); cB.width = p.canvas.width; cB.height = p.canvas.height; cB.getContext('2d').drawImage(p.canvas, 0, 0);
-    O.planBuildCanvas = cB; p.setState({caption:'BID PLAN', po:''});
-    H3.prepFade(p.group);
-    O.plan = p; O.takeoff = {mesh:ov, draw, prog:-1, set(v){ if(v !== this.prog){ this.prog = v; draw(v); } }};
-    O.planRest = {p:p.group.position.clone(), q:p.group.quaternion.clone()};
+    }
+    O.takeoff = {canvas:cv, prog:-1, set(v){ if(v !== this.prog){ this.prog = v; draw(v); } }};
   },
   proposal(){
-    const p = M['proposal'](T, kit, {flat:true,homeView:true}); p.group.position.set(L.prop.x, 29, L.prop.z); p.group.rotation.y = L.prop.yaw; p.group.scale.setScalar(PS); scene.add(p.group);
+    O.prop=M['proposal'](T,kit);
     // Prime the dashed pen stroke and handwritten date before the first hand-off.
-    p.animate(.44);
-    H3.prepFade(p.group); O.prop = p; O.propRest = p.group.position.clone();
+    O.prop.animate(.44);
   },
   office(){
-    // Reuse the drawing, takeoff overlay and proposal textures in the monitor workspace.
+    // Reuse the drawing, takeoff overlay and proposal canvases in the monitor workspace.
     // Filter the source documents into a texture just above the monitor's
     // projected size. Avoid rebuilding a mip chain on every pen stroke.
     const scale=window.devicePixelRatio>1 || H3.renderer.domElement.clientHeight>850 ? 1 : .5;
@@ -175,8 +170,8 @@ const BUILD = {
       const x=lerp(25,244,expand),y=lerp(133,86,expand),w=lerp(985,1176,expand);
       // Swap captions with the workspace title. Blending the two sheets
       // double-prints BID PLAN and BUILD PLAN during the signature.
-      g.drawImage(job?O.planBuildCanvas:O.plan.canvas,x,y,w,w*2/3);
-      g.globalAlpha=1-seg(sold,.25,.6);g.drawImage(O.takeoff.mesh.material.map.image,x,y,w,w*2/3);g.globalAlpha=1;
+      g.drawImage(job?O.planBuildCanvas:O.plan,x,y,w,w*2/3);
+      g.globalAlpha=1-seg(sold,.25,.6);g.drawImage(O.takeoff.canvas,x,y,w,w*2/3);g.globalAlpha=1;
       if(a>0){
         const left=lerp(1600,986,a);
         g.fillStyle='rgba(20,30,45,.16)';g.fillRect(left-6,103,520,659);
@@ -280,17 +275,18 @@ const BUILD = {
       }
     };
   },
-  saw(){
+  *saw(){
     // Use the installed cabinet (including its leads), but animate it separately.
     // The loose air hose normally draped across the outfeed is put away for the cut.
     // Centre the 12-inch tooth circle over the 5.5-inch stock. The bottom
     // corners are 5.88 inches from the arbor at full travel.
-    const s = H3.shop('saw-line',{screen:'cutlist', wall:false, boxes:false, outlets:false, freestanding:true,
+    const s = yield* H3.shop('saw-line',{screen:'cutlist', wall:false, boxes:false, outlets:false, freestanding:true,
       floor:false, lumber:false, coil:false, merge:false, slide:-.86, arborHeight:5.2});
-    s.group.position.copy(L.saw); scene.add(s.group);
-    const c = O.cab = s.cabinet;
-    scene.attach(c.group);
-    H3.prepFade(c.group);
+    s.group.position.copy(L.saw);
+    const c = s.cabinet;
+    c.group.updateWorldMatrix(true,false);
+    c.group.matrixWorld.decompose(c.group.position,c.group.quaternion,c.group.scale);
+    c.group.removeFromParent();
     // Register the roller crowns flush with the bed for a level cut.
     for(const table of [s.table,s.outfeed])table.parts.rollers.position.y-=.03;
     const pusher = s.table.parts.pusher;
@@ -301,11 +297,18 @@ const BUILD = {
     };
     const x0=tip(0), stroke=tip(1)-x0;
     s.animate(0);
-    optimize('saw',s.group,()=>{
+    if(!RAW){
+      optimize('saw',s.group);
       const {head,lowerGuard,linkPivot,blade,hose}=s.saw.parts;
       const keep=new Set([pusher,head,lowerGuard,linkPivot,blade,hose]);
-      for(const part of [...s.group.children,head,lowerGuard,linkPivot]) H3.mergeStatic(part,keep);
-    });
+      for(const part of [...s.group.children,head,lowerGuard,linkPivot]){
+        H3.mergeStatic(part,keep);
+        yield;
+      }
+    }
+    scene.add(s.group,c.group);
+    O.cab=c;
+    H3.prepFade(c.group);
     // The overhead run would project a long, cut-off stripe onto the stage.
     s.parts.duct.traverse(o=>{ if(o.isMesh) o.castShadow=false; });
     s.saw.parts.hose.castShadow=false;
@@ -351,18 +354,23 @@ const BUILD = {
     cut.origins=cut.pieces.map(b=>b===cut.fresh?cut.freshTo:b.position.clone());
     H3.prepFade(cut.group);
   },
-  frame(){
-    const f = H3.shop('framing-line',{wall:false, ceiling:false, floor:false, extras:false,
+  *frame(){
+    const f = yield* H3.shop('framing-line',{wall:false, ceiling:false, floor:false, extras:false,
       lumber:false, crane:false, merge:false, release:true, distanceView:true, layout:{wall:97.125-2.25}});
     // The plate centres straddle the roller lanes. Park the tool above the moving panel.
     L.wallTable.y=f.dims.wheelTop+2.75;
     const gantry=f.parts.gantry.userData.model;
     gantry.parts.tool.position.y+=6;
-    f.group.position.copy(L.frame); scene.add(f.group);
-    optimize('frame', f.group, ()=>{
+    f.group.position.copy(L.frame);
+    if(!RAW){
+      optimize('frame', f.group);
       const keep=new Set([f.parts.bridge]);
-      for(const part of [...f.group.children,f.parts.bridge]) H3.mergeStatic(part,keep);
-    });
+      for(const part of [...f.group.children,f.parts.bridge]){
+        H3.mergeStatic(part,keep);
+        yield;
+      }
+    }
+    scene.add(f.group);
     H3.prepFade(f.group); O.frame = f; O.frameSet = makeSet(f.group, 36);
   },
   wall(){
@@ -385,7 +393,7 @@ const BUILD = {
     H3.prepFade(b.group); O.bunk = b;
     O.bunkHolder = b.parts.layers[2].children[0];
   },
-  fork(){ const f = H3.shop('forklift',{}); scene.add(f.group);
+  *fork(){ const f = yield* H3.shop('forklift',{}); scene.add(f.group);
     // measured on the model (facing +Z before it is turned): how far in front of its origin the carriage/mast reach
     // (that face must stop at the bunk) and where the fork tips are
     f.group.updateMatrixWorld(true); const fb = new T.Box3(), tb = new T.Box3(), forks = f.parts.forks;
@@ -399,8 +407,14 @@ const BUILD = {
     // The model batches its own static geometry. Its chains, hoses and mast
     // stages must remain independent when the carriage travels.
     H3.prepFade(f.group); O.fork = f; },
-  rig(){
-    const r = M['truck-rig'](T, kit, {}); const h = new T.Group(); h.rotation.y = -PI/2; h.add(r.group); scene.add(h);
+  *rig(){
+    const roadKit=Object.create(kit);
+    roadKit.lathe=(profile,n)=>kit.lathe(profile,Math.min(n||32,24));
+    roadKit.cyl=(r,len,axis,n,top)=>kit.cyl(r,len,axis,Math.min(n||24,r<3?10:20),top);
+    roadKit.tube=(pts,r,o)=>kit.tube(pts,r,{...o,segments:Math.ceil(o.segments*.6),radial:5});
+    const r = yield* M['truck-rig'](T, roadKit, {});
+    yield;
+    const h = new T.Group(); h.rotation.y = -PI/2; h.add(r.group); scene.add(h);
     h.updateMatrixWorld(true); const p = r.inner.localToWorld(r.deckPoint('lower',226));
     h.position.set(L.XT - p.x, 0, L.bunkZ - p.z); h.userData.p0 = h.position.clone();
     H3.mergeStatic(r.group,new Set(r.parts.wheels));            // retain the wheel groups for travel
@@ -504,13 +518,10 @@ const BUILD = {
     const house=M['building-frame'](T,kit,{base:'deck'});
     const dock=group(root),rot=group(dock);rot.add(house.group);house.group.position.y=-47;
     yield;
-    const invoice=M['job-site'](T,kit,{homeView:true}).parts.invoice;
-    let paper;
-    invoice.traverse(o=>{if(o.geometry?.type==='PlaneGeometry'&&o.material.map)paper=o.material.map;});
-    if(!paper)throw Error('Invoice texture missing');
+    const paper=M['job-site'](kit);
     const inv=kit.canvas(1050,1342,g=>{
       g.fillStyle='rgba(29,37,48,.19)';g.fillRect(22,20,1020,1320);
-      g.drawImage(paper.image,0,0);
+      g.drawImage(paper,0,0);
       g.fillStyle=kit.red;g.fillRect(0,0,1020,13);
     });
     const bill=new T.Mesh(new T.PlaneGeometry(9.17,11.37),new T.MeshBasicMaterial({map:kit.tex(inv),transparent:true,toneMapped:false,depthWrite:false}));
@@ -528,11 +539,21 @@ const BUILD = {
 
 };
 const NEED = [['desk','plan','proposal','office'], ['desk','plan','proposal','office'], ['desk','plan','proposal','mini','screenA'], ['saw','morph'], ['frame','wall'], ['bunk','fork','rig','wall','site'], ['site','wall']];
+// Requests can interrupt an idle assembly and need the same model.
+// Resume its iterator once, even when two preparation jobs depend on it.
+const assembling=new Map();
 function* build(n){
   if(O['_'+n]) return;
-  const before = new Set(scene.children);
-  const parts=BUILD[n]();
-  if(parts) yield* parts;
+  let before;
+  do {
+    before = new Set(scene.children);
+    if(!assembling.has(n)) assembling.set(n,BUILD[n]());
+    const parts=assembling.get(n);
+    if(!parts || parts.next().done) break;
+    yield;
+    if(O['_'+n])return;
+  } while(true);
+  assembling.delete(n);
   // anything built ahead of time stays hidden until its step shows it (rest() decides what is seen)
   scene.children.forEach(c=>{ if(!before.has(c) && !c.isLight) H3.fade(c, 0); });
   O['_'+n] = true;
@@ -542,7 +563,7 @@ function ensure(k){
   for(const n of NEED[k]) for(const _ of build(n)) { /* synchronous rest */ }
 }
 function ensureAll(){ for(let k=0;k<7;k++) ensure(k); }
-const ROOTS = k=>[[O.desk&&O.desk.group, O.plan&&O.plan.group, O.prop&&O.prop.group], [O.desk&&O.desk.group, O.plan&&O.plan.group, O.prop&&O.prop.group], [O.desk&&O.desk.group],
+const ROOTS = k=>[[O.desk&&O.desk.group], [O.desk&&O.desk.group], [O.desk&&O.desk.group],
   [O.saw&&O.saw.group, O.cab&&O.cab.group, O.cut&&O.cut.group, O.morph&&O.morph.group], [O.frame&&O.frame.group, O.wall&&O.wall.group], [O.bunk&&O.bunk.group, O.fork&&O.fork.group, O.rigH, O.wallM,O.site&&O.site.group], [O.site&&O.site.group,O.wallM]][k] || [];
 
 /* forklift fork blade top (world y) for a lift value, and back */
@@ -576,9 +597,6 @@ function rest(k){
   if(O.morph)O.morph.hide();
   if(k<2)O.drawOffice(1,1,k);
   if(O.mini&&k===3){miniState(1,.62,1,MFIN);O.mini.once=true;}
-  // The document meshes stay off stage. Their canvases feed the computer.
-  if(O.plan)O.plan.group.visible=false;
-  if(O.prop)O.prop.group.visible=false;
   // Return every board to the saw stack before any new traversal.
   if(O.cut)O.cut.pieces.forEach((b,i)=>{b.position.copy(O.cut.origins[i]);b.quaternion.identity();});
   // shop: saw line
@@ -1191,7 +1209,7 @@ function prewarmStep(k, faded, compileOnly=false){
   }
   r.setRenderTarget(O.warmTarget);
   // compile shaders, upload textures and geometry: draw the step's objects once into a tiny off-screen target
-  // (shadow casting as the object has it when shown, so the shadow pass's shaders are made too)
+  // The desk already warmed the shadow pass. Keep its map valid while idle.
   roots.forEach(o=>o.traverse(x=>{ saved.push([x, x.visible, x.frustumCulled, x.castShadow]); x.visible = true; x.frustumCulled = false; if(x.userData.cs != null) x.castShadow = x.userData.cs; }));
   const all = new Set(); for(let j=0;j<7;j++) ROOTS(j).forEach(o=>o && all.add(o));
   const others = [...all].filter(c=>!roots.includes(c) && c.visible); others.forEach(c=>{ c.visible = false; });     // lights and floor stay as they are
@@ -1210,21 +1228,51 @@ function prewarmStep(k, faded, compileOnly=false){
       r.compile(batch,H3.camera,H3.scene);
       return;
     }
-    r.shadowMap.needsUpdate=!faded;
-    H3.shadowDirty=true;
+    r.shadowMap.needsUpdate=false;
     r.render(H3.scene,H3.camera);
   }
   finally{ st.forEach(([m, t, o])=>{ m.transparent = t; m.opacity = o; });
     r.setRenderTarget(target); r.shadowMap.needsUpdate=shadow; others.forEach(c=>{ c.visible = true; }); saved.forEach(([x, v, f, c])=>{ x.visible = v; x.frustumCulled = f; x.castShadow = c; }); }
 }
 const jobs = new Map();
-function* prepare(j){
+function* waitForGPU(){
+  // Submission can run seconds ahead of software rendering. Poll without
+  // blocking input or starting the timeline behind queued GPU work.
+  const gl=H3.renderer.getContext();
+  if(gl.fenceSync){
+    const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+    if(sync){
+      gl.flush();
+      try{
+        while(gl.clientWaitSync(sync,0,0)===gl.TIMEOUT_EXPIRED) yield;
+      } finally { gl.deleteSync(sync); }
+    }
+  }
+}
+// Three r160 resolves uniforms (and link status) lazily on first draw.
+// Some drivers defer that work even after a GPU fence signals. Resolve
+// programs one slice at a time, never yielding with scene overrides active.
+function* finishPrograms(r, start){
+  const programs=r.info.programs.slice(start);
+  if(r.extensions.has('KHR_parallel_shader_compile')){
+    while(programs.some(p=>!p.isReady())) yield;
+  }
+  let t=performance.now();
+  for(const program of programs){
+    program.getUniforms();
+    if(performance.now()-t>6){ yield; t=performance.now(); }
+  }
+}
+function* assemble(j){
   // A forward jump poses the previous step too. Panel still uses Cut's
   // boards, and Cut's monitor needs Design. Keep one iterator per step.
   for(let i=Math.max(2,j-1);i<=j;i++){
     if(i===3) for(const n of NEED[2]) if(!O['_'+n]){ yield* build(n); yield; }
     for(const n of NEED[i]) if(!O['_'+n]){ yield* build(n); yield; }
   }
+}
+function* prepare(j){
+  yield* assemble(j);
   // Upload large maps outside the first draw. Never yield with a modified
   // scene, render target or shadow state.
   const maps=new Set();
@@ -1240,37 +1288,40 @@ function* prepare(j){
     if(performance.now()-start>6){ yield; start=performance.now(); }
   }
   const r=H3.renderer;
-  for(const faded of [false,true]){
+  // Design changes the monitor overlay. The desk does not fade until Cut.
+  for(const faded of j===2 ? [false] : [false,true]){
     // Keep the transparent draw on the ordinary render path. Compiling it
     // separately changes the shader Three retains for later fades.
-    if(!faded && r.extensions.has('KHR_parallel_shader_compile')){
+    if(!faded){
+      const count=r.info.programs.length;
       prewarmStep(j,faded,true);
-      // r160 compileAsync polls the same programs with uncancellable timers.
-      // Keep polling in this job so leaving Home suspends it safely.
-      while(r.info.programs.some(p=>!p.isReady())) yield;
+      yield* finishPrograms(r,count);
     }
     prewarmStep(j,faded);
+    // Deliver introduces new transparent programs. Drain the opaque pass
+    // before the driver asks for their link status.
+    if(j===5 && !faded) yield* waitForGPU();
     yield;
   }
   if(j===2 && lastRest<2){
     for(const dim of [0,.62]){
       miniState(1,dim,0,MTHREE);
-      O.mini.once=true;
+      const m=O.mini, target=r.getRenderTarget(), count=r.info.programs.length;
+      try{ r.setRenderTarget(m.rt); r.compile(m.scene,m.cam); }
+      finally{ r.setRenderTarget(target); }
+      yield* finishPrograms(r,count);
+      m.once=true;
       H3.beforeRender();
+      yield;
     }
     miniState(0,0,0,MTOP);
   }
-  // Submission can run seconds ahead of software rendering. Poll without
-  // blocking input or starting the timeline behind queued GPU work.
-  const gl=H3.renderer.getContext();
-  if(gl.fenceSync){
-    const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-    if(sync){
-      gl.flush();
-      try{
-        while(gl.clientWaitSync(sync,0,0)===gl.TIMEOUT_EXPIRED) yield;
-      } finally { gl.deleteSync(sync); }
-    }
+  // Overlap the next CPU assembly with GPU work, until the current
+  // step is ready or a click makes the next assembly unnecessary.
+  const next=j<5 && assemble(j+1);
+  for(const _ of waitForGPU()){
+    if(next && (!requested || Math.min(requested.k,5)>j)) next.next();
+    yield;
   }
   ready[j]=true;
 }
@@ -1280,7 +1331,7 @@ function pendingStep(k){
   return [last-1,last].find(j=>j>=0 && !ready[j]);
 }
 function isReady(k){ return pendingStep(k)==null; }
-function disposeJobs(){ for(const job of jobs.values()) job.return(); jobs.clear(); }
+function disposeJobs(){ assembling.clear(); for(const job of jobs.values()) job.return(); jobs.clear(); }
 let requested, wake;
 function request(k,run){
   requested=null;

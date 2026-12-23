@@ -1,9 +1,7 @@
 // @ts-check
 const { defineConfig } = require('@playwright/test');
 
-// The app is served directly via file:// (index.html + the already-built
-// dist/app.bundle.js) rather than through a dev server — no webServer
-// needed here, just `npm run build` beforehand so dist/ is current.
+// file:// for source or the exact staged CI page. Offline tests serve _site over localhost.
 module.exports = defineConfig({
   testDir: '.',
   fullyParallel: true,

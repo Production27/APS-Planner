@@ -57,7 +57,11 @@ for (const dark of [false, true]) {
     test('a11y: ' + name + (dark ? ' (dark)' : '') + ' has no WCAG A/AA violations', async ({ page }) => {
       await openApp(page, { dark });
       await page.evaluate(go);
-      await page.waitForTimeout(400);
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.allSettled(document.getAnimations()
+          .filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished));
+      });
       expect(await axeViolations(page)).toEqual([]);
     });
   }
