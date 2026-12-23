@@ -113,9 +113,9 @@ test('a delete left over from a crash does not remove a job that a backup brough
 
 test('Undo in one tab brings the job back in the other tab too', async ({ browser }) => {
   await start();
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   await alice.page.evaluate(() => { promptDeleteJob('job1'); executeDelete(); });
-  const second = await room.join(browser, { username: 'alice', context: alice.context });
+  const second = await room.join(browser, { username: 'alice', context: alice.context, web: true });
   expect(await second.page.evaluate(() => !!findJob('job1'))).toBe(false);
   await alice.page.locator('.undo-toast-btn').click();
   await expect.poll(() => second.page.evaluate(() => !!findJob('job1'))).toBe(true);
