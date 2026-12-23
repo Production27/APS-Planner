@@ -151,6 +151,11 @@ export const TEAM_FIELD_KEYS = ['pm', 'foreman', 'members'];
 
 // ===== BOARD: COLUMN DRAG & DROP =====
 
+// Where the dragged board stood, to put it back when the drag is cancelled.
+// Left where it was, the wrong order stayed on screen and the next reorder
+// saved it.
+let colOrigin: { node: HTMLElement; next: ChildNode | null } | null = null;
+
 function handleColumnDragStart(e: DragEvent): void {
   const target = e.target as HTMLElement;
   // Don't drag if clicking the delete button
@@ -164,6 +169,7 @@ function handleColumnDragStart(e: DragEvent): void {
     return;
   }
   const colEl = header.closest('.board-column') as HTMLElement;
+  colOrigin = { node: colEl, next: colEl.nextSibling };
   draggedColId = colEl.dataset.column || null;
   e.dataTransfer!.setData('text/col-id', draggedColId || '');
   e.dataTransfer!.effectAllowed = 'move';
@@ -185,6 +191,11 @@ function handleColumnDragStart(e: DragEvent): void {
 }
 
 function handleColumnDragEnd(e: DragEvent): void {
+  if (colOrigin) {
+    const { node, next } = colOrigin;
+    colOrigin = null;
+    if (node.parentElement) node.parentElement.insertBefore(node, next && next.parentNode === node.parentElement ? next : null);
+  }
   const target = e.target as HTMLElement;
   const header = target.closest('.board-column-header');
   if (header) {
@@ -229,6 +240,7 @@ function handleColumnReorderDrop(e: DragEvent): void {
     return;
   }
   if (!draggedColId) return;
+  colOrigin = null;
   e.preventDefault();
   document.querySelectorAll('.board-column').forEach((c) => c.classList.remove('drag-over-col'));
   syncColumnsFromDOM();
@@ -336,6 +348,7 @@ let dragOverRafPending = false;
 let dragOverLatestEvent: { body: HTMLElement; clientY: number } | null = null;
 
 function handleColumnDragOver(e: DragEvent): void {
+  if (draggedColId) return; // a board being moved: the board under it handles that
   e.preventDefault();
   e.stopPropagation();
   e.dataTransfer!.dropEffect = 'move';
@@ -393,6 +406,7 @@ function dropNeedsManualOverride(targetColumnId: string): boolean {
 }
 
 function handleColumnDrop(e: DragEvent, body = e.currentTarget as HTMLElement): void {
+  if (draggedColId) return;
   e.preventDefault();
   e.stopPropagation();
   // The actual drop target wins over a queued preview in another column.
@@ -1340,6 +1354,13 @@ function wireBoardDragPan(wrapper: HTMLElement): void {
   });
 }
 
+// The team list can arrive minutes later (it is retried after a failure), so
+// not in the middle of someone's drag.
+function redrawBoardWithNames(): void {
+  if (draggedCardId || draggedColId) { setTimeout(redrawBoardWithNames, 500); return; }
+  if (isPanelActive('board')) renderBoard();
+}
+
 function renderBoard(): void {
   // Column placement is date-derived (or manually overridden) — resolve it
   // before reading card.column anywhere below (badge counts, DOM placement).
@@ -1406,7 +1427,7 @@ function renderBoard(): void {
   // so the roster resolving triggers a real chrome rebuild too (the
   // auto-assign-checklist dropdown's own options read it).
   if (!cachedUserRoster) {
-    whenUserRosterLoads('board', function () { if (isPanelActive('board')) renderBoard(); });
+    whenUserRosterLoads('board', redrawBoardWithNames);
   }
 }
 
