@@ -50,6 +50,7 @@ import { renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPan
 import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove, openManageColumnChecklist } from './checklist';
 import { buildHomeStageSummary, buildHomeStalledRows, computeColumnStalledFloors, renderHomeDashboard } from './home';
 import { displayNameForUsername, whenUserRosterLoads } from '../app/user-roster';
+import { sendTidied } from '../sync/server-copy';
 import { renderBoardCardsInto, type BoardCardProps, type CardMetaLine, type CardDueBadge, type CardStalledBadge, type CardChecklistBadge } from './board-card';
 import { renderBoardColumnsChromeInto, type BoardColumnChromeProps, type SelectOption, type ColorSwatch, type AddColumnFormProps } from './board-column-chrome';
 import { applyPermissionGating, saveJobs, saveBoardColumns, saveWorkflowItems, saveBoardCards } from '../app/project';
@@ -988,8 +989,10 @@ function deleteCardFromModal(): void {
   if (card) logActivity('deleted card "' + card.title + '"');
   const cardId = editingCardId;
   boardCards = boardCards.filter((c) => c.id !== editingCardId);
-  saveBoardCards();
   deleteCardFromShared(activeProjectId, cardId);
+  saveBoardCards();
+  // The job gets a fresh card in its place.
+  if (activeProjectId && card && card.jobId) sendTidied(activeProjectId, new Set([String(card.jobId)]));
   renderBoard();
   closeCardModal();
   showToast('Card deleted', 'info');

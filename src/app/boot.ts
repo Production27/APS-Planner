@@ -9,7 +9,7 @@ import { maybeShowTutorialPrompt } from './onboarding';
 import { getSessionToken } from '../auth/login';
 import { decodeSessionTokenPayload } from '../auth/session';
 import { applyIdentityFromTokenPayload } from '../auth/permissions';
-import { pruneStrayEmptyProjects, initOutbox } from '../sync/outbound';
+import { initOutbox } from '../sync/outbound';
 import { confirmLoadedProjects } from '../sync/server-copy';
 import { isBusyEditing, setupRoomSync } from '../sync/connection';
 import { refreshActiveProjectFromShared, afterChanges } from '../sync/inbound';
@@ -75,19 +75,14 @@ export function init(savedText?: string | null): void {
   if (freshLocalSeed) showFreshLoadOverlay();
   loadLinkEnabledPref();
   loadDarkModePref();
-  loadActiveProjectData();
   // From here on, anything that differs from what was loaded is a change
-  // that has to be sent.
+  // that has to be sent, except what the app tidies up by itself.
   confirmLoadedProjects();
+  loadActiveProjectData();
   // Changes an earlier visit couldn't send.
   initOutbox(function (ids) { if (activeProjectId && ids.indexOf(activeProjectId) !== -1) afterChanges(activeProjectId, true); });
-  // Catches a stray empty "Untitled Project" already sitting in this
-  // browser's own local data (from before a fresh snapshot even arrives) —
-  // see pruneStrayEmptyProjects(). Safe to call this early: messages queue
-  // until the socket actually connects.
-  pruneStrayEmptyProjects();
-  // Same: a job delete held back for Undo by a page that was killed
-  // mid-window (see src/app/undo.ts).
+  // A job delete held back for Undo by a page that was killed mid-window
+  // (see src/app/undo.ts). Messages wait until the socket connects.
   finishLeftoverJobDeletes();
   buildColorPresets();
   renderAll();

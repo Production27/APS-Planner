@@ -1,7 +1,7 @@
 // Telling someone, in plain words, that a change of theirs didn't go in:
 // someone else had already saved the same thing, deleted the job, or this
 // account isn't allowed to change it.
-import { differences } from './merge';
+import { differences, ORDER } from './merge';
 import type { Lost, MergeKind } from './merge';
 import { formatDate } from '../utils/date';
 
@@ -49,7 +49,8 @@ function label(kind: MergeKind, item: any, l: Lost): string | null {
   if (WORKED_OUT.has(last)) return null;
   if (kind === 'boardCards' && path.length === 1 && (last === 'title' || last === 'color' || last === 'jobId' || last === 'phaseId')) return null;
   const inTask = path.indexOf('tasks') !== -1;
-  if (inTask && (last === 'name' || last === 'color')) return null;
+  if (inTask && (last === 'name' || last === 'color' || last === ORDER)) return null;
+  if (last === ORDER) return path.length > 1 && LABELS[path[path.length - 2]] ? 'order of the ' + LABELS[path[path.length - 2]] : 'order';
   if (path[0] === 'customFields' && path.length > 1) {
     const def = CUSTOM_FIELD_DEFS.find(function (d) { return d.key === path[1]; });
     return def ? def.label : 'details';

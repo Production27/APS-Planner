@@ -13,7 +13,7 @@ import { sendPresenceUpdate } from './presence';
 import { setStoredSessionToken } from '../auth/session';
 import { reauthenticateOnce, buildRoomWsUrl, getSessionToken } from '../auth/login';
 import { connectionLost, isReady, isRetrying, oldestUnanswered, keepUnsent } from './outbound';
-import { unsentChangeCount, pageOwner, signedInUser } from './outbox';
+import { unsentChangeCount, keptOnDevice, pageOwner, signedInUser } from './outbox';
 import ReconnectingWebSocket from 'reconnecting-websocket';
 
 // Ambient globals this file shares verbatim with other src/ files
@@ -64,11 +64,13 @@ function pendingChangesText(): string {
 function renderSyncIndicator(): void {
   if (!syncDotEl || !syncLabelEl || !syncDetailEl) return;
   let label: string;
-  if (syncState === 'ok') label = 'Live';
+  const notKept = syncState !== 'ok' && !keptOnDevice() && unsentChangeCount() > 0;
+  if (notKept) label = (syncOffline ? 'Offline: ' : '') + 'changes not kept on this device';
+  else if (syncState === 'ok') label = 'Live';
   else if (syncState === 'connecting') label = syncTooltip || 'Connecting…';
   else if (syncOffline) label = pendingChangesText() ? 'Offline: ' + pendingChangesText() : 'Offline';
   else label = 'Not saved';
-  const detail = syncTooltip || (syncState === 'ok' ? 'Connected. Changes save as you make them.' : '');
+  const detail = notKept ? 'This device has no room left, so your last changes are only in this page. Keep it open until they are saved.' : syncTooltip ||(syncState === 'ok' ? 'Connected. Changes save as you make them.' : '');
   syncDotEl.dataset.state = syncState;
   syncDotEl.title = syncState === 'ok' ? 'Live' : detail;
   syncLabelEl.textContent = label;
@@ -160,6 +162,7 @@ let startingOver = false;
 function handleRoomOpen(): void {
   socketOpenedSinceLastClose = true;
   refusedConnects = 0;
+  gotAnything = false;
   // Someone else signed in on this page. What's here was made by the person
   // before: keep it for them and start clean.
   if (pageOwner() && signedInUser() !== pageOwner()) {
@@ -173,8 +176,9 @@ function handleRoomOpen(): void {
   // Nothing is sent yet: first the server's snapshot is merged in, see
   // handleRoomMessage() in inbound.ts.
 }
-// The snapshot has been merged in.
-export function connectionCaughtUp(): void {
+// The snapshot has been merged in. `sync`: what the server said it speaks.
+export function connectionCaughtUp(sync: number): void {
+  if (sync >= 3) answersPings = true;
   cancelOfflineEscalation();
   syncOffline = false;
   refreshSyncIndicator();
@@ -183,11 +187,14 @@ export function connectionCaughtUp(): void {
 // ---- Is the connection really there? ----
 // After sleep or a network change a socket can look open for minutes while
 // nothing gets through. The server answers "ping" with "pong" by itself;
-// if nothing at all is heard back in time, connect again.
+// if nothing at all is heard back in time, connect again. (A server from
+// before sync version 3 may not answer; one that hasn't sent anything at all
+// on this connection isn't there either.)
 const PING_EVERY_MS = 25000;
 const PONG_WITHIN_MS = 6000;
 let lastHeard = 0;
 let answersPings = false;
+let gotAnything = false;   // on this connection
 let pongTimer: ReturnType<typeof setTimeout> | null = null;
 let lastTick = Date.now();
 
@@ -200,7 +207,7 @@ export function checkConnection(): void {
   try { roomSocket.send('ping'); } catch (e) { /* the timer below deals with it */ }
   pongTimer = setTimeout(function () {
     pongTimer = null;
-    if (answersPings && roomSocket && roomSocket.reconnect) roomSocket.reconnect();
+    if ((answersPings || !gotAnything) && roomSocket && roomSocket.reconnect) roomSocket.reconnect();
   }, PONG_WITHIN_MS);
 }
 function watchConnection(): void {
@@ -274,6 +281,7 @@ function handleRoomSocketError(err: unknown): void {
 function handleRoomSocketMessageEvent(event: { data: string }): void {
   if (startingOver) return;
   heardFromServer();
+  gotAnything = true;
   if (event.data === 'pong') { answersPings = true; return; }
   try {
     handleRoomMessage(JSON.parse(event.data));

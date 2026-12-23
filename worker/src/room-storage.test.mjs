@@ -142,8 +142,10 @@ test('project added and removed', async () => {
   const added = applyMessage(state, { type: 'upsertJob', projectId: 'p-new', job: { id: 'x1', updatedAt: 1 } }, admin);
   await writeRoomChange(fake.storage, added.state, computeRoomDelta(state, added.state));
   assert.ok((await readItemizedRoom(fake.storage)).projects['p-new'].jobs.x1);
-  const removed = applyMessage(added.state, { type: 'removeProject', projectId: 'project-fixed-b' }, admin);
-  await writeRoomChange(fake.storage, removed.state, computeRoomDelta(added.state, removed.state));
+  const empty = { ...added.state, projects: { ...added.state.projects, 'project-fixed-b': { ...added.state.projects['project-fixed-b'], jobs: {}, boardCards: {}, calendarEvents: {} } } };
+  await writeRoomChange(fake.storage, empty, computeRoomDelta(added.state, empty));
+  const removed = applyMessage(empty, { type: 'removeProject', projectId: 'project-fixed-b' }, admin);
+  await writeRoomChange(fake.storage, removed.state, computeRoomDelta(empty, removed.state));
   const back = await readItemizedRoom(fake.storage);
   assert.equal(back.projects['project-fixed-b'], undefined);
   assert.equal([...fake._store.keys()].filter((k) => k.startsWith('p|project-fixed-b|')).length, 0);

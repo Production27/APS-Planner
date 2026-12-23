@@ -13,6 +13,7 @@ import { renderQrInto, renderRecoveryCodesInto, formatSecret } from './two-step-
 import { showToast } from '../utils/ui';
 import { loadedAfterWipe } from '../app/local-store';
 import { API_BASE_URL } from '../core/constants';
+import { SYNC_VERSION } from '../../worker/src/sync-wire';
 
 let loginFormSubmit: (() => void) | null = null;
 
@@ -441,6 +442,9 @@ export async function buildRoomWsUrl(): Promise<string> {
   // An older server ignores this and keeps sending snapshots, which are
   // still handled, so client and worker can be deployed in either order.
   httpUrl.searchParams.set('proto', '2');
+  // And how it saves (worker/src/sync-wire.ts): once REFUSE_OLD_APPS is on,
+  // the server only lets apps make changes that say this.
+  httpUrl.searchParams.set('sync', String(SYNC_VERSION));
   if (loadedAfterWipe) httpUrl.searchParams.set('wiped', String(loadedAfterWipe));
   return httpUrl.toString();
 }

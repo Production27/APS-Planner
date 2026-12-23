@@ -9,7 +9,8 @@ async function setup(page, { clock } = {}) {
   const sent = [];
   await page.routeWebSocket(/\/room\?/, (ws) => {
     ws.send(JSON.stringify({ type: 'snapshot', projects: {} }));
-    ws.onMessage((raw) => { try { sent.push(JSON.parse(raw)); } catch (e) {} });
+    // Every message is answered: a delete waits for the save before it.
+    ws.onMessage((raw) => { try { const m = JSON.parse(raw); sent.push(m); if (m.msgId) ws.send(JSON.stringify({ type: 'ack', msgId: m.msgId })); } catch (e) {} });
   });
   if (clock) await page.clock.install();
   await page.goto(APP_URL);

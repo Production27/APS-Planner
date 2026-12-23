@@ -18,7 +18,7 @@ function room() {
   p1.boardCards = { c1: { id: 'c1', jobId: 'j1', column: 'bid', updatedAt: 1 } };
   const p2 = blankProject('Two');
   p2.jobs = { k1: { id: 'k1', name: 'Other', updatedAt: 1 } };
-  return { projects: { p1, p2 } };
+  return { projects: { p1, p2, p3: blankProject('Empty') } };
 }
 
 // Every handler must leave the previous state exactly as it was —
@@ -33,7 +33,7 @@ const writes = [
   { type: 'logActivity', projectId: 'p1', what: 'did a thing' },
   { type: 'setBoardColumns', projectId: 'p1', baseFieldRevision: 0, value: [{ id: 'bid', label: 'Bid' }] },
   { type: 'renameProject', projectId: 'p1', name: 'One+' },
-  { type: 'removeProject', projectId: 'p2' },
+  { type: 'removeProject', projectId: 'p3' },
 ];
 for (const msg of writes) {
   test('copy-on-write: ' + msg.type + ' leaves the previous state untouched', () => {
@@ -82,10 +82,10 @@ test('delta: whole-field writes and activity entries carry just those fields', (
 
 test('delta: project added / removed', () => {
   const prev = room();
-  const added = applyMessage(prev, { type: 'renameProject', projectId: 'p3', name: 'Three' }, admin);
-  assert.equal(computeRoomDelta(prev, added.state).projects.p3.replace.name, 'Three');
-  const removed = applyMessage(prev, { type: 'removeProject', projectId: 'p2' }, admin);
-  assert.deepEqual(computeRoomDelta(prev, removed.state).projects.p2, { projectRemoved: true });
+  const added = applyMessage(prev, { type: 'renameProject', projectId: 'p4', name: 'Three' }, admin);
+  assert.equal(computeRoomDelta(prev, added.state).projects.p4.replace.name, 'Three');
+  const removed = applyMessage(prev, { type: 'removeProject', projectId: 'p3' }, admin);
+  assert.deepEqual(computeRoomDelta(prev, removed.state).projects.p3, { projectRemoved: true });
 });
 
 test('delta: nothing changed → null; an identical re-send is not a change at all', () => {

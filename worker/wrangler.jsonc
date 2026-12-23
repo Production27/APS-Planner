@@ -17,6 +17,12 @@
   // `keep_vars: true` first — wrangler treats this file as the source of
   // truth and will delete any dashboard-set vars not listed here.
   "keep_vars": true,
+  "vars": {
+    // "on": pages still running the app from before sync version 3 can no
+    // longer save (src/room-do.ts, refusesOldApps()). Turn it on, and deploy
+    // the Worker again, only after the new app is out: server, app, then this.
+    "REFUSE_OLD_APPS": "off"
+  },
 
   "durable_objects": {
     "bindings": [

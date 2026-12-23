@@ -10,7 +10,7 @@
 // A record belongs to the person who made the changes and is only picked
 // up while that same person is signed in; anyone else leaves it alone.
 import { merge3, clone, sameItem, same, settleUnanswered } from './merge';
-import { serverCopy, unsavedItems, unsavedFields, fieldValue, setFieldValue, itemKey, startCreating } from './server-copy';
+import { serverCopy, unconfirmedItems, unsavedFields, fieldValue, setFieldValue, itemKey, startCreating } from './server-copy';
 import { tellLost, tellSetAside } from './notices';
 import { getStoredSessionToken, getStoredUsername, decodeSessionTokenPayload } from '../auth/session';
 import { PROJECTS_KEY } from '../app/project';
@@ -41,6 +41,7 @@ let waiting: { items: UnsentItem[]; fields: UnsentField[] } = { items: [], field
 // one are not sent: they would quietly undo part of it.
 const RESTORE_KEY = 'aps-planner:restore';
 let knownRestore: number | null = null;
+export function restoreNumber(): number | undefined { return knownRestore === null ? undefined : knownRestore; }
 // True if a backup was restored since the last snapshot this page had.
 export function isNewRestore(restore: unknown): boolean {
   if (typeof restore !== 'number') return false;
@@ -62,6 +63,13 @@ let unsentCount = 0;
 export function unsentChangeCount(): number { return unsentCount; }
 export function pageOwner(): string { return owner; }
 
+// False while this device has no room for the waiting changes: then they are
+// only in this page, and the status pill says so.
+let kept = true;
+export function keptOnDevice(): boolean { return kept; }
+// Records picked up here that aren't stored under this tab yet.
+const pickedUp = new Set<string>();
+
 // `ops`: queued messages that aren't item or field saves (deletes and
 // activity lines).
 export function saveUnsent(ops: Record<string, unknown>[], canSend: boolean): void {
@@ -71,7 +79,7 @@ export function saveUnsent(ops: Record<string, unknown>[], canSend: boolean): vo
     Object.keys(projects).forEach(function (p) {
       const copy = serverCopy(p);
       if (copy.creating) box.creating.push(p);
-      unsavedItems(p).forEach(function (u) {
+      unconfirmedItems(p).forEach(function (u) {
         box.items.push({ p: p, k: u.kind, mine: u.item, base: copy.items[u.kind].get(String(u.item.id)) || null, sent: copy.unanswered.get(itemKey(u.kind, u.item.id)) });
       });
       unsavedFields(p).forEach(function (f) {
@@ -84,19 +92,22 @@ export function saveUnsent(ops: Record<string, unknown>[], canSend: boolean): vo
   box.items.forEach(function (i) { changed.add(i.p + (i.k === 'boardCards' && i.mine.jobId ? 'jobs' + i.mine.jobId : i.k + i.mine.id)); });
   box.fields.forEach(function (f) { changed.add(f.p + f.f); });
   unsentCount = changed.size + ops.filter(function (m) { return m.type === 'deleteFromMap' && m.mapKey !== 'boardCards'; }).length;
-  write(PREFIX + tabId, box.items.length || box.fields.length || ops.length || box.creating.length ? JSON.stringify(box) : null);
+  kept = write(PREFIX + tabId, box.items.length || box.fields.length || ops.length || box.creating.length ? JSON.stringify(box) : null);
+  if (kept) { pickedUp.forEach(function (key) { write(key, null); }); pickedUp.clear(); }
 }
 
-function write(key: string, text: string | null): void {
+// Says whether it worked. If not, what was stored before is still there.
+function write(key: string, text: string | null): boolean {
   try {
-    if (text === null) { localStorage.removeItem(key); return; }
+    if (text === null) { localStorage.removeItem(key); return true; }
     try { localStorage.setItem(key, text); } catch (e) {
       // Full: the copy of all projects kept there is the big one, and it can
       // be loaded again from IndexedDB or the server. These changes can't.
       localStorage.removeItem(PROJECTS_KEY);
       localStorage.setItem(key, text);
     }
-  } catch (e) { console.error('Unsent changes could not be kept on this device', e); }
+    return true;
+  } catch (e) { console.error('Unsent changes could not be kept on this device', e); return false; }
 }
 
 // ---- Picking up what an earlier or closed tab left behind ----
@@ -186,8 +197,9 @@ function adoptRecord(key: string, isConnected: () => boolean, done: (a: Adopted)
     adopted.projectIds = [...touched];
     adopted.ops = box.ops || [];
   }
-  done(adopted);            // saves them under this tab first
-  write(key, null);
+  // `done` stores them under this tab, and only then the old record goes.
+  pickedUp.add(key);
+  done(adopted);
 }
 
 // Runs once at startup, after the projects are loaded. `done` is called for

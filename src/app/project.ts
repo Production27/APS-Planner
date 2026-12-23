@@ -22,7 +22,7 @@ import { renderGantt } from '../views/gantt';
 import { renderCalendar, closeCalendarEventModal, ensureCalendarEventIds } from '../views/calendar';
 import { renderBoard, closeCardModal } from '../views/board';
 import { renderJobList, updateJobCount } from '../views/job-list';
-import { renderMyChecklist } from '../views/checklist';
+import { renderMyChecklist, ensureCardChecklists } from '../views/checklist';
 import { renderHomeDashboard } from '../views/home';
 import { renderJobChatIfShown } from '../views/job-chat';
 import { cancelEdit, editJob } from '../views/job-form';
@@ -30,6 +30,7 @@ import { applyThemeColor, applyProjectBgVisual, getSavedThemeColor, normalizeThe
 import { ensureCardIds, ensureJobTasksMatchColumns, ensureJobHasCards, migrateOrphanedCards, ensureJobAndTaskIds, syncCardColumns } from '../core/jobs';
 import { renderActivityLogSidebar } from './activity-log';
 import { DEFAULT_JOBS } from './seed-data';
+import { tidy } from '../sync/tidy';
 import { renderReportsIfActive } from '../views/reports';
 import { readIdbProjects, writeIdbProjects, mayKeepLocally } from './local-store';
 import { commitPendingUndo } from './undo';
@@ -449,9 +450,13 @@ export function loadActiveProjectData(): void {
   }
   if (!p.boardColumns) p.boardColumns = JSON.parse(JSON.stringify(DEFAULT_BOARD_COLUMNS));
   showLiveArrays();
-  ensureJobAndTaskIds(jobs);
-  ensureCardIds(boardCards);
-  ensureCalendarEventIds(calendarEvents);
+  tidy(p.id, function () {
+    ensureJobAndTaskIds(jobs);
+    numberJobs();
+    ensureCardIds(boardCards);
+    boardCards.forEach(ensureCardChecklists);
+    ensureCalendarEventIds(calendarEvents);
+  });
   if (p.header.bgPhoto) localStorage.setItem('gantt_header_bg_photo_v1', p.header.bgPhoto);
   else localStorage.removeItem('gantt_header_bg_photo_v1');
   if (p.header.boardBgPhoto) localStorage.setItem('gantt_board_bg_photo_v1', p.header.boardBgPhoto);
@@ -460,14 +465,9 @@ export function loadActiveProjectData(): void {
   applyProjectBgVisual();
 
   // Section 6: link/adopt any cards that predate the jobId field, before
-  // the schema-lock pass normalizes tasks and cards for every job below.
-  migrateOrphanedCards();
-
-  // Section 1: Schema Lock — normalize tasks and cards on load
-  jobs.forEach(function (job) {
-    ensureJobTasksMatchColumns(job);
-    ensureJobHasCards(job);
-  });
+  // the schema-lock pass (in saveActiveProject()) normalizes tasks and cards
+  // for every job.
+  tidy(p.id, migrateOrphanedCards);
   saveActiveProject();
 }
 
@@ -476,9 +476,11 @@ export function saveActiveProject(): void {
   if (!p) return;
 
   // Section 1: maintain schema invariant before saving
-  jobs.forEach(function (job) {
-    ensureJobTasksMatchColumns(job);
-    ensureJobHasCards(job);
+  tidy(p.id, function () {
+    jobs.forEach(function (job) {
+      ensureJobTasksMatchColumns(job);
+      ensureJobHasCards(job);
+    });
   });
 
   p.jobs = jobs;
@@ -662,10 +664,15 @@ export function applyPermissionGating(): void {
   }
 }
 
+function numberJobs(): void {
+  if (jobs.some(function (job, i) { return i > 0 && !((job.order as number) > (jobs[i - 1].order as number)); })) jobs.forEach(function (job, i) { job.order = i; });
+}
 // Override old save functions to use project layer
 export function saveJobs(): void {
   ensureJobAndTaskIds(jobs);
-  jobs.forEach(function (job, i) { job.order = i; });
+  // Numbered again only if the order changed: taking one job out must not
+  // count as a change to every job after it.
+  numberJobs();
   saveActiveProject();
   queueSharedSync();
 }

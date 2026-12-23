@@ -33,8 +33,10 @@ async function loadRoomClass() {
 
 class TestRoom {
   // olderServer: answers the way the server did before sync version 3.
-  constructor({ olderServer = false } = {}) {
+  // refuseOldApps: the worker setting REFUSE_OLD_APPS.
+  constructor({ olderServer = false, refuseOldApps = false } = {}) {
     this.olderServer = olderServer;
+    this.env = { REFUSE_OLD_APPS: refuseOldApps ? 'on' : 'off' };
     this.sockets = [];
     this.clients = [];
     this.storageFails = false;
@@ -49,7 +51,7 @@ class TestRoom {
     const opts = {};
     Object.defineProperty(opts, 'putFails', { get: () => this.storageFails });
     this.fake = makeFakeStorage(opts);
-    this.newRoom = () => new Room({ storage: this.fake.storage, getWebSockets: () => this.sockets, waitUntil() {}, setWebSocketAutoResponse() {} }, {});
+    this.newRoom = () => new Room({ storage: this.fake.storage, getWebSockets: () => this.sockets, waitUntil() {}, setWebSocketAutoResponse() {} }, this.env);
     this.room = this.newRoom();
   }
   // The server restarts: memory gone, storage and connections kept.
@@ -88,8 +90,8 @@ class TestRoom {
   async send(msg, { username = 'server-side', role = 'admin' } = {}) {
     const answers = [];
     await this.run(() => this.room.webSocketMessage({
-      deserializeAttachment: () => ({ username, displayName: username, role, assignedProjectId: null, connId: 'x', proto: 2 }),
-      serializeAttachment() {}, send: (t) => answers.push(JSON.parse(t)),
+      deserializeAttachment: () => ({ username, displayName: username, role, assignedProjectId: null, connId: 'x', proto: 2, restore: (this.room.roomState && this.room.roomState.restoredAt) || 0 }),
+      serializeAttachment() {}, close() {}, send: (t) => answers.push(JSON.parse(t)),
     }, JSON.stringify(msg)));
     return answers;
   }
@@ -139,6 +141,8 @@ class TestClient {
   connect(ws) {
     if (!this.online) { ws.close({ code: 1001 }).catch(() => {}); return; }
     const client = this, room = this.room;
+    const asked = new URL(ws.url()).searchParams, sync = this.oldApp ? 0 : Number(asked.get('sync')) || 0;
+    if (room.room.isRefusedApp && room.room.isRefusedApp(this.role, sync)) { this.refused = (this.refused || 0) + 1; ws.close({ code: 1001 }).catch(() => {}); return; }
     let attachment = null;
     const server = {
       open: true,
@@ -166,7 +170,7 @@ class TestClient {
     ws.onClose(() => this.disconnect(server));
     room.run(async () => {
       room.sockets.push(server);
-      const who = { username: this.username, displayName: this.username, role: this.role, assignedProjectId: this.assignedProjectId, connId: 'c' + (++connections), proto: 2, wiped: Number(new URL(ws.url()).searchParams.get('wiped')) || 0 };
+      const who = { username: this.username, displayName: this.username, role: this.role, assignedProjectId: this.assignedProjectId, connId: 'c' + (++connections), proto: 2, sync, wiped: Number(asked.get('wiped')) || 0 };
       if (room.room.welcome) await room.room.welcome(server, who);
       else { server.serializeAttachment(who); server.send(JSON.stringify({ type: 'snapshot', projects: (await room.room.loadRoomState()).projects })); }
     });
@@ -252,7 +256,7 @@ async function seededRoom(opts) {
   await room.start();
   const seed = seedMessage();
   await room.send(seed.batch);
-  await room.send({ type: 'setBoardColumns', projectId: PROJECT, msgId: 'seed-2', value: seed.columns, baseFieldRevision: 0 });
+  await room.send({ type: 'setBoardColumns', projectId: PROJECT, msgId: 'seed-2', value: seed.columns, baseFieldRevision: 0, exact: true });
   return room;
 }
 

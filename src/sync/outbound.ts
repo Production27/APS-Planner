@@ -8,11 +8,14 @@
 //     still different afterwards, so it goes out again by itself.
 //   - Board columns, field options, workflow items, header: when the user
 //     changed them, one at a time per field, with their revision.
-//   - Deletes and activity lines ("ops"): queued until answered, with an id
-//     the server remembers, so sending one twice does nothing.
+//   - Deletes and activity lines ("ops"): queued until answered. A delete
+//     names the version of what it deletes; if someone changed that since, the
+//     server keeps it and the person is told. An activity line has an id the
+//     server remembers, so sending one twice does nothing.
 // Nothing is sent before the snapshot that follows each (re)connect has been
 // merged in, so what goes out is always based on what the server has now.
-// Everything unconfirmed is also kept on this device (src/sync/outbox.ts).
+// Everything unconfirmed is also kept on this device, from before it is sent
+// (src/sync/outbox.ts).
 //
 // Wire contract: worker/src/sync-wire.ts. Receiving: src/sync/inbound.ts.
 import { setSyncIndicator, refreshSyncIndicator } from './connection';
@@ -21,11 +24,13 @@ import { renderActivityLogSidebar } from '../app/activity-log';
 import { hasMinTier } from '../auth/permissions';
 import { alignActiveProject } from '../app/project';
 import { clone, same, patchInPlace } from './merge';
-import { serverCopy, unsavedItems, unsavedFields, copyVersion, fieldValue, setFieldValue, startCreating, itemKey } from './server-copy';
-import { openOutbox, saveUnsent, setAsideWaiting } from './outbox';
+import { serverCopy, unsavedItems, unsavedFields, copyVersion, fieldValue, setFieldValue, startCreating, itemKey, sendTidied } from './server-copy';
+import { openOutbox, saveUnsent, setAsideWaiting, restoreNumber } from './outbox';
 import { tellSetAside } from './notices';
 import { genId } from '../utils/id';
-import type { SyncKind, FieldName, SaveItemsMessage, SetFieldMessage } from '../../worker/src/sync-wire';
+import { syncCardColumns } from '../core/jobs';
+import { advancePendingDelete } from '../app/undo';
+import type { SyncKind, FieldName, SaveItemsMessage, SetFieldMessage, DeletedWith } from '../../worker/src/sync-wire';
 
 // Ambient globals this file shares verbatim with other src/ files
 // (roomSocket, activeProjectId, projects, saveProjects(),
@@ -68,7 +73,7 @@ export function isReady(): boolean { return ready; }
 // tidying up (a missing card, a derived stage) just stays local.
 function canSend(): boolean { return hasMinTier('commenter'); }
 
-function newMsgId(): string { return 'm-' + genId() + genId(); }
+function newMsgId(): string { return 'm-' + genId(); }
 
 // ---- The save debounce ----
 
@@ -82,7 +87,10 @@ function queueSharedSync(projectId?: string): void {
   if (id) queuedProjects.add(id);
   clearTimeout(syncPushTimer as ReturnType<typeof setTimeout>);
   syncPushTimer = setTimeout(flushPendingRoomPush, 300);
+  // On this device at once, not when it is sent: a crash takes no edit along.
+  if (keepTimer === null) keepTimer = setTimeout(keepUnsent, 0);
 }
+let keepTimer: ReturnType<typeof setTimeout> | null = null;
 function flushPendingRoomPush(): void {
   clearTimeout(syncPushTimer as ReturnType<typeof setTimeout>);
   syncPushTimer = null;
@@ -94,6 +102,8 @@ function flushPendingRoomPush(): void {
 
 // Writes what's unconfirmed to this device and updates the indicator.
 function keepUnsent(): void {
+  if (keepTimer !== null) { clearTimeout(keepTimer); keepTimer = null; }
+  alignActiveProject();
   const ops: Record<string, unknown>[] = [];
   pendingWrites.forEach(function (entry, id) { if (!sentBatches.has(id) && !sentFields.has(id)) ops.push(entry.msg); });
   saveUnsent(ops, canSend());
@@ -110,7 +120,6 @@ function flushPendingSync(): void {
   flushPendingRoomPush();
   // The changes themselves first: if storage is nearly full they matter
   // more than the copy of everything else.
-  alignActiveProject();
   keepUnsent();
   // Last, after the flushes above have saved any in-progress edit.
   flushProjectsToLocalCache({ closing: true });
@@ -147,11 +156,82 @@ function sendRoomMessage(msg: Record<string, unknown>): string {
 }
 export function sendWaitingOps(): void {
   if (!ready) return;
-  pendingWrites.forEach(function (entry) {
+  [...pendingWrites].forEach(function ([msgId, entry]) {
     if (entry.sentAt) return;
+    const projectId = entry.msg.projectId as string;
     // A project being created comes first; the server answers in order.
-    if (serverCopy(entry.msg.projectId as string).creating && !isBatchOut(entry.msg.projectId as string)) return;
+    if (serverCopy(projectId).creating && !isBatchOut(projectId)) return;
+    if (isDelete(entry.msg)) {
+      const next = entry.msg.type === 'recordTombstone' && entry.msg.jobId ? readyPhaseDelete(entry.msg) : isOnItsWay(entry.msg) ? 'wait' : 'send';
+      if (next === 'drop') pendingWrites.delete(msgId);
+      if (next !== 'send') return;
+      if (!serverHasVersions()) forOlderServer(entry.msg);
+    }
     transmit(entry);
+  });
+}
+function isDelete(msg: Record<string, unknown>): boolean { return msg.type === 'deleteFromMap' || msg.type === 'recordTombstone'; }
+export function deletes(msg: Record<string, unknown>): DeletedWith[] { return (msg.also as DeletedWith[]) || []; }
+// A save of the same item is still unanswered: the delete has to name the
+// version that comes out of it.
+function isOnItsWay(msg: Record<string, unknown>): boolean {
+  const keys = deletes(msg).map(function (a) { return itemKey(a.kind, a.id); }).concat(itemKey(msg.mapKey as SyncKind, msg.id as string));
+  return [...sentBatches.values()].some(function (b) { return b.projectId === msg.projectId && b.items.some(function (it) { return keys.indexOf(itemKey(it.kind, it.id)) !== -1; }); });
+}
+// This browser's own save of the item went in: what was deleted here is that
+// version, not the one before it.
+export function ownSaveArrived(projectId: string, kind: SyncKind, id: string, version: number): void {
+  pendingWrites.forEach(function (entry) {
+    const m = entry.msg;
+    if (m.projectId !== projectId || entry.sentAt > 0 || m.type !== 'deleteFromMap') return;
+    if (m.mapKey === kind && String(m.id) === id) m.base = version;
+    deletes(m).forEach(function (a) { if (a.kind === kind && a.id === id) a.base = version; });
+  });
+  advancePendingDelete(projectId, kind, id, version);
+}
+// The delete of a phase goes out once the job is saved without it. If the
+// phase is back by then (someone changed it meanwhile), there is no delete.
+function readyPhaseDelete(msg: Record<string, unknown>): 'send' | 'wait' | 'drop' {
+  const projectId = msg.projectId as string, jobId = String(msg.jobId), phaseId = String(msg.id);
+  const proj = projects[projectId], copy = serverCopy(projectId);
+  if (!proj) return 'drop';
+  if (isBatchOut(projectId)) return 'wait';
+  const job = (proj.jobs || []).find(function (j: any) { return j && String(j.id) === jobId; });
+  if (!job) return 'drop';           // deleted since, its cards with it
+  const cards = deletes(msg);
+  if ((job.phases || []).some(function (p: any) { return p && String(p.id) === phaseId; })) {
+    [phaseId].concat(cards.map(function (c) { return c.id; })).forEach(function (id) { if (proj.deletedIds) delete proj.deletedIds[id]; });
+    cards.forEach(function (c) {
+      const card = copy.items.boardCards.get(c.id);
+      if (card && !proj.boardCards!.some(function (x: any) { return x && String(x.id) === c.id; })) proj.boardCards!.push(clone(card));
+    });
+    return 'drop';
+  }
+  if (unsavedItems(projectId).some(function (u) { return u.kind === 'jobs' ? u.item.id === job.id : u.kind === 'boardCards' && u.item.jobId === job.id; })) return 'wait';
+  msg.base = copyVersion(projectId, 'jobs', jobId);
+  msg.restore = restoreNumber();
+  msg.also = cardsOfPhase(projectId, jobId, phaseId)
+    .concat(cards.filter(function (c) { return copy.items.boardCards.has(c.id); }).map(function (c) { return { kind: c.kind, id: c.id, base: copyVersion(projectId, c.kind, c.id) }; }))
+    .filter(function (c, i, all) { return all.findIndex(function (x) { return x.id === c.id; }) === i; });
+  return 'send';
+}
+// The server's cards of a phase that aren't in use here any more.
+function cardsOfPhase(projectId: string, jobId: string, phaseId: string): DeletedWith[] {
+  const here = new Set((projects[projectId].boardCards || []).map(function (c: any) { return c && String(c.id); }));
+  const out: DeletedWith[] = [];
+  serverCopy(projectId).items.boardCards.forEach(function (c, id) {
+    if (String(c.jobId) === jobId && String(c.phaseId) === phaseId && !here.has(id)) out.push({ kind: 'boardCards', id: id, base: c.updatedAt || 0 });
+  });
+  return out;
+}
+// A server from before sync version 3 deletes one item per message.
+function forOlderServer(msg: Record<string, unknown>): void {
+  const also = deletes(msg);
+  delete msg.also;
+  also.forEach(function (a) {
+    const one = { type: 'deleteFromMap', projectId: msg.projectId, mapKey: a.kind, id: a.id, base: a.base, msgId: newMsgId() };
+    pendingWrites.set(one.msgId, { msg: one, sentAt: 0 });
+    transmit(pendingWrites.get(one.msgId)!);
   });
 }
 function isBatchOut(projectId: string): boolean {
@@ -166,6 +246,7 @@ function transmit(entry: { msg: Record<string, unknown>; sentAt: number }): void
 function track(msg: Record<string, unknown>): void {
   const entry = { msg: msg, sentAt: 0 };
   pendingWrites.set(msg.msgId as string, entry);
+  keepUnsent();
   transmit(entry);
 }
 
@@ -181,6 +262,7 @@ function sendChanges(projectId: string): void {
   if (isBatchOut(projectId)) return;
   try {
     const create = serverCopy(projectId).creating;
+    bringAlong(projectId);
     const changed = unsavedItems(projectId);
     if (changed.length || create) sendBatch(projectId, changed, create);
     if (!create) sendFields(projectId);
@@ -188,6 +270,15 @@ function sendChanges(projectId: string): void {
     console.error(e);
     setSyncIndicator('problem', 'Save failed: ' + (e as Error).message);
   }
+}
+
+// A changed job takes its cards along: a missing one that was filled in here,
+// or a stage that follows from its new dates.
+function bringAlong(projectId: string): void {
+  const jobIds = new Set(unsavedItems(projectId).filter(function (u) { return u.kind === 'jobs'; }).map(function (u) { return String(u.item.id); }));
+  if (!jobIds.size || !hasMinTier('editor')) return;
+  if (projectId === activeProjectId) syncCardColumns();
+  sendTidied(projectId, jobIds);
 }
 
 function sendBatch(projectId: string, changed: { kind: SyncKind; item: any }[], create: boolean): void {
@@ -210,6 +301,7 @@ function sendBatch(projectId: string, changed: { kind: SyncKind; item: any }[], 
     msg.header = headerForWire(projects[projectId]);
   }
   sentBatches.set(msgId, { projectId: projectId, items: items, create: create });
+  items.forEach(function (it) { serverCopy(projectId).unanswered.set(itemKey(it.kind, it.id), it.content); });
   track(msg as unknown as Record<string, unknown>);
   if (create) sendWaitingOps();
 }
@@ -234,6 +326,7 @@ function sendFields(projectId: string): void {
       if (!serverHasVersions() && known.value && known.value.name !== proj.name) sendRoomMessage({ type: 'renameProject', projectId: projectId, name: proj.name });
     }
     sentFields.set(msgId, { projectId: projectId, field: field, value: value, wire: wire });
+    serverCopy(projectId).unanswered.set(field, value);
     track(msg as unknown as Record<string, unknown>);
   });
 }
@@ -265,12 +358,9 @@ export function connectionReady(sync: number): void {
 }
 export function connectionLost(): void {
   ready = false;
-  sentBatches.forEach(function (batch, msgId) {
-    const copy = serverCopy(batch.projectId);
-    batch.items.forEach(function (it) { copy.unanswered.set(itemKey(it.kind, it.id), it.content); });
-    pendingWrites.delete(msgId);
-  });
-  sentFields.forEach(function (f, msgId) { serverCopy(f.projectId).unanswered.set(f.field, f.value); pendingWrites.delete(msgId); });
+  // What they carried stays in `unanswered`: it may have arrived.
+  sentBatches.forEach(function (_batch, msgId) { pendingWrites.delete(msgId); });
+  sentFields.forEach(function (_f, msgId) { pendingWrites.delete(msgId); });
   sentBatches.clear();
   sentFields.clear();
   pendingWrites.forEach(function (entry) { entry.sentAt = 0; });
@@ -347,12 +437,21 @@ export function oldestUnanswered(): number | null {
   return oldest;
 }
 
+// Another try for a delete the server answered with something newer.
+export function sendAgain(op: Record<string, unknown>): void { pendingWrites.set(op.msgId as string, { msg: op, sentAt: 0 }); }
+
+// Is a save of this item or field still waiting for its answer?
+export function isUnanswered(projectId: string, kind: SyncKind | null, id: string): boolean {
+  if (!kind) return [...sentFields.values()].some(function (f) { return f.projectId === projectId && f.field === id; });
+  return [...sentBatches.values()].some(function (b) { return b.projectId === projectId && b.items.some(function (it) { return it.kind === kind && it.id === id; }); });
+}
+
 // Ids with a delete on its way to the server.
 export function pendingDeleteIds(projectId: string): string[] {
   const ids: string[] = [];
   pendingWrites.forEach(function (entry) {
     const m = entry.msg;
-    if (m.projectId === projectId && (m.type === 'deleteFromMap' || m.type === 'recordTombstone')) ids.push(String(m.id));
+    if (m.projectId === projectId && isDelete(m)) ids.push(String(m.id), ...deletes(m).map(function (a) { return a.id; }));
   });
   return ids;
 }
@@ -400,6 +499,11 @@ function createProjectOnServer(projectId: string): void {
 // `changed` is called with the projects whose data changed here.
 export function initOutbox(changed: (projectIds: string[]) => void): void {
   openOutbox(isReady, function (adopted) {
+    // Deletes with nothing to compare came from an older version of the app,
+    // before they carried what they deleted: they go by the copy here.
+    adopted.ops.forEach(function (op) {
+      if (isDelete(op) && op.base === undefined) op.base = op.type === 'deleteFromMap' ? copyVersion(op.projectId as string, op.mapKey as SyncKind, op.id as string) : null;
+    });
     adopted.ops.forEach(function (op) { if (!pendingWrites.has(op.msgId as string)) pendingWrites.set(op.msgId as string, { msg: op, sentAt: 0 }); });
     if (adopted.projectIds.length) changed(adopted.projectIds);
     keepUnsent();
@@ -408,52 +512,40 @@ export function initOutbox(changed: (projectIds: string[]) => void): void {
   });
 }
 
-// Removes a project's entry entirely — no UI calls this (project
-// deletion is still disabled app-wide), but it's a real, wired-up server
-// capability now, reachable from a browser console for exactly the kind
-// of one-off admin cleanup this was built for: e.g.
-// removeProjectFromShared('some-stray-project-id').
-function removeProjectFromShared(projectId: string): void {
-  sendRoomMessage({ type: 'removeProject', projectId: projectId });
-}
-
-// A rare sync race (see the comment above enforceFixedProjectSet()'s
-// call in src/app/boot.ts's init() — a stray empty "Untitled Project"
-// reached production once already) can leave a genuinely empty,
-// still-default-named "Untitled Project" sitting in the shared room.
-// This app is fixed to exactly two projects and has no user-facing way to delete one, so
-// instead of leaving it to keep syncing down to every client forever,
-// prune it automatically on every snapshot: remove it locally AND tell
-// the shared room to drop it too (removeProjectFromShared()) so it
-// doesn't just reappear on the next one. Deliberately narrow — only ever
-// touches a project that's BOTH named exactly the untouched default AND
-// has no real data on it, and never the one currently being viewed, so a
-// legitimately (if oddly) named or populated project is never at risk.
-function pruneStrayEmptyProjects(): void {
-  Object.keys(projects).forEach(function (id) {
-    const p = projects[id];
-    if (!p || p.name !== 'Untitled Project' || id === activeProjectId) return;
-    const isEmpty = (!p.jobs || !p.jobs.length) && (!p.boardCards || !p.boardCards.length) && (!p.calendarEvents || !p.calendarEvents.length);
-    if (!isEmpty) return;
-    console.warn('Pruning a stray empty "Untitled Project" (id ' + id + ')');
-    delete projects[id];
-    saveProjects();
-    if (hasMinTier('admin')) removeProjectFromShared(id);
-    updateProjectToggle();
-  });
-}
-
 // Explicit, targeted deletes for one job/card/calendar event — the only
 // things that actually remove a key from the shared data, called at the
 // exact moment the user deletes something. Also tombstones the id, since
 // a stale tab's later routine upsert could otherwise resurrect the very
 // thing just deleted here (see the comment above pushProjectToShared()).
+function tombstoneHere(projectId: string, ids: string[]): void {
+  const proj = projects[projectId];
+  if (!proj) return;
+  const add: Record<string, number> = {};
+  ids.forEach(function (id) { add[id] = Date.now(); });
+  proj.deletedIds = mergeTombstones(proj.deletedIds, add);
+}
+// `what`: the version that was deleted and everything that goes with it; for
+// a delete that waited (Undo), as they were when it was asked for.
+export function deleteItem(projectId: string, kind: SyncKind, id: string, what: { base: number | null; also: DeletedWith[]; restore?: number }): void {
+  tombstoneHere(projectId, [id].concat(what.also.map(function (a) { return a.id; })));
+  sendRoomMessage({ type: 'deleteFromMap', projectId: projectId, mapKey: kind, id: id, base: what.base, also: what.also, restore: what.restore });
+}
 function deleteFromSharedMap(projectId: string | null, mapKey: string, id: string | number): void {
-  const keyMap: Record<string, string> = { jobsMap: 'jobs', boardCardsMap: 'boardCards', calendarEventsMap: 'calendarEvents' };
-  sendRoomMessage({ type: 'deleteFromMap', projectId: projectId, mapKey: keyMap[mapKey] || mapKey, id: id });
-  if (projectId) serverCopy(projectId).items[(keyMap[mapKey] || mapKey) as SyncKind].delete(String(id));
-  const proj = projects[projectId as string];
-  if (proj) proj.deletedIds = mergeTombstones(proj.deletedIds, { [String(id)]: Date.now() });
+  if (!projectId) return;
+  const keyMap: Record<string, SyncKind> = { jobsMap: 'jobs', boardCardsMap: 'boardCards', calendarEventsMap: 'calendarEvents' };
+  const kind = keyMap[mapKey] || mapKey as SyncKind;
+  const copy = serverCopy(projectId), base = copyVersion(projectId, kind, String(id));
+  copy.localOnly.delete(itemKey(kind, String(id)));
+  // The server never had it.
+  if (base === null && !copy.unanswered.has(itemKey(kind, String(id)))) { tombstoneHere(projectId, [String(id)]); return; }
+  deleteItem(projectId, kind, String(id), { base: base, also: kind === 'jobs' ? jobCardsAsDeleted(projectId, String(id)) : [], restore: restoreNumber() });
+}
+// The versions of a job's cards, as this browser knows them now.
+export function jobCardsAsDeleted(projectId: string, jobId: string): DeletedWith[] {
+  const ids = new Set<string>(), copy = serverCopy(projectId);
+  copy.items.boardCards.forEach(function (c, id) { if (String(c.jobId) === jobId) ids.add(id); });
+  copy.unanswered.forEach(function (c, key) { if (c && key === itemKey('boardCards', String(c.id)) && String(c.jobId) === jobId) ids.add(String(c.id)); });
+  return [...ids].map(function (id) { return { kind: 'boardCards' as SyncKind, id: id, base: copyVersion(projectId, 'boardCards', id) }; });
 }
 function deleteJobFromShared(projectId: string, jobId: string | number): void { deleteFromSharedMap(projectId, 'jobsMap', jobId); }
 // Signatures below match the ambient declarations already made by
@@ -462,13 +554,15 @@ function deleteJobFromShared(projectId: string, jobId: string | number): void { 
 function deleteCardFromShared(projectId: string | null, cardId: string): void { deleteFromSharedMap(projectId, 'boardCardsMap', cardId); }
 function deleteCalendarEventFromShared(projectId: string | null, eventId: string): void { deleteFromSharedMap(projectId, 'calendarEventsMap', eventId); }
 
-// Same tombstone-only bookkeeping, for ids with no top-level map entry of
-// their own — like a deleted job phase (nested inside job.phases, which
-// rides along inside the whole job object push).
-function recordTombstone(projectId: string, id: string | number): void {
-  sendRoomMessage({ type: 'recordTombstone', projectId: projectId, id: id });
-  const proj = projects[projectId];
-  if (proj) proj.deletedIds = mergeTombstones(proj.deletedIds, { [String(id)]: Date.now() });
+// A phase isn't an item of its own: it goes with the next save of its job.
+// This says it was deleted on purpose, and takes its card. Sent after that
+// save (readyPhaseDelete() above).
+function deletePhaseFromShared(projectId: string, jobId: string, phaseId: string): void {
+  if (!projects[projectId]) return;
+  alignActiveProject();
+  const cards = cardsOfPhase(projectId, jobId, phaseId);
+  tombstoneHere(projectId, [phaseId].concat(cards.map(function (c) { return c.id; })));
+  sendRoomMessage({ type: 'recordTombstone', projectId: projectId, id: phaseId, jobId: jobId, base: null, also: cards });
 }
 
 // Board columns, field options, workflow items and the header: only the
@@ -476,6 +570,8 @@ function recordTombstone(projectId: string, id: string | number): void {
 function pushFieldToShared(projectId: string, fieldKey: FieldName): void {
   if (!projects[projectId]) return;
   serverCopy(projectId).editedFields.add(fieldKey);
+  // Every job has a task for every board: they change with the Boards.
+  if (fieldKey === 'boardColumns' && hasMinTier('editor')) sendTidied(projectId);
   pushProjectToShared(projectId);
 }
 function pushBoardColumnsToShared(projectId: string): void { pushFieldToShared(projectId, 'boardColumns'); }
@@ -517,13 +613,11 @@ export {
   pushProjectToShared,
   createProjectOnServer,
   keepUnsent,
-  removeProjectFromShared,
-  pruneStrayEmptyProjects,
   deleteFromSharedMap,
   deleteJobFromShared,
   deleteCardFromShared,
   deleteCalendarEventFromShared,
-  recordTombstone,
+  deletePhaseFromShared,
   pushFieldToShared,
   pushBoardColumnsToShared,
   pushFieldOptionsToShared,
