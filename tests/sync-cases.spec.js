@@ -41,13 +41,13 @@ test('a PC clock that is days off changes nothing', async ({ browser }) => {
 
 test('unsent changes never go out under someone else’s sign-in', async ({ browser }) => {
   await start();
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   alice.drop();
   await setJob(alice.page, 'job1', { notes: 'Alice’s, unsent' });
   await push(alice.page);
   await alice.closeTab();
   // Bob signs in on the same computer.
-  const bob = await room.join(browser, { username: 'bob', context: alice.context });
+  const bob = await room.join(browser, { username: 'bob', context: alice.context, web: true });
   await setJob(bob.page, 'job2', { notes: 'Bob’s own' });
   await bob.settled();
   await expectSame(room, [bob], PROJECT);
@@ -57,7 +57,8 @@ test('unsent changes never go out under someone else’s sign-in', async ({ brow
   alice.online = true;
   await alice.open();
   await expectSame(room, [alice], PROJECT);
-  expect((await storedJob('job1')).notes).toBe('Alice’s, unsent');
+  // Picked up once her earlier tab is really gone, which can take a moment.
+  await expect.poll(async () => (await storedJob('job1')).notes, { timeout: 15000 }).toBe('Alice’s, unsent');
   expect((await storedJob('job2')).notes).toBe('Bob’s own');
 });
 
@@ -417,7 +418,7 @@ test('changes made offline before a backup was restored are set aside and listed
   await start();
   const backup = (await room.state()).projects;
   const alice = await room.join(browser, { username: 'alice' });
-  const bob = await room.join(browser, { username: 'bob' });
+  const bob = await room.join(browser, { username: 'bob', web: true });
   await setJob(alice.page, 'job3', { notes: 'Saved, then undone by the restore' });
   await expectSame(room, [alice, bob], PROJECT);
   // Alice keeps her tab open offline; Bob closes his.
@@ -444,7 +445,8 @@ test('changes made offline before a backup was restored are set aside and listed
   expect(p.boardCards['card-job2']).toBeTruthy();
   await expect(alice.page.locator('.sync-notice')).toContainText('A backup was restored.');
   await expect(alice.page.locator('.sync-notice')).toContainText('“Smith Garage” (notes)');
-  await expect(bob.page.locator('.sync-notice')).toContainText('“Lake House” (notes)');
+  // Once his earlier tab is really gone, which can take a few seconds on a busy computer.
+  await expect(bob.page.locator('.sync-notice')).toContainText('“Lake House” (notes)', { timeout: 20000 });
   // Afterwards everything works as usual, also after a reload.
   await setJob(alice.page, 'job1', { notes: 'After' });
   await alice.settled();

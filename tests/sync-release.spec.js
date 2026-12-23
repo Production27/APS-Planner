@@ -101,12 +101,12 @@ test('a delete left over from a crash does not remove a job that a backup brough
   expect(kept.teamsync_pending_deletes_v1).toContain('job1');
   await room.restoreBackup(backup);
   await alice.open({ beforeLoad: (page) => page.addInitScript((v) => {
-    const list = JSON.parse(v).map((p) => Object.assign(p, { until: 1 }));   // the time for Undo is long over
+    const list = JSON.parse(v).map((p) => Object.assign(p, { until: Date.now() - 4000 }));   // it goes out a second after the page is back
     localStorage.setItem('teamsync_pending_deletes_v1', JSON.stringify(list));
   }, kept.teamsync_pending_deletes_v1) });
-  await alice.page.waitForTimeout(800);
+  await expect.poll(() => alice.sent.some((m) => m.type === 'deleteFromMap'), { timeout: 15000 }).toBe(true);
   await alice.settled();
-  await expect(alice.page.locator('.sync-notice')).toContainText('backup was restored');
+  await expect(alice.page.locator('.sync-notice')).toContainText('“Smith Garage” was not deleted, because a backup was restored');
   expect(await storedJob('job1')).toBeTruthy();
   await expect.poll(() => alice.page.evaluate(() => !!findJob('job1'))).toBe(true);
 });

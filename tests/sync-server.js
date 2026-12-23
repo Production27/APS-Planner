@@ -9,6 +9,7 @@
 //   alice.drop()             connection lost; reconnects fail until restore()
 //   alice.lose = (dir, msg)  return true to lose that one message
 //   room.project(id)         what the server has stored
+const fs = require('fs');
 const path = require('path');
 const { build } = require('esbuild');
 const { expect } = require('@playwright/test');
@@ -96,15 +97,29 @@ class TestRoom {
     return answers;
   }
 
-  async join(browser, { username, role = 'admin', context, assignedProjectId = null } = {}) {
+  // `web`: the app comes from a web address instead of a file. Now and then
+  // Chrome shows a file:// page none of what a tab closed just before had
+  // stored (measured under load: 17 of 380 times; from a web address 0 of 200),
+  // so tests about what a closed tab leaves behind need this.
+  async join(browser, { username, role = 'admin', context, assignedProjectId = null, web = false } = {}) {
     await this.start();
     const client = new TestClient(this, { username, role, assignedProjectId });
-    client.context = context || await browser.newContext();
+    client.context = context || await browser.newContext(web ? { serviceWorkers: 'block' } : {});
+    client.url = web ? await serveApp(client.context) : APP_URL;
     this.clients.push(client);
     await client.open();
     return client;
   }
   async close() { for (const c of this.clients) await c.context.close().catch(() => {}); }
+}
+
+async function serveApp(context) {
+  const origin = 'http://localhost:4599/', root = path.dirname(require('url').fileURLToPath(APP_URL));
+  await context.route(origin + '**', (route) => {
+    const file = path.join(root, decodeURIComponent(new URL(route.request().url()).pathname));
+    return fs.existsSync(file) && fs.statSync(file).isFile() ? route.fulfill({ path: file }) : route.fulfill({ status: 404, body: '' });
+  });
+  return origin + 'index.html';
 }
 
 let connections = 0;
@@ -127,7 +142,7 @@ class TestClient {
     await seedSession(this.page, { username: this.username, displayName: this.username, role: this.role, assignedProjectId: this.assignedProjectId });
     await this.page.routeWebSocket(/\/room\?/, (ws) => this.connect(ws));
     if (beforeLoad) await beforeLoad(this.page);
-    await this.page.goto(APP_URL);
+    await this.page.goto(this.url);
     if (startsClean) return;
     // Reconnect attempts follow each other quickly here (normally 1-10 s).
     await this.page.waitForFunction(() => !!window.roomSocket);
