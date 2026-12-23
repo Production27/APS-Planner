@@ -9,11 +9,13 @@ import { jsonResponse } from './http.ts';
 import { getRoomStub } from './room-stub.ts';
 import { listAllUsers, verifyCredentials } from './users.ts';
 import { roomStateToAppFormat } from './backup.ts';
-import { SHOP_BACKUPS, AUDIT_BACKUPS, ACCOUNT_BACKUPS } from './backup-parts.ts';
+import { SHOP_BACKUPS, AUDIT_BACKUPS, ACCOUNT_BACKUPS, accountsBucket } from './backup-parts.ts';
 import { TRASH } from './attachment-files.ts';
 import { SAW_FILES_PREFIX } from './saw-files.ts';
 import { mailStub } from './claude-mail.ts';
 import { recordAudit, clientIp } from './audit.ts';
+import { DELETION_KV_KEY, getScheduledDeletion } from './closing.ts';
+import type { ScheduledDeletion } from './closing.ts';
 import type { RoomState } from './types.ts';
 
 // POST { token, from, to, after? } -> { entries, cursor }. from/to are ms
@@ -89,25 +91,15 @@ export const handleDataExport = signedIn('admin', async ({ request, env, cors: c
 //   2. The 6-hourly scheduled job (index.ts) runs runDueDeletion(), which
 //      deletes everything once that date has passed: all project data and
 //      the audit trail (the room Durable Object's storage), Claude's mailbox,
-//      every backup, attachment, saw file and Bunk Organizer save (R2), and every account and setting (KV). It leaves
-//      one audit entry recording that the deletion happened.
+//      every backup, attachment, saw file and Bunk Organizer save (R2), and
+//      every account and setting (KV). TeamSync is closed to everyone while it
+//      runs (closing.ts). It leaves one audit entry recording that the
+//      deletion happened. One that fails part way stays closed and carries on
+//      at the next run; it can't be cancelled any more.
 // Nothing else starts a deletion.
-export const DELETION_KV_KEY = "data-deletion-scheduled";
+export { DELETION_KV_KEY, getScheduledDeletion };
 export const DELETION_DELAY_MS = 7 * 24 * 60 * 60 * 1000;
 export const DELETION_CONFIRM_PHRASE = "DELETE ALL DATA";
-
-export interface ScheduledDeletion { requestedBy: string; requestedAt: number; executeAt: number }
-
-export async function getScheduledDeletion(env: Env): Promise<ScheduledDeletion | null> {
-  const raw = await env.USERS_KV.get(DELETION_KV_KEY);
-  if (!raw) return null;
-  try {
-    const d = JSON.parse(raw);
-    return d && typeof d.executeAt === "number" ? d : null;
-  } catch (e) {
-    return null;
-  }
-}
 
 // POST { token } -> { scheduled: ScheduledDeletion | null }. Any signed-in
 // user: everyone should be able to see that deletion is pending.
@@ -136,6 +128,7 @@ export const handleDeletionSchedule = signedIn('admin', async ({ request, env, c
 // POST { token } -> { scheduled: null }. Any admin can cancel.
 export const handleDeletionCancel = signedIn('admin', async ({ request, env, cors: corsHeaders, user }: Call<{ token?: string }>) => {
   const existing = await getScheduledDeletion(env);
+  if (existing && existing.startedAt) return jsonResponse({ error: "The deletion has already started" }, 409, corsHeaders);
   await env.USERS_KV.delete(DELETION_KV_KEY);
   if (existing) {
     await recordAudit(env, { user: user.username, role: "admin", action: "Cancelled deletion of all company data", ip: clientIp(request),
@@ -144,53 +137,103 @@ export const handleDeletionCancel = signedIn('admin', async ({ request, env, cor
   return jsonResponse({ scheduled: null }, 200, corsHeaders);
 });
 
-async function deleteR2Prefix(env: Env, prefix: string): Promise<number> {
+async function deleteR2Prefix(bucket: R2Bucket, prefix: string): Promise<number> {
   let n = 0;
   for (;;) {
-    const page = await env.BACKUP_BUCKET.list({ prefix: prefix, limit: 1000 });
+    const page = await bucket.list({ prefix: prefix, limit: 1000 });
     if (!page.objects.length) return n;
-    await env.BACKUP_BUCKET.delete(page.objects.map(function (o) { return o.key; }));
+    await bucket.delete(page.objects.map(function (o) { return o.key; }));
     n += page.objects.length;
   }
 }
 
-// Lists every key first, then deletes: deleting while paging through a
-// listing can shift the pages and skip keys.
-async function deleteAllKv(kv: KVNamespace): Promise<number> {
+// Everything but the schedule itself, which goes last of all.
+async function kvNames(kv: KVNamespace): Promise<string[]> {
   const names: string[] = [];
   let cursor: string | undefined;
   do {
     const page = await kv.list({ cursor: cursor });
-    page.keys.forEach(function (k) { names.push(k.name); });
+    page.keys.forEach(function (k) { if (k.name !== DELETION_KV_KEY) names.push(k.name); });
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
-  // The schedule itself goes last: if anything before it fails, the next run starts over.
-  names.sort((a, b) => Number(a === DELETION_KV_KEY) - Number(b === DELETION_KV_KEY));
+  return names;
+}
+// Lists every key first, then deletes: deleting while paging through a
+// listing can shift the pages and skip keys.
+async function deleteAllKv(kv: KVNamespace): Promise<number> {
+  const names = await kvNames(kv);
   for (const name of names) await kv.delete(name);
   return names.length;
 }
 
+// Every store there is, by name: how to empty it, and how to see that it is.
+function stores(env: Env): { name: string; empty: () => Promise<number>; left: () => Promise<number> }[] {
+  const out: { name: string; empty: () => Promise<number>; left: () => Promise<number> }[] = [];
+  // Claude's mailbox is a second instance of the same object (claude-mail.ts).
+  for (const [name, stub] of [["room", getRoomStub(env)], ["mailbox", mailStub(env)]] as const) {
+    out.push({ name, empty: async () => { await wipeStep(stub, name, ""); return 0; }, left: async () => (await wipeStep(stub, name, "left")).left || 0 });
+  }
+  const r2 = (bucket: R2Bucket, prefix: string, name: string) => out.push({ name, empty: () => deleteR2Prefix(bucket, prefix), left: async () => (await bucket.list({ prefix, limit: 1 })).objects.length });
+  r2(env.BACKUP_BUCKET, "backups/", "backups");
+  r2(env.BACKUP_BUCKET, "attachments/", "attachments");
+  // The other backups, removed attachments, the saws' files and the Bunk Organizer's saves.
+  for (const prefix of [SHOP_BACKUPS, AUDIT_BACKUPS, ACCOUNT_BACKUPS, TRASH, SAW_FILES_PREFIX, "bunk-organizer/"]) r2(env.BACKUP_BUCKET, prefix, prefix);
+  const accounts = accountsBucket(env);
+  if (accounts) r2(accounts, "", "accounts bucket");
+  // Accounts and settings, plus the Claude connector's sign-ins (its keys
+  // name the username), when that namespace is bound.
+  const oauthKv = (env as unknown as { OAUTH_KV?: KVNamespace }).OAUTH_KV;
+  for (const kv of [oauthKv, env.USERS_KV]) if (kv) out.push({ name: "accounts and settings", empty: () => deleteAllKv(kv), left: async () => (await kvNames(kv)).length });
+  return out;
+}
+async function wipeStep(stub: DurableObjectStub, name: string, step: string, body?: unknown): Promise<{ left?: number }> {
+  const res = await stub.fetch("https://internal/internal/wipe" + (step ? "?step=" + step : ""), { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!res.ok) throw new Error("Wiping the " + name + " failed: " + res.status);
+  return await res.json() as { left?: number };
+}
+
+// KV shows a change everywhere within about a minute: how long to wait for
+// every running copy of this Worker to know TeamSync is closed, and for a
+// listing to forget deleted keys.
+export const DELETION_TIMING = { waitMs: 90 * 1000 };
+const settle = () => new Promise((r) => setTimeout(r, DELETION_TIMING.waitMs));
+
 // Called by the scheduled job. Returns true if it deleted (the caller then
-// skips that run's backup).
+// skips that run's backup). Throws if anything is left: TeamSync then stays
+// closed and the next run carries on.
 export async function runDueDeletion(env: Env, now?: number): Promise<boolean> {
   const scheduled = await getScheduledDeletion(env);
   if (!scheduled || scheduled.executeAt > (now === undefined ? Date.now() : now)) return false;
   console.warn("Running scheduled deletion of all company data:", JSON.stringify(scheduled));
-  const res = await getRoomStub(env).fetch("https://internal/internal/wipe", { method: "POST" });
-  if (!res.ok) throw new Error("Room wipe failed: " + res.status);
-  // Claude's mailbox is a second instance of the same object (claude-mail.ts).
-  const mail = await mailStub(env).fetch("https://internal/internal/wipe", { method: "POST" });
-  if (!mail.ok) throw new Error("Mailbox wipe failed: " + mail.status);
-  const backups = await deleteR2Prefix(env, "backups/");
-  const attachments = await deleteR2Prefix(env, "attachments/");
-  // The other backups, removed attachments, the saws' files and the Bunk Organizer's saves.
-  for (const prefix of [SHOP_BACKUPS, AUDIT_BACKUPS, ACCOUNT_BACKUPS, TRASH, SAW_FILES_PREFIX, "bunk-organizer/"]) await deleteR2Prefix(env, prefix);
-  // Accounts and settings, plus the Claude connector's sign-ins (its keys
-  // name the username), when that namespace is bound.
-  const oauthKv = (env as unknown as { OAUTH_KV?: KVNamespace }).OAUTH_KV;
-  const kvKeys = (oauthKv ? await deleteAllKv(oauthKv) : 0) + await deleteAllKv(env.USERS_KV);
-  await recordAudit(env, { user: scheduled.requestedBy, action: "Deleted all company data",
-    details: "requested " + new Date(scheduled.requestedAt).toISOString() + "; removed " + backups + " backups, " + attachments + " attachments, " + kvKeys + " account/setting entries" });
-  console.warn("Scheduled deletion complete:", backups, "backups,", attachments, "attachments,", kvKeys, "KV keys");
+  if (!scheduled.startedAt) await env.USERS_KV.put(DELETION_KV_KEY, JSON.stringify(Object.assign({}, scheduled, { startedAt: Date.now() })));
+  await wipeStep(getRoomStub(env), "room", "close");
+  await wipeStep(mailStub(env), "mailbox", "close");
+  if (!scheduled.startedAt) {
+    await settle();
+    // Cancelled in the same moment: nothing has been touched yet.
+    if (!(await getScheduledDeletion(env))) {
+      await wipeStep(getRoomStub(env), "room", "open");
+      await wipeStep(mailStub(env), "mailbox", "open");
+      return false;
+    }
+  }
+
+  const removed: Record<string, number> = {};
+  let left: string[] = [];
+  for (let round = 0; round < 3; round++) {
+    if (round) await settle();
+    for (const s of stores(env)) removed[s.name] = (removed[s.name] || 0) + await s.empty();
+    // Every store looked at again, all in one go, after the last of them was emptied.
+    left = [];
+    for (const s of stores(env)) if (await s.left()) left.push(s.name);
+    if (!left.length) break;
+  }
+  if (left.length) throw new Error("Deletion not finished, still something in: " + left.join(", "));
+
+  await wipeStep(mailStub(env), "mailbox", "open");
+  await wipeStep(getRoomStub(env), "room", "open", { at: Date.now(), user: scheduled.requestedBy, action: "Deleted all company data",
+    details: "requested " + new Date(scheduled.requestedAt).toISOString() + "; removed " + removed.backups + " backups, " + removed.attachments + " attachments, " + removed["accounts and settings"] + " account/setting entries" });
+  await env.USERS_KV.delete(DELETION_KV_KEY);
+  console.warn("Scheduled deletion complete:", JSON.stringify(removed));
   return true;
 }
