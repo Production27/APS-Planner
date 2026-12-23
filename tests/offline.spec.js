@@ -23,7 +23,10 @@ function nextRelease() {
       return '<script data-app="'+hash+'">'+code+'</script>';
     });
 }
-test.beforeEach(() => { variant = null; });
+test.beforeEach(async ({context}) => {
+  variant = null;
+  await context.addInitScript(() => { Element.prototype.requestPointerLock = () => {}; });
+});
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -63,6 +66,7 @@ test('offline: after one visit the app opens with no connection and shows the sa
   await page.addInitScript(() => localStorage.setItem('gantt_tutorial_state_v1_testadmin', JSON.stringify({ neverShow: true })));
 
   await page.goto(base);
+  await page.waitForFunction(() => typeof jobs !== 'undefined' && jobs.length > 0);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
@@ -74,6 +78,7 @@ test('offline: after one visit the app opens with no connection and shows the sa
   // connection ignores offline mode; a real phone shows Offline.)
   await context.setOffline(true);
   await page.reload();
+  await page.waitForFunction(() => typeof jobs !== 'undefined' && jobs.length > 0);
   await expect(page.locator('#loginOverlay')).not.toHaveClass(/show/);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/, { timeout: 15000 });
   expect(await page.evaluate(() => jobs.length)).toBe(jobCount);

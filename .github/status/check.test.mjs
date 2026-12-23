@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { validApp } from './check.mjs';
 
-test('a branded error page, truncated, changed or unparsable script fails status', () => {
+test('a branded error page, truncated, changed or unparsable script fails status', async () => {
+  // A missing validator should fail this case without hiding workflow failures.
+  const { validApp } = await import('./check.mjs');
   function site(js) {
     const hash = createHash('sha256').update(js).digest('hex');
     return '<script data-app="'+hash+'">'+js+'</script><!-- TeamSync complete -->';
