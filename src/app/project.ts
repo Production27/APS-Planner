@@ -669,9 +669,9 @@ export function applyPermissionGating(): void {
 // their own), so counting from 0 would put them in front of the others.
 function numberJobs(): void {
   if (!jobs.some(function (job, i) { return i > 0 && !((job.order as number) > (jobs[i - 1].order as number)); })) return;
-  const places = jobs.map(function (job) { return job.order as number; }).sort(function (a, b) { return a - b; });
-  let last = -Infinity;
-  jobs.forEach(function (job, i) { job.order = last = Math.max(places[i], last + 1); });
+  const places = jobs.map(function (job) { return job.order as number; }).filter(Number.isFinite).sort(function (a, b) { return a - b; });
+  let last = -1;
+  jobs.forEach(function (job, i) { job.order = last = i < places.length ? Math.max(places[i], last + 1) : last + 1; });
 }
 // Override old save functions to use project layer
 export function saveJobs(): void {
