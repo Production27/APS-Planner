@@ -9,7 +9,7 @@
    Returned object also has pose({lift,tilt,steer,roll}).
    parts: body, counterweight, hood, cowl, guard, seat, tank, mast, mastMid, mastInner, carriage, forks,
           wheelFL, wheelFR, wheelRL, wheelRR, steerL, steerR, tiltL, tiltR */
-APS3D.models['forklift'] = function(T, kit, opts){
+APS3D.models['forklift'] = function*(T, kit, opts){
   opts = opts || {}; const M = kit.mat, mesh = kit.mesh, PI = Math.PI, DUST = opts.clean === false;
   const group = new T.Group(), parts = {};
   // Tight edge breaks need fewer curve samples than the broad cushion corners.
@@ -554,6 +554,7 @@ APS3D.models['forklift'] = function(T, kit, opts){
     }
   })();
 
+  yield;
   /* =================== OVERHEAD GUARD =================== */
   const guard = parts.guard = kit.group(truck);
   // front legs: one even bow from the cowl to the roof (arc through the measured ends), rear posts a gentle bow too
@@ -754,6 +755,7 @@ APS3D.models['forklift'] = function(T, kit, opts){
     guard.userData.dealer = dealerC;
   })();
 
+  yield;
   /* =================== OPERATOR AREA =================== */
   const seat = parts.seat = kit.group(truck, 0, 39.97, -39.1);
   mesh(kit.rbox(16, 1.25, 15, .4), blk, 0, .93, 0, seat);for(const s of [-1,1])mesh(kit.rbox(1.48,.56,16,.16),hubMat,s*6,.12,0,seat);
@@ -1102,6 +1104,7 @@ APS3D.models['forklift'] = function(T, kit, opts){
   dash.rotation.set(-PI/2,0,PI);dash.position.set(0,12.93,3.8);col.add(dash);
   mesh(kit.rbox(7.22,3.03,.93,.37),dkPlastic,0,12.45,3.73,col).rotation.x=-PI/2;
 
+  yield;
   /* =================== LPG TANK (on its bracket on the counterweight) =================== */
   const tank = parts.tank = kit.group(truck, 0, 51.45, -76.05);
   const tr = 5.8, tl = 10.4; tank.scale.set(.87,1.01,1.01);
@@ -1253,6 +1256,7 @@ APS3D.models['forklift'] = function(T, kit, opts){
   }
   mesh(new T.TorusGeometry(5.81,.097,5,32).rotateY(PI/2),rimDk,(foot-tl)/2,0,0,tank);
 
+  yield;
   /* =================== WHEELS =================== */
   function tyreGeo(R,W,rimR){
     const h=W/2;
@@ -1428,6 +1432,7 @@ APS3D.models['forklift'] = function(T, kit, opts){
     links.push({pivot,s,link});
 
   }
+  yield;
   const mast = parts.mast = kit.group(truck, 0, PIVOT_Y, PIVOT_Z);
   const RB = 5.7 - PIVOT_Y, RH = MAST_H - 5.7 - 2;
   const md = g=>dustDark(g, PIVOT_Y, 2, 46);
@@ -1676,6 +1681,7 @@ APS3D.models['forklift'] = function(T, kit, opts){
   }),3.89,3.39);
   sideDecal(pic,-13.44,31,1.33,-1);mast.add(pic);
 
+  yield;
   /* ---- Hook-mounted fork positioner and lumber posts ---- */
   const car = parts.carriage = kit.group(inner, 0, 0, 9.16);
   for(const y of [5.09,16.58])
@@ -1859,6 +1865,7 @@ APS3D.models['forklift'] = function(T, kit, opts){
   const up = new T.Vector3(0,1,0), va = new T.Vector3(), vb = new T.Vector3(), vd = new T.Vector3();
   function seg(m, a, b){ vd.copy(b).sub(a); const L = vd.length(); m.scale.set(1, L, 1); m.position.copy(a).addScaledVector(vd, .5); m.quaternion.setFromUnitVectors(up, vd.normalize()); }
 
+  yield;
   /* =================== MERGE static meshes by material (fewer draw calls) =================== */
   // Retain the traced section profiles. Register their longitudinal stations
   // to the PF60 axle and casting, without scaling wheels or operator hardware.
@@ -1920,7 +1927,7 @@ APS3D.models['forklift'] = function(T, kit, opts){
         off += p.count; m.parent.remove(m); });
       const mg = new T.BufferGeometry(); mg.setAttribute('position', new T.Float32BufferAttribute(pos,3)); mg.setAttribute('normal', new T.Float32BufferAttribute(nor,3)); if(vc) mg.setAttribute('color', new T.Float32BufferAttribute(col,3)); if(uv.length)mg.setAttribute('uv',new T.Float32BufferAttribute(uv,2)); mg.setIndex(idx);
       const mm = new T.Mesh(mg, b.mat); mm.castShadow = b.cast; mm.receiveShadow = true; root.add(mm); }); }
-  [...tilts.map(t=>t.fittings),parts.steerL, parts.steerR, truck, body, parts.counterweight, guard, seat, tank, mast, mid, inner, car, forks, head, parts.wheelFL, parts.wheelFR, parts.wheelRL, parts.wheelRR].forEach(mergeStatic);
+  for(const part of [...tilts.map(t=>t.fittings),parts.steerL, parts.steerR, truck, body, parts.counterweight, guard, seat, tank, mast, mid, inner, car, forks, head, parts.wheelFL, parts.wheelFR, parts.wheelRL, parts.wheelRR]){ mergeStatic(part); if(part===body || part===guard || part===mast || part===car) yield; }
 
   /* =================== POSE =================== */
   const FREE = 63.71, STAGE = (187-2.29-FREE)/2; // 3F475, 66 in free and 187 in full from blade top

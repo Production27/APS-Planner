@@ -97,10 +97,12 @@ F.boardMesh = function(T, kit, p, o){ o = o || {}; const dx = p.x1-p.x0, dy = p.
   b.userData.piece = p; b.userData.home = b.position.clone(); return b; };
 
 /* many boards as instanced boxes. list = pieces in the parent's coordinates. */
-let wtex = null, etex = null;
+let wtex = null;
+const boardBoxes = new Map();
 F.instanced = function(T, kit, list, o){ o = o || {}; const g = new T.Group();
   wtex = wtex || (function(){ const t = kit.woodTex(); t.repeat.set(1, 1); return t; })();
-  const mk = (axis)=>{ const geo = new T.BoxGeometry(1,1,1), uv = geo.attributes.uv, pos = geo.attributes.position;
+  const mk = (axis)=>{ if(o.groupFaces && boardBoxes.has(axis))return boardBoxes.get(axis);
+    const geo = new T.BoxGeometry(1,1,1), uv = geo.attributes.uv, pos = geo.attributes.position;
     // grain (texture v) along the board's length, on every side face
     for(let i=0;i<uv.count;i++){ const f = Math.floor(i/4), x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i); const along = axis==='x'?x:axis==='y'?y:z; let across;
       if(axis==='x') across = (f===2||f===3) ? z : y; else if(axis==='y') across = (f===0||f===1) ? z : x; else across = (f===0||f===1) ? y : x;
@@ -114,6 +116,7 @@ F.instanced = function(T, kit, list, o){ o = o || {}; const g = new T.Group();
       geo.clearGroups();
       geo.addGroup(0,12,0);
       geo.addGroup(12,24,1);
+      boardBoxes.set(axis,geo);
     }
     return geo; };
   const side = new T.MeshStandardMaterial({map:wtex, roughness:.8, metalness:0, color:o.color||'#ffffff', transparent:o.opacity!=null&&o.opacity<1, opacity:o.opacity==null?1:o.opacity});
@@ -129,7 +132,7 @@ F.instanced = function(T, kit, list, o){ o = o || {}; const g = new T.Group();
   ['x','y','z'].forEach(ax=>{ const ps = list.filter(p=>(p.axis||'x')===ax); if(!ps.length) return; const im = new T.InstancedMesh(mk(ax), o.groupFaces ? [end,side] : mats[ax], ps.length);
     ps.forEach((p,i)=>{ m4.makeScale(p.x1-p.x0, p.y1-p.y0, p.z1-p.z0); m4.setPosition((p.x0+p.x1)/2, (p.y0+p.y1)/2, (p.z0+p.z1)/2); im.setMatrixAt(i, m4);
       const v = .86 + ((i*37)%15)/107; const isRed = p.red && o.red!==false; col.copy(isRed ? red : base).multiplyScalar(isRed ? 1 : v); if(p.color) col.set(p.color); im.setColorAt(i, col); });
-    const bb = new T.Box3(); ps.forEach(p=>{ bb.expandByPoint(new T.Vector3(p.x0,p.y0,p.z0)); bb.expandByPoint(new T.Vector3(p.x1,p.y1,p.z1)); }); im.geometry.computeBoundingBox = function(){ this.boundingBox = bb.clone(); }; im.geometry.boundingBox = bb.clone(); im.frustumCulled = false;
+    const bb = new T.Box3(); ps.forEach(p=>{ bb.expandByPoint(new T.Vector3(p.x0,p.y0,p.z0)); bb.expandByPoint(new T.Vector3(p.x1,p.y1,p.z1)); }); im.boundingBox = bb; im.frustumCulled = false;
     im.instanceMatrix.needsUpdate = true; if(im.instanceColor) im.instanceColor.needsUpdate = true; im.castShadow = o.cast!==false; im.receiveShadow = true; im.userData.pieces = ps; g.add(im); });
   return g; };
 

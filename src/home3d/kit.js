@@ -57,7 +57,7 @@ APS3D.createKit = function(T){
     s.moveTo(x+r,y); s.lineTo(x+w-r,y); s.absarc(x+w-r,y+r,r,-Math.PI/2,0,false); s.lineTo(x+w,y+h-r); s.absarc(x+w-r,y+h-r,r,0,Math.PI/2,false);
     s.lineTo(x+r,y+h); s.absarc(x+r,y+h-r,r,Math.PI/2,Math.PI,false); s.lineTo(x,y+r); s.absarc(x+r,y+r,r,Math.PI,Math.PI*1.5,false); return s; };
   kit.rbox = (w,h,d,r,b)=>{ r=r==null?.25:r; b=b==null?Math.min(r,.25):b; b=Math.min(b,w/2-.01,h/2-.01,d/2-.01);
-    const g=new T.ExtrudeGeometry(kit.rshape(w-2*b,h-2*b,Math.max(r-b,.01)),{depth:d-2*b,bevelEnabled:true,bevelSize:b,bevelThickness:b,bevelSegments:2,curveSegments:5}); g.center(); return g; };
+    const g=new T.ExtrudeGeometry(kit.rshape(w-2*b,h-2*b,Math.max(r-b,.01)),{depth:d-2*b,bevelEnabled:true,bevelSize:b,bevelThickness:b,bevelSegments:1,curveSegments:3}); g.center(); return g; };
   kit.extrude = (shape,depth,opts)=>{ opts=opts||{}; const b=opts.bevel==null?.06:opts.bevel;
     const g=new T.ExtrudeGeometry(shape,{depth:depth-2*b,bevelEnabled:b>0,bevelSize:b,bevelThickness:b,bevelSegments:opts.bevelSegments||2,curveSegments:opts.curveSegments||12}); g.translate(0,0,-(depth-2*b)/2); return g; };
   kit.alongX = (shape,len,opts)=>{ const g=new T.ExtrudeGeometry(shape,Object.assign({depth:len,bevelEnabled:false,curveSegments:6},opts||{})); g.rotateY(Math.PI/2); return g; };

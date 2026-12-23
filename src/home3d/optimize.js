@@ -1,4 +1,4 @@
-/* home-3d/optimize.js : make the big models cheaper to draw, from outside the model files (the models are not changed).
+/* home-3d/optimize.js : make the big models cheaper to draw, keeping moving groups separate.
    H3.applyHide(root, list)        remove the meshes (by traversal index) that no camera of this page ever sees
                                    (lists are made by home-3d/analyze.cjs and stored in home-3d/hidden.js)
    H3.mergeStatic(root, keep)      merge every static mesh under root into one mesh per material (the subtrees in keep,
@@ -11,21 +11,25 @@ const T = window.THREE, H3 = window.H3;
 
 // Home's closest machine view is still several feet away. Keep the same
 // profiles and datums, with fewer samples on curves and small hardware.
-H3.shop = function(name,opts){
+H3.shop = function*(name,opts){
   const k=H3.kit, shop=Object.create(k);
   const saw=name==='saw-line';
   const limit=saw ? .75 : 1.25;
   const geometry={...T,
+    TorusGeometry:class extends T.TorusGeometry {
+      constructor(r,t,a,b,arc){ super(r,t,Math.min(a||12,5),Math.min(b||48,r<2?12:24),arc); }
+    },
     ExtrudeGeometry:class extends T.ExtrudeGeometry {
       constructor(shape,o={}){
-        super(shape,{...o,curveSegments:Math.min(o.curveSegments||12,saw?4:2),bevelSegments:1});
+        super(shape,{...o,curveSegments:Math.min(o.curveSegments||12,saw?2:1),bevelSegments:1});
       }
     }
   };
-  shop.cyl=(r,len,axis,n,top)=>k.cyl(r,len,axis,Math.min(n||24,r<1?6:16),top);
+  shop.cyl=(r,len,axis,n,top)=>k.cyl(r,len,axis,Math.min(n||24,r<1?6:r<3?10:14),top);
+  shop.lathe=(profile,n)=>k.lathe(profile,Math.min(n||32,12));
   shop.rbox=(w,h,d)=>new T.BoxGeometry(w,h,d);
-  shop.extrude=(shape,d,o)=>k.extrude(shape,d,{...o,curveSegments:3,bevelSegments:1});
-  shop.tube=(pts,r,o)=>k.tube(pts,r,{...o,segments:Math.min(o?.segments||48,Math.max(8,pts.length*2)),radial:6});
+  shop.extrude=(shape,d,o)=>k.extrude(shape,d,{...o,curveSegments:2,bevelSegments:1});
+  shop.tube=(pts,r,o)=>k.tube(pts,r,{...o,segments:Math.min(o?.segments||48,Math.max(6,pts.length*2)),radial:r<.5?4:6});
   // Do not upload print-resolution decals for parts a few pixels across.
   shop.canvas=(w,h,draw)=>{
     if(Math.max(w,h)<=256)return k.canvas(w,h,draw);
@@ -43,7 +47,7 @@ H3.shop = function(name,opts){
       g.type==='CircleGeometry' && p.radius*2<limit);
     return k.mesh(g,m,x,y,z,small?null:parent,cast,recv);
   };
-  const model=APS3D.models[name](geometry,shop,opts);
+  const model=yield* APS3D.models[name](geometry,shop,opts);
   // The bridge's warning labels and small inventory stickers would each
   // need their own texture and draw call even when only a few pixels wide.
   const labels=[];
@@ -81,7 +85,7 @@ function attr(g, name, n, size, fill){ const a = g.attributes[name]; if(a && a.i
 /* materials that look the same (the models make many identical copies) share one merged mesh */
 const TEX = ['map','emissiveMap','normalMap','bumpMap','roughnessMap','metalnessMap','alphaMap','aoMap','clearcoatMap','envMap'];
 const NUM = ['opacity','roughness','metalness','clearcoat','clearcoatRoughness','emissiveIntensity','bumpScale','envMapIntensity','side','transparent','depthWrite','depthTest','polygonOffset','polygonOffsetFactor','polygonOffsetUnits','flatShading','vertexColors','toneMapped','visible','alphaTest','wireframe','fog','sheen','transmission','ior','reflectivity','specularIntensity'];
-function sig(m){ const a = [m.type]; if(m.color) a.push(m.color.getHexString()); if(m.emissive) a.push(m.emissive.getHexString());
+function sig(m,tint){ const a = [m.type]; if(m.color && !tint) a.push(m.color.getHexString()); if(m.emissive) a.push(m.emissive.getHexString());
   NUM.forEach(k=>{ if(m[k] !== undefined) a.push(typeof m[k] === 'number' ? Math.round(m[k]*1000) : String(m[k])); });
   TEX.forEach(k=>a.push(m[k] ? m[k].uuid : '-')); if(m.normalScale) a.push(m.normalScale.x); if(m.onBeforeCompile !== T.Material.prototype.onBeforeCompile) a.push(m.uuid); return a.join(','); }
 
@@ -106,9 +110,11 @@ H3.mergeStatic = function(root, keep){
     const n = g.attributes.position.count, flip = m4.determinant() < 0;
     const groups = Array.isArray(o.material) && g.groups.length ? g.groups : [{start:0, count:n, materialIndex:0}];
     groups.forEach(gr=>{ const mat = mats[gr.materialIndex || 0]; if(!mat) return;
-      const col = !!mat.vertexColors, key = sig(mat)+'|'+o.castShadow+'|'+o.receiveShadow+'|'+o.renderOrder+'|'+col;
-      let b = buckets.get(key); if(!b){ b = {mat, cast:o.castShadow, recv:o.receiveShadow, ro:o.renderOrder, col, vertices:0, indices:[], indexed:false, pos:[], nor:[], uv:[], c:[]}; buckets.set(key, b); }
-      const P = g.attributes.position.array, N = attr(g, 'normal', n, 3), U = TEX.some(k=>mat[k]) && attr(g, 'uv', n, 2, 0), C = col ? attr(g, 'color', n, 3, 1) : null;
+      // Equal paint finishes can share a draw. Preserve linear RGB per vertex.
+      const tint = mat.type==='MeshStandardMaterial' && !mat.vertexColors && !mat.transparent && !TEX.some(k=>mat[k]);
+      const key = sig(mat,tint)+'|'+o.castShadow+'|'+o.receiveShadow+'|'+o.renderOrder;
+      let b = buckets.get(key); if(!b){ b = {mat, tint, cast:o.castShadow, recv:o.receiveShadow, ro:o.renderOrder, vertices:0, indices:[], indexed:false, pos:[], nor:[], uv:[], c:[]}; buckets.set(key, b); }
+      const P = g.attributes.position.array, N = attr(g, 'normal', n, 3), U = TEX.some(k=>mat[k]) && attr(g, 'uv', n, 2, 0), C = mat.vertexColors ? attr(g, 'color', n, 3, 1) : null;
       const s = gr.start, e = Math.min(n, gr.start + gr.count);
       const offset = b.vertices;
       b.vertices += e-s;
@@ -119,14 +125,25 @@ H3.mergeStatic = function(root, keep){
         b.indices.push(offset + (indexed ? g.index.getX(j) : j));
       }
       const take = (arr,size)=>arr.subarray(s*size,e*size);
-      b.pos.push(take(P,3)); b.nor.push(take(N,3)); if(U) b.uv.push(take(U,2)); if(C) b.c.push(take(C,3)); });
+      b.pos.push(take(P,3)); b.nor.push(take(N,3)); if(U) b.uv.push(take(U,2)); if(C) b.c.push(take(C,3));
+      if(tint) b.c.push(mat.color); });
     g.dispose(); gone.push(o);
   }
   visit(root, true);
   gone.forEach(o=>o.parent && o.parent.remove(o));
   const cat = a=>{ let n = 0; a.forEach(x=>n += x.length); const out = new Float32Array(n); let i = 0; a.forEach(x=>{ out.set(x, i); i += x.length; }); return out; };
   buckets.forEach(b=>{ const q = new T.BufferGeometry(); q.setAttribute('position', new T.BufferAttribute(cat(b.pos), 3)); q.setAttribute('normal', new T.BufferAttribute(cat(b.nor), 3)); if(b.uv.length) q.setAttribute('uv', new T.BufferAttribute(cat(b.uv), 2));
-    if(b.col) q.setAttribute('color', new T.BufferAttribute(cat(b.c), 3));
+    if(b.tint && b.c.some(color=>!color.equals(b.mat.color))){
+      // Only mixed batches need an additional GPU buffer.
+      const colors=new Float32Array(b.vertices*3);
+      let offset=0;
+      b.c.forEach((color,i)=>{
+        const end=offset+b.pos[i].length;
+        for(;offset<end;offset+=3)color.toArray(colors,offset);
+      });
+      q.setAttribute('color',new T.BufferAttribute(colors,3));
+      b.mat=b.mat.clone(); b.mat.color.set(0xffffff); b.mat.vertexColors=true;
+    }else if(b.mat.vertexColors) q.setAttribute('color', new T.BufferAttribute(cat(b.c), 3));
     if(b.indexed) q.setIndex(b.indices);
     q.computeBoundingSphere(); q.computeBoundingBox();
     const m = new T.Mesh(q, b.mat); m.castShadow = b.cast; m.receiveShadow = b.recv; m.renderOrder = b.ro; m.matrixAutoUpdate = false; m.updateMatrix(); root.add(m); });

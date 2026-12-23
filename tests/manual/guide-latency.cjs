@@ -17,7 +17,9 @@ const { chromium } = require('playwright');
 const { seedSession, mockRoomWebSocket } = require('../helpers');
 
 const ROOT = path.resolve(__dirname, '../..');
-const OUTPUT = path.join(ROOT, '_compare', 'latency.json');
+// GUIDE_JUMPS=1 isolates direct click-to-first-frame timings in fresh contexts.
+const jumps = process.env.GUIDE_JUMPS === '1';
+const OUTPUT = path.join(ROOT, '_compare', jumps ? 'jumps.json' : 'latency.json');
 const APP = pathToFileURL(path.join(ROOT, '_site', 'index.html')).href;
 
 const STEPS = [
@@ -321,7 +323,7 @@ async function idleSample(page, ms) {
 }
 
 async function clickStep(page, index, pauseMs) {
-  return page.evaluate(async ({ index, pauseMs }) => {
+  return page.evaluate(async ({ index, pauseMs, jumps }) => {
     const { H3, H3S } = window.__guideProbe;
 
     if (pauseMs) {
@@ -369,7 +371,7 @@ async function clickStep(page, index, pauseMs) {
 
     const firstFrameMs = log.firstFrameMs;
 
-    while (H3.isPlaying()) await nextFrame();
+    while (!jumps && H3.isPlaying()) await nextFrame();
     const finishedAt = performance.now();
 
     if (H3.renderer.getContext().isContextLost()) {
@@ -389,16 +391,16 @@ async function clickStep(page, index, pauseMs) {
       readyAtClick,
       clickedAfterPictureMs: clickedAt - window.__firstPicture,
       firstFrameMs,
-      animationElapsedMs: finishedAt - clickedAt,
+      animationElapsedMs: jumps ? null : finishedAt - clickedAt,
       intendedAnimationMs: log.total,
-      maxFrameGapMs: log.maxGap,
+      maxFrameGapMs: jumps ? null : log.maxGap,
       maxRenderMs: log.maxMs,
       frames: log.frames,
       before,
       after: window.__resources(),
       longTasks: window.__readTasks(clickedAt, finishedAt),
     };
-  }, { index, pauseMs });
+  }, { index, pauseMs, jumps });
 }
 
 async function measure(browser, version, repeat, kind, pauseMs, index) {
@@ -474,7 +476,7 @@ function report() {
     });
   }
 
-  for (const kind of ['direct', 'sequential']) {
+  for (const kind of jumps ? ['direct'] : ['direct', 'sequential']) {
     for (const pauseMs of [0, PAUSE]) {
       for (const step of STEPS) {
         const row = { kind, pauseMs, step };
@@ -542,6 +544,7 @@ async function main() {
           }
         }
 
+        if (jumps) continue;
         for (const version of order) {
           await measure(
             browser, version, repeat, 'sequential', pauseMs

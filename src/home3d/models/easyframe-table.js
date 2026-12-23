@@ -16,7 +16,7 @@
      legs     [x,...] leg positions measured from the saw end (default: six infeed, four outfeed)
    Layout: runs along X, centred. Fence face z=-10 (track face z=-7 on the infeed), deck front z=+7.2, deck top y=36.
    Static geometry is merged per part and material (batched draw calls). See saw-line.notes.md. */
-APS3D.models['easyframe-table'] = function(T, kit, opts){
+APS3D.models['easyframe-table'] = function*(T, kit, opts){
   opts = opts || {}; const M = kit.mat, mesh = kit.mesh;
   const outfeed = opts.side === 'outfeed';
   const len = opts.length || (outfeed ? 156 : 240);
@@ -135,6 +135,7 @@ APS3D.models['easyframe-table'] = function(T, kit, opts){
   }
   mergePart(parts.deck);
 
+  yield;
   /* ---- rollers ---- */
   parts.rollers = kit.group(group);
   const rollerSteel=new T.MeshStandardMaterial({color:0x959b9f,roughness:.49,metalness:.24,emissive:0x303436});
@@ -157,6 +158,7 @@ APS3D.models['easyframe-table'] = function(T, kit, opts){
   });
   mergePart(parts.rollers);
 
+  yield;
   /* ---- black back fence: plain rectangular box beam, flat face (saw-3.jpg, saw-left-quarter.jpg) ---- */
   parts.fence = kit.group(group);
   const FH = 5.25, FD = 3.5;
@@ -222,6 +224,7 @@ APS3D.models['easyframe-table'] = function(T, kit, opts){
     }
   }
   mergePart(parts.fence);
+  yield;
 
   /* Webbed heads and raked legs. The close-up outfeed end has a rear pad.
      Other positions have a front pad and wheels tucked behind it (164654, 164845). */
@@ -370,6 +373,7 @@ APS3D.models['easyframe-table'] = function(T, kit, opts){
       inst(kit.cyl(.66,.22,'x',12),tie,sawEnd+dir*d+sign*(BX+.3),4.58,-20.25);
   }
   mergePart(parts.legs);
+  yield;
 
   // Moving assembly. 165024 gives centre to tip 53 in, tail 6.7 beyond the shell.
   let pusher=null;

@@ -44,5 +44,17 @@ test('all seven published Home scenes build and render', async ({ page }) => {
     expect(row.triangles, row.name).toBeGreaterThan(100);
     expect(row.calls, row.name).toBeGreaterThan(1);
   }
+  // The same 1366 x 700 camera sequence as the manual comparison. These
+  // include shadows and the cumulative resources uploaded by earlier steps.
+  for (const [name, calls, triangles] of [
+    ['bid', 28, 18000], ['cut', 295, 260000], ['panel', 272, 180000],
+    ['deliver', 410, 155000], ['billing', 250, 45000],
+  ]) {
+    const row = rows.find(r => r.name === name);
+    expect(row.calls, name).toBeLessThanOrEqual(calls);
+    expect(row.triangles, name).toBeLessThanOrEqual(triangles);
+  }
+  expect(rows.at(-1).geometries).toBeLessThan(450);
+  expect(rows.at(-1).textures).toBeLessThan(98);
   expect(errors).toEqual([]);
 });
