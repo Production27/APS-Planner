@@ -61,6 +61,13 @@
     { "binding": "OAUTH_KV", "id": "91b93d22803e4e539e4040c00df764af" }
   ],
 
+  // Limits on what can be called without signing in (src/rate-limit.ts). Nothing to
+  // set up first: the ids only have to be unique in this Cloudflare account.
+  "ratelimits": [
+    { "name": "RL_ADDRESS", "namespace_id": "26122301", "simple": { "limit": 120, "period": 60 } },
+    { "name": "RL_PERSON", "namespace_id": "26122302", "simple": { "limit": 15, "period": 60 } }
+  ],
+
   // Runs scheduled() in index.ts (which calls runBackup() — the CURRENT,
   // Durable-Object-backed backup, not to be confused with the old
   // Liveblocks-era "lucky-snow-8179" Worker that held this exact cron

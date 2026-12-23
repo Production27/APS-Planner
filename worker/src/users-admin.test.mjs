@@ -1,3 +1,4 @@
+import { answerAccount } from './test-fakes.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -21,7 +22,7 @@ function makeFakeKV(users) {
 }
 
 function makeFakeEnv(users) {
-  return {
+  const env = {
     USERS_KV: makeFakeKV(users),
     ROOM_TOKEN_SECRET: 'test-secret',
     // requireAdmin's demotee gets kicked from the room via getRoomStub(env).fetch()
@@ -29,9 +30,10 @@ function makeFakeEnv(users) {
     // that call is documented as best-effort and not what these tests assert on.
     APS_ROOM: {
       idFromName(name) { return { name }; },
-      get() { return { fetch: async () => new Response('ok') }; }
+      get() { return { fetch: async (url, init) => (await answerAccount(env, url, init)) || new Response('ok') }; }
     }
   };
+  return env;
 }
 
 async function tokenFor(env, user) {
@@ -147,7 +149,7 @@ test("a password reset signs out the account's existing sessions, and an admin r
   const bob = { username: 'bob', role: 'editor', assignedProjectId: null, createdAt: 2 };
   const env = makeFakeEnv([admin, bob]);
   const kicks = [];
-  env.APS_ROOM = { idFromName: (n) => ({ n }), get: () => ({ fetch: async (url) => { kicks.push(String(url)); return new Response('ok'); } }) };
+  env.APS_ROOM = { idFromName: (n) => ({ n }), get: () => ({ fetch: async (url, init) => { const acct = await answerAccount(env, url, init); if (acct) return acct; kicks.push(String(url)); return new Response('ok'); } }) };
   const bobToken = await tokenFor(env, bob);
   assert.ok(await resolveIdentityFromToken(env, bobToken), 'valid before the reset');
   await new Promise((r) => setTimeout(r, 5));
@@ -164,7 +166,7 @@ test("a self-service password change needs the current password, returns a fresh
   const bob = { username: 'bob', role: 'editor', assignedProjectId: null, createdAt: 2, salt, passwordHash: await hashPasswordPBKDF2('old-password', salt) };
   const env = makeFakeEnv([bob]);
   const kicks = [];
-  env.APS_ROOM = { idFromName: (n) => ({ n }), get: () => ({ fetch: async (url) => { kicks.push(String(url)); return new Response('ok'); } }) };
+  env.APS_ROOM = { idFromName: (n) => ({ n }), get: () => ({ fetch: async (url, init) => { const acct = await answerAccount(env, url, init); if (acct) return acct; kicks.push(String(url)); return new Response('ok'); } }) };
   const oldToken = await tokenFor(env, bob);
   const wrong = await handleUsersResetPassword(makeRequest({ token: oldToken, targetUsername: 'bob', newPassword: 'fresh-password', currentPassword: 'nope' }), env, {});
   assert.equal(wrong.status, 403);

@@ -12,10 +12,11 @@
 // The pass sits in the path, not in a cookie, so the page works inside TeamSync's frame (a cookie from this
 // address would be a third-party cookie there) and its own requests (relative "api/...") carry it along.
 // The page may only be framed by TeamSync's own app.
+import { checkKey, checks, signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { signRoomToken, verifyRoomToken } from './room-token.ts';
-import { resolveCaller, getUser } from './users.ts';
+import { getUser } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
-import { timingSafeEqualStr } from './users.ts';
 
 // env.BUNK_ORGANIZER (the service binding) comes from wrangler.jsonc via `wrangler types`; missing = switched off.
 
@@ -32,18 +33,12 @@ function json(data: unknown, status: number, cors: Record<string, string>): Resp
   return new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
 }
 
-export async function handleBunkOrganizerOpen(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400, cors); }
-  const caller = await resolveCaller(env, body);
-  const user = caller ? await getUser(env, caller.username) : null;
-  if (!user) return json({ error: 'Invalid credentials' }, 401, cors);
-  if (!tierAtLeast(user.role, BO_MIN_ROLE)) return json({ error: 'The Bunk Organizer is for people who can change the schedule. Ask an admin.' }, 403, cors);
+export const handleBunkOrganizerOpen = signedIn('editor', async ({ request, env, cors, user }: Call<{ token?: string }>) => {
   if (!env.BUNK_ORGANIZER) return json({ error: 'The Bunk Organizer isn\'t switched on in TeamSync yet.', off: true }, 503, cors);
   if (!env.ROOM_TOKEN_SECRET) return json({ error: 'not set up' }, 503, cors);
   const pass = await signRoomToken(passKey(env), { purpose: 'bunk-organizer', username: user.username }, PASS_TTL_MS);
   return json({ url: new URL('/bo/s/' + pass + '/', request.url).toString() }, 200, cors);
-}
+}, { denied: 'The Bunk Organizer is for people who can change the schedule. Ask an admin.' });
 
 function page(status: number, text: string): Response {
   const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -55,7 +50,7 @@ function page(status: number, text: string): Response {
 // Headers passed on to the Bunk Organizer: what its pages send, nothing about this Worker's own sign-ins.
 const PASS_ON = ['content-type', 'content-length', 'x-filename', 'accept', 'range'];
 
-export async function handleBunkOrganizerProxy(request: Request, env: Env, url: URL): Promise<Response> {
+export const handleBunkOrganizerProxy = checks('public', async (request: Request, env: Env, url: URL): Promise<Response> => {
   const m = url.pathname.match(/^\/bo\/s\/([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(\/.*)?$/);
   if (!m) return page(404, 'Not found.');
   if (!m[2]) return Response.redirect(new URL('/bo/s/' + m[1] + '/', url).toString() + url.search, 302);
@@ -94,17 +89,14 @@ export async function handleBunkOrganizerProxy(request: Request, env: Env, url: 
     out.headers.set('Cache-Control', file ? 'private, max-age=600' : 'no-store');
   }
   return out;
-}
+});
 
 // For checking it works without anyone's login: the office PC's hub key, a few read-only addresses only.
 //   GET /bo/probe?path=api/recent   Authorization: Bearer <HUB_SYNC_TOKEN>
 // __sync = copy changed saved jobs out to lasting storage now (__sync-full: every file), with a report.
 const PROBE_PATHS: Record<string, string> = { 'api/ping': 'api/ping', 'api/recent': 'api/recent', 'api/version': 'api/version', '__sync': '__sync', '__sync-full': '__sync?full=1', 'api/reopen': 'api/reopen', 'api/status': 'api/status' };
-export async function handleBunkOrganizerProbe(request: Request, env: Env, url: URL): Promise<Response> {
-  const secret = env.HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!secret || secret.length < 32 || !given || !timingSafeEqualStr(given, secret)) return new Response('unauthorized', { status: 401 });
+export const handleBunkOrganizerProbe = checks('hub', async (request: Request, env: Env, url: URL): Promise<Response> => {
+  if (checkKey(request, env, 'hub') !== 'ok') return new Response('unauthorized', { status: 401 });
   const path = url.searchParams.get('path') || '';
   if (!Object.prototype.hasOwnProperty.call(PROBE_PATHS, path)) return new Response('not allowed', { status: 400 });
   if (!env.BUNK_ORGANIZER) return new Response('not switched on', { status: 503 });
@@ -116,4 +108,4 @@ export async function handleBunkOrganizerProbe(request: Request, env: Env, url: 
   if (path === 'api/status') target += '?job=' + encodeURIComponent(url.searchParams.get('job') || '');
   const res = await env.BUNK_ORGANIZER.fetch(new Request(target, init));
   return new Response(await res.text(), { status: res.status, headers: { 'Content-Type': 'application/json', 'X-BO-Ms': String(Date.now() - t) } });
-}
+});

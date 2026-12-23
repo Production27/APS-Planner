@@ -61,3 +61,18 @@ test('a damaged file, a bad path and a file too large are refused', async () => 
   for (const p of ['..%2Fa', 'C%3A%5Ca', '%2Fa', 'a%2F%2Fb', 'a%2F..%2Fb', 'a.', '%E0%A4%A']) assert.equal(cleanSawPath(p), '');
   assert.equal(cleanSawPath('Batches%5CB%5CB.xml'), 'Batches/B/B.xml');
 });
+
+test('files nobody collected for a week: the admins are told once a week, and nothing is deleted', async () => {
+  const { noticeUncollected } = await import('./saw-files.ts');
+  const { makeFakeR2 } = await import('./test-fakes.mjs');
+  const kv = new Map(), now = Date.now(), DAY = 86400e3;
+  const env = { BACKUP_BUCKET: makeFakeR2(), USERS_KV: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => { kv.set(k, v); } }, APS_ROOM: { idFromName: () => 'id', get: () => ({ fetch: async () => new Response('{}') }) } };
+  assert.equal(await noticeUncollected(env, now), false, 'nothing waiting');
+  env.BACKUP_BUCKET.set('sawfiles/2026-12-01T', 'x', { uploaded: new Date(now - 6 * DAY) });
+  assert.equal(await noticeUncollected(env, now), false);
+  assert.equal(await noticeUncollected(env, now + 2 * DAY), true);
+  assert.match(kv.get('admin_notices'), /Saw files not collected/);
+  assert.equal(await noticeUncollected(env, now + 3 * DAY), false);
+  assert.equal(await noticeUncollected(env, now + 10 * DAY), true);
+  assert.equal(env.BACKUP_BUCKET.store.size, 1);
+});

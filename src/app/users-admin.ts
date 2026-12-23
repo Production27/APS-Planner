@@ -141,7 +141,7 @@ export function showAddUserForm(): void {
   (document.getElementById('userFormUsername') as HTMLInputElement).value = '';
   (document.getElementById('userFormUsername') as HTMLInputElement).disabled = false;
   (document.getElementById('userFormPassword') as HTMLInputElement).value = '';
-  (document.getElementById('userFormPassword') as HTMLInputElement).placeholder = 'at least 6 characters';
+  (document.getElementById('userFormPassword') as HTMLInputElement).placeholder = 'at least 8 characters';
   document.getElementById('userFormPasswordLabel')!.textContent = 'Password';
   (document.getElementById('userFormDisplayName') as HTMLInputElement).value = '';
   (document.getElementById('userFormEmail') as HTMLInputElement).value = '';
@@ -197,8 +197,8 @@ export async function submitUserForm(): Promise<void> {
 
   try {
     if (editingUserFormUsername) {
-      if (password && password.length < 6) {
-        hintEl.textContent = 'Password must be at least 6 characters (leave blank to keep the current one).';
+      if (password && password.length < 8) {
+        hintEl.textContent = 'Password must be at least 8 characters (leave blank to keep the current one).';
         hintEl.style.display = 'block';
         return;
       }
@@ -218,8 +218,8 @@ export async function submitUserForm(): Promise<void> {
       logActivity('updated user account "' + displayName + '"');
       showToast('User updated', 'success');
     } else {
-      if (!password || password.length < 6) {
-        hintEl.textContent = 'Password must be at least 6 characters.';
+      if (!password || password.length < 8) {
+        hintEl.textContent = 'Password must be at least 8 characters.';
         hintEl.style.display = 'block';
         return;
       }
@@ -244,7 +244,7 @@ export async function submitUserForm(): Promise<void> {
 }
 
 export async function resetUserPasswordUI(username: string, displayName: string): Promise<void> {
-  const newPassword = window.prompt('New password for ' + displayName + ' (at least 6 characters):');
+  const newPassword = window.prompt('New password for ' + displayName + ' (at least 8 characters):');
   if (newPassword === null) { showToast('Cancelled — password not changed', 'info'); return; }
   if (!newPassword) { showToast('Cancelled — no password entered', 'info'); return; }
   try {
@@ -278,7 +278,7 @@ export async function changeMyPasswordUI(): Promise<void> {
   const username = getStoredUsername();
   const currentPassword = window.prompt('Current password:');
   if (!currentPassword) { showToast('Cancelled — password not changed', 'info'); return; }
-  const newPassword = window.prompt('New password (at least 6 characters):');
+  const newPassword = window.prompt('New password (at least 8 characters):');
   if (newPassword === null) { showToast('Cancelled — password not changed', 'info'); return; }
   if (!newPassword) { showToast('Cancelled — no password entered', 'info'); return; }
   try {

@@ -1,16 +1,20 @@
+import { signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { VALID_TIERS } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 import {
-  getUser, putUser, deleteUser, listAllUsers,
-  hashPasswordPBKDF2, genSaltHex, normalizeUsername, resolveCaller,
-  verifyCredentials, bumpAuthFailure, setAccountEmail, clearAccountEmail
+  listAllUsers, toRoster,
+  hashPasswordPBKDF2, genSaltHex, normalizeUsername,
+  verifyCredentials, bumpAuthFailure
 } from './users.ts';
+import { changeAccount, currentUser, currentUsers } from './accounts.ts';
+import type { AccountResult } from './accounts.ts';
 import { signRoomToken } from './room-token.ts';
 import type { Identity, UserRecord } from './types.ts';
 import { recordAudit, clientIp } from './audit.ts';
 
-// Re-checked fresh from KV rather than trusted off the token: an
+// Re-checked against the account as it is now rather than trusted off the token: an
 // admin-gated endpoint must not honor a caller demoted after their token
 // was minted, only after the token's own TTL expires. Shared by every
 // admin-only handler below so a future one can't accidentally skip the
@@ -18,34 +22,36 @@ import { recordAudit, clientIp } from './audit.ts';
 // used to (both trusted caller.role straight off the token until this).
 export async function requireAdmin(env: Env, caller: Identity | null, corsHeaders: Record<string, string>): Promise<{ error?: Response; user?: UserRecord }> {
   if (!caller) return { error: jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders) };
-  const user = await getUser(env, caller.username);
+  const user = await currentUser(env, caller.username);
   if (!user || user.role !== "admin") return { error: jsonResponse({ error: "Admin access required" }, 403, corsHeaders) };
   return { user };
 }
 
-export async function handleUsersList(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  const admin = await requireAdmin(env, caller, corsHeaders);
-  if (admin.error) return admin.error;
-  const users = await listAllUsers(env);
-  return jsonResponse({ users }, 200, corsHeaders);
+// The answer when an account change was refused (accounts.ts).
+export function accountProblem(r: AccountResult, corsHeaders: Record<string, string>): Response {
+  const say: Record<string, [string, number]> = {
+    'not-admin': ["Admin access required", 403], missing: ["User not found", 404], taken: ["That username is already taken", 409],
+    changed: ["That account was just changed. Try again.", 409],
+  };
+  const [error, status] = say[r.problem || ''] || [r.error || "Something went wrong", r.problem === 'email' ? 400 : 503];
+  return jsonResponse({ error }, status, corsHeaders);
 }
+
+export const handleUsersList = signedIn('admin', async ({ env, cors: corsHeaders }: Call<{ token?: string }>) => {
+  const fresh = await currentUsers(env);
+  const users = fresh ? toRoster(fresh) : await listAllUsers(env);
+  return jsonResponse({ users }, 200, corsHeaders);
+});
 
 // Deliberately NOT admin-gated (unlike handleUsersList above) — this
 // powers the client's per-checklist-stage "Visible to" picker, which any
 // logged-in team member needs to pick a teammate from, not just admins.
 // Strips role/createdAt/etc. down to just {username, displayName} so it
 // can't be used as a lightweight admin-only-data leak.
-export async function handleUsersRoster(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  if (!caller) return jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders);
+export const handleUsersRoster = signedIn('user', async ({ env, cors: corsHeaders }: Call<{ token?: string }>) => {
   const users = await listAllUsers(env);
   return jsonResponse({ users: users.map(function(u) { return { username: u.username, displayName: u.displayName, isLead: !!u.isLead }; }) }, 200, corsHeaders);
-}
+});
 
 interface UsersAddBody {
   token?: string;
@@ -58,12 +64,7 @@ interface UsersAddBody {
   newEmail?: string;
 }
 
-export async function handleUsersAdd(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: UsersAddBody;
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  const admin = await requireAdmin(env, caller, corsHeaders);
-  if (admin.error) return admin.error;
+export const handleUsersAdd = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<UsersAddBody>) => {
 
   const newUsername = normalizeUsername(body.newUsername);
   const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
@@ -78,10 +79,10 @@ export async function handleUsersAdd(request: Request, env: Env, corsHeaders: Re
   if (!newUsername || !/^[a-z0-9._-]{2,40}$/.test(newUsername)) {
     return jsonResponse({ error: "Username must be 2-40 characters (letters, numbers, . _ -)" }, 400, corsHeaders);
   }
-  if (newPassword.length < 6) {
-    return jsonResponse({ error: "Password must be at least 6 characters" }, 400, corsHeaders);
+  if (newPassword.length < 8) {
+    return jsonResponse({ error: "Password must be at least 8 characters" }, 400, corsHeaders);
   }
-  if (await getUser(env, newUsername)) {
+  if (await currentUser(env, newUsername)) {
     return jsonResponse({ error: "That username is already taken" }, 409, corsHeaders);
   }
 
@@ -97,12 +98,11 @@ export async function handleUsersAdd(request: Request, env: Env, corsHeaders: Re
     salt,
     createdAt: Date.now()
   };
-  const linkError = await setAccountEmail(env, record, body.newEmail, true);
-  if (linkError) return jsonResponse({ error: linkError }, 400, corsHeaders);
-  await putUser(env, record);
-  await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Added user account', item: newUsername, ip: clientIp(request), details: 'role: ' + newRole + (newAssignedProjectId ? ', project: ' + newAssignedProjectId : '') });
+  const saved = await changeAccount(env, { op: 'create', actor: user.username, record, email: { address: body.newEmail, confirmed: true } });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
+  await recordAudit(env, { user: user.username, role: 'admin', action: 'Added user account', item: newUsername, ip: clientIp(request), details: 'role: ' + newRole + (newAssignedProjectId ? ', project: ' + newAssignedProjectId : '') });
   return jsonResponse({ success: true }, 200, corsHeaders);
-}
+});
 
 interface RoleProjectChangeBody {
   newRole?: string;
@@ -143,15 +143,10 @@ interface UsersUpdateBody extends RoleProjectChangeBody {
   newEmail?: string;
 }
 
-export async function handleUsersUpdate(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: UsersUpdateBody;
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  const admin = await requireAdmin(env, caller, corsHeaders);
-  if (admin.error) return admin.error;
+export const handleUsersUpdate = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<UsersUpdateBody>) => {
 
   const targetUsername = normalizeUsername(body.targetUsername);
-  const target = await getUser(env, targetUsername);
+  const target = await currentUser(env, targetUsername);
   if (!target) return jsonResponse({ error: "User not found" }, 404, corsHeaders);
 
   if (!body.newRole || !VALID_TIERS.includes(body.newRole)) {
@@ -161,109 +156,88 @@ export async function handleUsersUpdate(request: Request, env: Env, corsHeaders:
     return jsonResponse({ error: "Invalid project assignment" }, 400, corsHeaders);
   }
 
-  if (target.role === "admin" && body.newRole !== "admin") {
-    const all = await listAllUsers(env);
-    const adminCount = all.filter(u => u.role === "admin").length;
-    if (adminCount <= 1) {
-      return jsonResponse({ error: "Can't demote the last admin account" }, 400, corsHeaders);
-    }
-  }
-
-  // Captured before mutating target below.
-  const { roleChanged, projectChanged, newAssignedProjectId } = computeRoleProjectChange(target, body);
-
-  target.role = body.newRole;
-  target.assignedProjectId = newAssignedProjectId;
-  target.isLead = !!body.newIsLead;
-  if (body.newEmail !== undefined) {
-    const linkError = await setAccountEmail(env, target, body.newEmail, true);
-    if (linkError) return jsonResponse({ error: linkError }, 400, corsHeaders);
-  }
-  await putUser(env, target);
+  const saved = await changeAccount(env, {
+    op: 'change', username: targetUsername, actor: user.username,
+    set: { role: body.newRole, assignedProjectId: computeRoleProjectChange(target, body).newAssignedProjectId, isLead: !!body.newIsLead },
+    email: body.newEmail !== undefined ? { address: body.newEmail, confirmed: true } : undefined,
+  });
+  if (saved.problem === 'last-admin') return jsonResponse({ error: "Can't demote the last admin account" }, 400, corsHeaders);
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
+  const now = saved.user!;
+  const { roleChanged, projectChanged } = computeRoleProjectChange(saved.before!, body);
 
   if (roleChanged || projectChanged) {
     await kickUserFromRoom(env, targetUsername);
   }
-  await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Changed user account', item: targetUsername, ip: clientIp(request), details: 'role: ' + target.role + ', project: ' + (target.assignedProjectId || 'all') + ', lead: ' + (target.isLead ? 'yes' : 'no') + ', email: ' + (target.email || 'none') });
+  await recordAudit(env, { user: user.username, role: 'admin', action: 'Changed user account', item: targetUsername, ip: clientIp(request), details: 'role: ' + now.role + ', project: ' + (now.assignedProjectId || 'all') + ', lead: ' + (now.isLead ? 'yes' : 'no') + ', email: ' + (now.email || 'none') });
 
   return jsonResponse({ success: true }, 200, corsHeaders);
-}
+});
 
-export async function handleUsersRemove(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; targetUsername?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  const admin = await requireAdmin(env, caller, corsHeaders);
-  if (admin.error) return admin.error;
+export const handleUsersRemove = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; targetUsername?: string }>) => {
 
   const targetUsername = normalizeUsername(body.targetUsername);
-  const target = await getUser(env, targetUsername);
-  if (!target) return jsonResponse({ error: "User not found" }, 404, corsHeaders);
-
-  if (target.role === "admin") {
-    const all = await listAllUsers(env);
-    const adminCount = all.filter(u => u.role === "admin").length;
-    if (adminCount <= 1) {
-      return jsonResponse({ error: "Can't remove the last admin account" }, 400, corsHeaders);
-    }
-  }
-
-  await clearAccountEmail(env, target);
-  await deleteUser(env, targetUsername);
+  const removed = await changeAccount(env, { op: 'remove', username: targetUsername, actor: user.username });
+  if (removed.problem === 'last-admin') return jsonResponse({ error: "Can't remove the last admin account" }, 400, corsHeaders);
+  if (!removed.ok) return accountProblem(removed, corsHeaders);
   await kickUserFromRoom(env, targetUsername);
-  await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Removed user account', item: targetUsername, ip: clientIp(request) });
+  await recordAudit(env, { user: user.username, role: 'admin', action: 'Removed user account', item: targetUsername, ip: clientIp(request) });
   return jsonResponse({ success: true }, 200, corsHeaders);
-}
+});
 
-export async function handleUsersResetPassword(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; targetUsername?: string; newPassword?: string; currentPassword?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  if (!caller) return jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders);
+export const handleUsersResetPassword = signedIn('user', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; targetUsername?: string; newPassword?: string; currentPassword?: string }>) => {
 
   const targetUsername = normalizeUsername(body.targetUsername);
-  const isSelfService = !!caller.username && caller.username === targetUsername;
+  const isSelfService = !!user.username && user.username === targetUsername;
+  let checkedHash: string | undefined;
   if (isSelfService) {
     // Changing your own password needs the current one, so someone at an
     // unlocked computer can't take over the account.
-    if (!(await verifyCredentials(env, caller.username, body.currentPassword))) {
+    const verified = await verifyCredentials(env, user.username, body.currentPassword);
+    if (!verified) {
       await bumpAuthFailure(env, "authfail:" + targetUsername);
       return jsonResponse({ error: "Your current password is incorrect" }, 403, corsHeaders);
     }
+    checkedHash = verified.passwordHash;
   } else {
     // Same fresh-from-KV recheck as every other admin-gated handler now
-    // uses — this branch used to trust caller.role straight off the
+    // uses — this branch used to trust user.role straight off the
     // token, unlike its siblings, so a demoted admin could reset another
     // user's password until the token's own TTL expired.
-    const admin = await requireAdmin(env, caller, corsHeaders);
+    const admin = await requireAdmin(env, user, corsHeaders);
     if (admin.error) return admin.error;
   }
 
-  const target = await getUser(env, targetUsername);
+  const target = await currentUser(env, targetUsername);
   if (!target) return jsonResponse({ error: "User not found" }, 404, corsHeaders);
 
   const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
-  if (newPassword.length < 6) {
-    return jsonResponse({ error: "Password must be at least 6 characters" }, 400, corsHeaders);
+  if (newPassword.length < 8) {
+    return jsonResponse({ error: "Password must be at least 8 characters" }, 400, corsHeaders);
   }
 
   const salt = genSaltHex();
-  target.passwordHash = await hashPasswordPBKDF2(newPassword, salt);
-  target.salt = salt;
   // Signs out every existing session of this account (see
   // resolveIdentityFromToken()). Someone changing their own password
   // gets a fresh session token in the response below.
-  target.tokensValidAfter = Date.now();
-  await putUser(env, target);
+  const saved = await changeAccount(env, {
+    op: 'change', username: targetUsername, actor: isSelfService ? undefined : user.username,
+    // A reset that landed since the current password was checked wins.
+    expect: isSelfService ? { passwordHash: checkedHash } : undefined,
+    set: { passwordHash: await hashPasswordPBKDF2(newPassword, salt), salt, tokensValidAfter: Date.now() },
+  });
+  if (saved.problem === 'changed') return jsonResponse({ error: "Your current password is incorrect" }, 403, corsHeaders);
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
   // An admin reset also drops the account's open connections. Not done for
-  // a self-service change, which would drop the caller's own connection
+  // a self-service change, which would drop the user's own connection
   // mid-change; other sessions still can't reconnect with their old token.
   if (!isSelfService) await kickUserFromRoom(env, targetUsername);
-  await recordAudit(env, { user: caller.username, role: caller.role, action: isSelfService ? 'Changed own password' : 'Reset user password', item: targetUsername, ip: clientIp(request) });
+  await recordAudit(env, { user: user.username, role: user.role, action: isSelfService ? 'Changed own password' : 'Reset user password', item: targetUsername, ip: clientIp(request) });
   if (isSelfService) {
+    const now = saved.user!;
     // Issued after tokensValidAfter, so this session carries on.
-    const token = await signRoomToken(env.ROOM_TOKEN_SECRET, { username: target.username, displayName: target.displayName, role: target.role, assignedProjectId: target.assignedProjectId || null });
+    const token = await signRoomToken(env.ROOM_TOKEN_SECRET, { username: now.username, displayName: now.displayName, role: now.role, assignedProjectId: now.assignedProjectId || null });
     return jsonResponse({ success: true, token }, 200, corsHeaders);
   }
   return jsonResponse({ success: true }, 200, corsHeaders);
-}
+});

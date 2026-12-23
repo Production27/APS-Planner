@@ -5,8 +5,10 @@
 // one. Ending it revokes the grant and its tokens (the OAuth library
 // deletes them, and handler.ts refuses any call whose grant is gone), so
 // Claude has to be connected again to use it.
+import { signedIn } from '../route-auth.ts';
+import type { Call } from '../route-auth.ts';
 import { jsonResponse } from '../http.ts';
-import { resolveCaller, getUser } from '../users.ts';
+import { getUser } from '../users.ts';
 import { recordAudit, clientIp } from '../audit.ts';
 import { oauthHelpers, grantUserId, LAST_USED_PREFIX } from './policy.ts';
 import type { GrantMetadata, OAuthHelpersLike } from './policy.ts';
@@ -47,15 +49,11 @@ async function listApps(env: Env, helpers: OAuthHelpersLike, userId: string, val
   return apps;
 }
 
-export async function handleConnectedApps(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; action?: string; grantId?: unknown };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  if (!caller) return jsonResponse({ error: 'Invalid credentials' }, 401, corsHeaders);
+export const handleConnectedApps = signedIn('user', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; action?: string; grantId?: unknown }>) => {
   const helpers = oauthHelpers(env);
   if (!helpers) return jsonResponse({ available: false, apps: [] }, 200, corsHeaders);
-  const userId = grantUserId(caller.username);
-  const account = await getUser(env, caller.username);
+  const userId = grantUserId(user.username);
+  const account = await getUser(env, user.username);
   const validAfter = Math.max(account && typeof account.tokensValidAfter === 'number' ? account.tokensValidAfter : 0, account && typeof account.createdAt === 'number' ? account.createdAt : 0);
 
   if (body.action === 'disconnect') {
@@ -64,9 +62,9 @@ export async function handleConnectedApps(request: Request, env: Env, corsHeader
     if (!mine) return jsonResponse({ error: 'That connection is already gone.' }, 404, corsHeaders);
     await helpers.revokeGrant(grantId, userId);
     try { await env.USERS_KV.delete(LAST_USED_PREFIX + grantId); } catch (e) { console.error('Connector last-used cleanup failed:', e); }
-    await recordAudit(env, { user: caller.username, role: caller.role, action: 'Disconnected Claude', ip: clientIp(request), details: mine.clientName });
+    await recordAudit(env, { user: user.username, role: user.role, action: 'Disconnected Claude', ip: clientIp(request), details: mine.clientName });
   } else if (body.action !== undefined && body.action !== 'list') {
     return jsonResponse({ error: 'Unknown action' }, 400, corsHeaders);
   }
   return jsonResponse({ available: true, apps: await listApps(env, helpers, userId, validAfter) }, 200, corsHeaders);
-}
+});

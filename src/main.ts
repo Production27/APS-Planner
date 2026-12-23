@@ -114,7 +114,7 @@ import {
   buildSubUnitClusters, isCalendarJobSpanTaskId, buildCalendarJobRows, collapsedPhaseIds,
 } from './views/gantt';
 import {
-  sendPresenceUpdate, presenceAvatarColor, presenceInitials, presenceAnimDelay, renderPresenceAvatars,
+  sendPresenceUpdate, presenceHeartbeat, presenceAvatarColor, presenceInitials, presenceAnimDelay, renderPresenceAvatars,
 } from './sync/presence';
 import {
   initSyncIndicator, setSyncIndicator, scheduleOfflineEscalation, cancelOfflineEscalation, isBusyEditing,
@@ -664,6 +664,7 @@ declare global {
     setHeaderScroll: typeof setHeaderScroll;
     setupScrollSync: typeof setupScrollSync;
     sendPresenceUpdate: typeof sendPresenceUpdate;
+    presenceHeartbeat: typeof presenceHeartbeat;
     presenceAvatarColor: typeof presenceAvatarColor;
     presenceInitials: typeof presenceInitials;
     presenceAnimDelay: typeof presenceAnimDelay;
@@ -1235,6 +1236,7 @@ window.buildCalendarJobRows = buildCalendarJobRows as any;
 window.setHeaderScroll = setHeaderScroll;
 window.setupScrollSync = setupScrollSync;
 window.sendPresenceUpdate = sendPresenceUpdate;
+window.presenceHeartbeat = presenceHeartbeat;
 window.presenceAvatarColor = presenceAvatarColor;
 window.presenceInitials = presenceInitials;
 window.presenceAnimDelay = presenceAnimDelay;

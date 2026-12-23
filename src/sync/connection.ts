@@ -228,6 +228,7 @@ function handleRoomSocketError(err: unknown): void {
   console.error('Room socket error', err);
 }
 function handleRoomSocketMessageEvent(event: { data: string }): void {
+  if (event.data === 'pong') return; // the answer to a background tab's "ping" (presence.ts)
   try {
     handleRoomMessage(JSON.parse(event.data));
   } catch (err) {

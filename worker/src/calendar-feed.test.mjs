@@ -1,3 +1,4 @@
+import { answerAccount } from './test-fakes.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleCalendarFeedLink, handleCalendarFeed, buildFeedIcs, eventOccurrences } from './calendar-feed.ts';
@@ -31,7 +32,7 @@ const PROJECT = {
 function makeEnv(users) {
   const store = new Map();
   for (const u of users) store.set('user:' + u.username, JSON.stringify(u));
-  return {
+  const env = {
     ROOM_TOKEN_SECRET: 'test-secret',
     USERS_KV: {
       async get(k) { return store.has(k) ? store.get(k) : null; },
@@ -42,11 +43,12 @@ function makeEnv(users) {
     APS_ROOM: {
       idFromName(name) { return { name }; },
       get() {
-        return { fetch: async (u) => String(u).endsWith('/internal/export') ? new Response(JSON.stringify({ projects: { p1: PROJECT } })) : new Response('ok') };
+        return { fetch: async (u, init) => (await answerAccount(env, u, init)) || (String(u).endsWith('/internal/export') ? new Response(JSON.stringify({ projects: { p1: PROJECT } })) : new Response('ok')) };
       },
     },
     store,
   };
+  return env;
 }
 
 const user = (username, role, extra = {}) => ({ username, displayName: username, role, assignedProjectId: null, passwordHash: '', salt: '', createdAt: 1, ...extra });

@@ -1,7 +1,7 @@
 // Maintenance-mode banner + admin toggle (see worker's maintenance.ts).
-// Same "poll rather than push" shape as version-check.ts, on a shorter
-// interval since a maintenance window is meant to be brief and worth
-// catching promptly, not eventually. Deliberately does NOT block
+// The server tells open apps the moment it changes (maintenancePushed()
+// below); the check here covers whoever missed that, and older servers.
+// Deliberately does NOT block
 // #loginOverlay — an admin needs to be able to log in during a
 // maintenance window to turn it back off, and gating login itself would
 // have no upside (login doesn't touch shared project data). The block
@@ -15,11 +15,20 @@ interface MaintenanceStatus {
   message: string;
 }
 
+// When it was last checked, whether it was on, and when the server last told us.
+let checkedAt = 0, wasActive = false, pushedAt = 0;
+const CHECK_EVERY_MS = 5 * 60 * 1000;
+// What the check reads can be up to a minute behind what the server just said.
+const PUSH_WINS_MS = 90 * 1000;
+
 export async function checkMaintenanceStatus(): Promise<void> {
+  if (Date.now() - pushedAt < PUSH_WINS_MS) return;
+  checkedAt = Date.now();
   try {
     const res = await fetch(API_BASE_URL + 'maintenance-status?_v=' + Date.now(), { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
+    if (Date.now() - pushedAt < PUSH_WINS_MS) return; // changed while this was on its way
     applyMaintenanceStatus(data);
   } catch (err) {
     // Offline or a network hiccup — not worth surfacing, same reasoning
@@ -32,6 +41,7 @@ export async function checkMaintenanceStatus(): Promise<void> {
 // apply the worker's response immediately, without waiting for the next
 // poll to reflect an admin's own change back to themselves.
 export function applyMaintenanceStatus(status: MaintenanceStatus | null | undefined): void {
+  wasActive = !!(status && status.active);
   const shouldBlock = !!(status && status.active) && roleConfirmed && currentUserRole !== 'admin';
   const overlay = document.getElementById('maintenanceOverlay')!;
   overlay.classList.toggle('show', shouldBlock);
@@ -53,6 +63,11 @@ export function applyMaintenanceStatus(status: MaintenanceStatus | null | undefi
     enableBtn.textContent = isActive ? 'Turn Off Maintenance Mode' : 'Turn On Maintenance Mode';
     enableBtn.onclick = function() { setMaintenanceMode(!isActive); };
   }
+}
+
+export function maintenancePushed(status: MaintenanceStatus | null | undefined): void {
+  pushedAt = Date.now();
+  applyMaintenanceStatus(status);
 }
 
 export function toggleMaintenancePanel(): void {
@@ -86,4 +101,10 @@ export async function setMaintenanceMode(active: boolean): Promise<void> {
 document.addEventListener('visibilitychange', function() {
   if (document.visibilityState === 'visible') checkMaintenanceStatus();
 });
-setInterval(checkMaintenanceStatus, 30 * 1000);
+// Every 5 minutes, or every 30 seconds while it is on so nobody waits for the
+// all-clear. Not in a background tab: the line above checks when it comes back.
+export function maintenanceTick(): void {
+  if (document.visibilityState !== 'visible') return;
+  if (wasActive || Date.now() - checkedAt >= CHECK_EVERY_MS) checkMaintenanceStatus();
+}
+setInterval(maintenanceTick, 30 * 1000);

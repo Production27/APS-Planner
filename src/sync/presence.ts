@@ -47,7 +47,16 @@ function sendPresenceUpdate(): void {
 // this happened live twice before this heartbeat existed. A stopped tab's
 // entry simply stops getting refreshed and ages out server-side; nothing
 // special has to happen client-side for cleanup.
-setInterval(sendPresenceUpdate, 25000);
+// Once a minute (the server waits three). A tab in the background only
+// sends a bare "ping", which keeps its bubble up without waking the server.
+const PRESENCE_EVERY_MS = 60000;
+function presenceHeartbeat(): void {
+  if (!document.hidden) { sendPresenceUpdate(); return; }
+  if (!roomSocket || roomSocket.readyState !== 1) return;
+  try { roomSocket.send('ping'); } catch (e) { /* best-effort, as above */ }
+}
+setInterval(presenceHeartbeat, PRESENCE_EVERY_MS);
+document.addEventListener('visibilitychange', function() { if (!document.hidden) sendPresenceUpdate(); });
 
 const PRESENCE_AVATAR_COLORS = ['#3949ab', '#00897b', '#c62828', '#f0ad4e', '#7e57c2', '#00acc1', '#8d6e63', '#5c6bc0'];
 function presenceAvatarColor(key: string | null | undefined): string {
@@ -108,6 +117,7 @@ function renderPresenceAvatars(): void {
 
 export {
   sendPresenceUpdate,
+  presenceHeartbeat,
   presenceAvatarColor,
   presenceInitials,
   presenceAnimDelay,
