@@ -66,7 +66,7 @@ test('Backups window: shows the age of the last good copy, warns when a part is 
   await page.route(WORKER_ORIGIN + '/restore-backup', (route) => {
     const body = JSON.parse(route.request().postData());
     restores.push(body);
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body.accounts ? { success: true } : { missing: ['cat', 'dan'] }) });
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body.accounts ? { success: true, withoutEmail: ['cat'] } : { missing: ['cat', 'dan'] }) });
   });
   await page.evaluate(() => openBackupsModal());
   const line = page.locator('#backupsListStatus');
@@ -76,10 +76,13 @@ test('Backups window: shows the age of the last good copy, warns when a part is 
   await line.locator('select').selectOption('accounts');
   await expect(page.locator('#backupsList [data-action="download"]')).toHaveCount(0);
   expect(asked).toEqual(['projects', 'accounts']);
+  const said = [];
+  page.on('dialog', (d) => { said.push(d.message()); d.accept(); });
   await page.evaluate(() => { const answers = ['Cat, nobody', 'RESTORE']; window.prompt = () => answers.shift(); });
   await page.locator('#backupsList [data-action="restore"]').click();
   await expect.poll(() => restores.length).toBe(2);
   expect(restores[1]).toMatchObject({ key: 'backups-accounts/accounts-1.json', confirm: 'RESTORE', accounts: ['cat'] });
+  await expect.poll(() => said.join(' ')).toContain('Brought back without their email address, because another account uses it now: cat');
 });
 
 test('restoreBackupFile: declining the initial confirm cancels without calling the Worker', async ({ page }) => {

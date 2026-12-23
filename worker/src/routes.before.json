@@ -1,0 +1,599 @@
+{
+ "GET /health": {
+  "200 | application/json | * | status,time": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /health": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /sso/config": {
+  "200 | application/json | * | google": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /sso/config": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /sso/google/start": {
+  "400 | text/plain | - | Sign-in was started from a page that isn't TeamSync.": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /sso/google/start": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /sso/google/callback": {
+  "400 | text/plain | - | This sign-in link has expired. Go back to TeamSync and try again.": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /sso/google/callback": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /sso/redeem": {
+  "401 | application/json | * | {\"error\":\"That sign-in has expired — try again.\"}": "nobody, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled"
+ },
+ "GET /sso/redeem": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /sso/settings": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | configured,redirectUri,settings": "admin"
+ },
+ "GET /sso/settings": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /sso/link-ticket": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "400 | application/json | * | {\"error\":\"Sign in with Google isn't turned on\"}": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /sso/link-ticket": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /account/me": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | displayName,email,emailConfirmed,username": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /account/me": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /account/email": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Your password is incorrect\"}": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /account/email": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /": {
+  "405 | application/json | * | {\"error\":\"Method not allowed\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled"
+ },
+ "PUT /": {
+  "405 | application/json | * | {\"error\":\"Method not allowed\"}": "admin"
+ },
+ "GET /auth": {
+  "405 | application/json | * | {\"error\":\"Method not allowed\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /auth": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled"
+ },
+ "PUT /auth": {
+  "405 | application/json | * | {\"error\":\"Method not allowed\"}": "admin"
+ },
+ "POST /auth/mfa": {
+  "401 | application/json | * | {\"error\":\"Your sign-in timed out — enter your password again.\",\"restart\":true}": "nobody, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled"
+ },
+ "GET /auth/mfa": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /mfa/status": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | enabled,enabledAt,recoveryCodesLeft,required": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /mfa/status": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /mfa/setup": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\",\"restart\":false}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Incorrect password\"}": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /mfa/setup": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /mfa/enable": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\",\"restart\":false}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "410 | application/json | * | {\"error\":\"Setup timed out — start again.\"}": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /mfa/enable": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /mfa/disable": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | success": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /mfa/disable": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /mfa/recovery-codes": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "400 | application/json | * | {\"error\":\"Two-step verification isn't on\"}": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /mfa/recovery-codes": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /users/reset-mfa": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "404 | application/json | * | {\"error\":\"User not found\"}": "admin"
+ },
+ "GET /users/reset-mfa": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /security/policy": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | policy": "admin"
+ },
+ "GET /security/policy": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /trigger-backup": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | key,success": "admin"
+ },
+ "GET /trigger-backup": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /list-backups": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | backups": "admin"
+ },
+ "GET /list-backups": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /download-backup": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "400 | application/json | * | {\"error\":\"Missing key\"}": "admin"
+ },
+ "GET /download-backup": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /restore-backup": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "400 | application/json | * | {\"error\":\"Missing key\"}": "admin"
+ },
+ "GET /restore-backup": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /users/list": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | users": "admin"
+ },
+ "GET /users/list": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /users/roster": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | users": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /users/roster": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /users/add": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "400 | application/json | * | {\"error\":\"Username must be 2-40 characters (letters, numbers, . _ -)\"}": "admin"
+ },
+ "GET /users/add": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /users/update": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "404 | application/json | * | {\"error\":\"User not found\"}": "admin"
+ },
+ "GET /users/update": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /users/remove": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "404 | application/json | * | {\"error\":\"User not found\"}": "admin"
+ },
+ "GET /users/remove": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /users/reset-password": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "404 | application/json | * | {\"error\":\"User not found\"}": "admin"
+ },
+ "GET /users/reset-password": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /report-error": {
+  "200 | application/json | * | success": "nobody, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled"
+ },
+ "GET /report-error": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /errors/list": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | errors": "admin"
+ },
+ "GET /errors/list": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /admin/notices": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | items,seenAt,unread": "admin"
+ },
+ "GET /admin/notices": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /admin/notices/seen": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "400 | application/json | * | {\"error\":\"Invalid time\"}": "admin"
+ },
+ "GET /admin/notices/seen": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /maintenance-status": {
+  "200 | application/json | * | active,message": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /maintenance-status": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /maintenance-status/set": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | status,success": "admin"
+ },
+ "GET /maintenance-status/set": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /audit/export": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | cursor,entries": "admin"
+ },
+ "GET /audit/export": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /data/delete/status": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | scheduled": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /data/delete/status": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /data/delete/schedule": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "400 | application/json | * | {\"error\":\"Type \\\"DELETE ALL DATA\\\" exactly to confirm\"}": "admin"
+ },
+ "GET /data/delete/schedule": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /data/delete/cancel": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | scheduled": "admin"
+ },
+ "GET /data/delete/cancel": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /data/export": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
+  "200 | application/json | * | attachments,exportedAt,exportedBy,format,notes,projects,users": "admin"
+ },
+ "GET /data/export": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /notifications/state": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | state": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /notifications/state": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /calendar-feed/link": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | feedToken": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /calendar-feed/link": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /cal/*": {
+  "404 | text/plain | * | Not found": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /cal/*": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /hub/sync": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled",
+  "400 | application/json | - | {\"error\":\"jobs must be a list\"}": "hub key",
+  "400 | application/json | - | {\"error\":\"bad json\"}": "hub key, garbled",
+  "503 | application/json | - | {\"error\":\"hub sync is not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "GET /hub/sync": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /hub/folders": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | folders,scannedAt": "demoted admin, editor, projectAdmin, admin",
+  "403 | application/json | * | {\"error\":\"Only people who can change jobs can link a folder.\"}": "viewer, commenter"
+ },
+ "GET /hub/folders": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /hub/stages": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled",
+  "400 | application/json | - | {\"error\":\"action must be \\\"list\\\", \\\"assign\\\" or \\\"drop\\\"\"}": "hub key",
+  "400 | application/json | - | {\"error\":\"bad json\"}": "hub key, garbled",
+  "503 | application/json | - | {\"error\":\"hub sync is not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "GET /hub/stages": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /hub/progress": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled",
+  "200 | application/json | * | jobs,phases,tasks": "demoted admin, viewer, commenter, editor, projectAdmin, admin",
+  "200 | application/json | * | list": "hub key, hub key, garbled",
+  "401 | application/json | * | {\"error\":\"unauthorized\"}": "saw key, wrong key, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "GET /hub/progress": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /hub/built": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "404 | application/json | * | {\"error\":\"No such job.\"}": "demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key",
+  "401 | application/json | * | {\"error\":\"unauthorized\"}": "saw key, wrong key, hub key, not set up, saw key, not set up"
+ },
+ "GET /hub/built": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /hub/saw": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, wrong key, hub key, garbled",
+  "400 | application/json | - | {\"error\":\"saw: a short name is required\"}": "saw key",
+  "400 | application/json | - | {\"error\":\"bad json\"}": "saw key, garbled",
+  "503 | application/json | - | {\"error\":\"saw sync is not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "GET /hub/saw": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled",
+  "200 | application/json | - | matched,saws": "hub key, hub key, garbled",
+  "503 | application/json | - | {\"error\":\"hub sync is not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "POST /hub/saw/file": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, wrong key, hub key, garbled",
+  "400 | application/json | - | {\"error\":\"X-Saw\"}": "saw key, saw key, garbled",
+  "503 | application/json | - | {\"error\":\"not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "GET /hub/saw/file": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled",
+  "400 | application/json | - | {\"error\":\"key\"}": "hub key, hub key, garbled",
+  "503 | application/json | - | {\"error\":\"not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "GET /hub/saw/files": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled",
+  "200 | application/json | - | files": "hub key, hub key, garbled",
+  "503 | application/json | - | {\"error\":\"not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "POST /hub/saw/files": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /hub/saw/files/done": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled",
+  "400 | application/json | - | {\"error\":\"keys\"}": "hub key",
+  "400 | application/json | - | {\"error\":\"bad json\"}": "hub key, garbled",
+  "503 | application/json | - | {\"error\":\"not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "GET /hub/saw/files/done": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /hub/mail/*": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled",
+  "404 | application/json | - | {\"error\":\"not found\"}": "hub key, hub key, garbled",
+  "503 | application/json | - | {\"error\":\"hub is not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "POST /hub/mail/*": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled",
+  "200 | application/json | - | mail": "hub key",
+  "400 | application/json | - | {\"error\":\"bad json\"}": "hub key, garbled",
+  "503 | application/json | - | {\"error\":\"hub is not set up\"}": "hub key, not set up, saw key, not set up"
+ },
+ "PUT /hub/mail/*": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "admin"
+ },
+ "POST /hub/report": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | dates,report": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /hub/report": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /assistant/chat": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "503 | application/json | * | {\"error\":\"The assistant isn't set up yet.\"}": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /assistant/chat": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /assistant/confirm": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "400 | application/json | * | {\"error\":\"That isn't a change the assistant can make.\"}": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /assistant/confirm": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /assistant/probe": {
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled, hub key, not set up, saw key, not set up",
+  "400 | application/json | - | {\"error\":\"question is required\"}": "hub key",
+  "400 | application/json | - | {\"error\":\"bad json\"}": "hub key, garbled"
+ },
+ "GET /assistant/probe": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /bo/open": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "503 | application/json | * | {\"error\":\"The Bunk Organizer isn't switched on in TeamSync yet.\",\"off\":true}": "demoted admin, editor, projectAdmin, admin",
+  "403 | application/json | * | {\"error\":\"The Bunk Organizer is for people who can change the schedule. Ask an admin.\"}": "viewer, commenter"
+ },
+ "GET /bo/open": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /bo/probe": {
+  "401 | text/plain | - | unauthorized": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, saw key, wrong key, saw key, garbled, hub key, not set up, saw key, not set up",
+  "400 | text/plain | - | not allowed": "hub key, hub key, garbled"
+ },
+ "POST /bo/probe": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /bo/s/*": {
+  "404 | text/html | - | <!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Bunk Organizer</title><body style=\"font:16px system-ui,sans-serif;margin:40px;color:#1F2329\"><p>Not found.</p></body>": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /bo/s/*": {
+  "404 | text/html | - | <!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Bunk Organizer</title><body style=\"font:16px system-ui,sans-serif;margin:40px;color:#1F2329\"><p>Not found.</p></body>": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "PUT /bo/s/*": {
+  "404 | text/html | - | <!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Bunk Organizer</title><body style=\"font:16px system-ui,sans-serif;margin:40px;color:#1F2329\"><p>Not found.</p></body>": "admin"
+ },
+ "POST /attachments/upload": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, garbled, forged, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up",
+  "200 | application/json | * | key,name": "demoted admin, editor, projectAdmin, admin",
+  "403 | application/json | * | {\"error\":\"Insufficient permissions\"}": "viewer, commenter"
+ },
+ "GET /attachments/upload": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /attachments/download": {
+  "401 | text/plain | * | Unauthorized": "nobody, garbled, forged, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up",
+  "404 | text/plain | * | Not found": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "POST /attachments/download": {
+  "401 | text/plain | * | Unauthorized": "nobody, garbled, forged, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up",
+  "404 | text/plain | * | Not found": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "PUT /attachments/download": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /attachments/delete": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "400 | application/json | * | {\"error\":\"Bad key\"}": "demoted admin, editor, projectAdmin, admin",
+  "403 | application/json | * | {\"error\":\"Insufficient permissions\"}": "viewer, commenter"
+ },
+ "GET /attachments/delete": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /attachments/trash": {
+  "404 | text/plain | * | Not found": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "GET /attachments/trash": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "GET /authorize": {
+  "503 | application/json | - | {\"error\":\"The Claude connector is not set up on this server.\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /authorize": {
+  "503 | application/json | - | {\"error\":\"The Claude connector is not set up on this server.\"}": "nobody, garbled, forged, demoted admin, viewer, commenter, editor, projectAdmin, admin, hub key, saw key, wrong key, hub key, garbled, saw key, garbled, hub key, not set up, saw key, not set up"
+ },
+ "POST /connected-apps": {
+  "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
+  "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
+  "200 | application/json | * | apps,available": "demoted admin, viewer, commenter, editor, projectAdmin, admin"
+ },
+ "GET /connected-apps": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /nothing": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /hub": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /cal": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /users/list/": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /hub/mail": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "POST /bo/s": {
+  "404 | text/plain | * | Not found": "admin"
+ },
+ "OPTIONS /users/list": {
+  "200 | - | * | text": "nobody"
+ },
+ "POST /hub/mail/send": {
+  "400 | application/json | - | {\"error\":\"text is required\"}": "hub key",
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "admin"
+ },
+ "POST /hub/mail/send-report": {
+  "409 | application/json | - | {\"error\":\"no report was saved for 2026-12-23\"}": "hub key",
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "admin"
+ },
+ "POST /hub/mail/done": {
+  "200 | application/json | - | ok": "hub key",
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "admin"
+ },
+ "POST /hub/mail/listen": {
+  "426 | application/json | - | {\"error\":\"expected a websocket\"}": "hub key",
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "admin"
+ },
+ "POST /hub/mail/nope": {
+  "404 | application/json | - | {\"error\":\"not found\"}": "hub key",
+  "401 | application/json | - | {\"error\":\"unauthorized\"}": "admin"
+ }
+}
