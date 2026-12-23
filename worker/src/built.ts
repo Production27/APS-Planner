@@ -277,7 +277,7 @@ function slimPlan(b: HubBunkSave): HubBunkSave | null {
 export async function builtRequest(storage: KvStorage, state: RoomState, body: AnyObj, today: string): Promise<{ status: number; data: unknown }> {
   const me = body.user as McpUser;
   if (body.action === 'all') return { status: 200, data: { rows: Array.from((await readBuilt(storage)).values()) } };
-  const hub = await readHub(storage);
+  const hub = await readHub(storage, { plans: ['cut', 'today', 'jobs'].indexOf(String(body.action)) === -1 });
   const canMark = tierAtLeast(me.role, BUILT_MIN_TIER);
   const hasPanels = (h: HubJob) => h.design.some((f) => (f.w || 0) > 0);
   if (body.action === 'cut') return { status: 200, data: cutToday(state, hub.jobs, await readSaws(storage), me, today) };
@@ -362,7 +362,7 @@ export async function handleHubBuilt(request: Request, env: Env, cors: Record<st
   // the web Bunk Organizer's plans live in R2, which the room cannot read: the Deliver page's trucks
   let web: HubBunkSave[] = [];
   if (body.action === 'trucks') {
-    try { web = (await readWebPlans((env as unknown as { BACKUP_BUCKET?: R2Bucket }).BACKUP_BUCKET)).map(slimPlan).filter((x): x is HubBunkSave => !!x); } catch (e) { console.error('web bunk plans:', e); }
+    try { web = await readWebPlans((env as unknown as { BACKUP_BUCKET?: R2Bucket }).BACKUP_BUCKET, slimPlan); } catch (e) { console.error('web bunk plans:', e); }
   }
   const res = await getRoomStub(env).fetch('https://internal/internal/built', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },

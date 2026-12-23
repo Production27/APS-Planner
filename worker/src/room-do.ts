@@ -10,13 +10,13 @@ import {
 } from './room-state.ts';
 import { readItemizedRoom, writeFullRoom, writeRoomChange, migrateLegacyRoom, LEGACY_KEY } from './room-storage.ts';
 import type { KvStorage } from './room-storage.ts';
-import { writeHub, readHub } from './hub.ts';
+import { writeHub, readHub, hubFolders } from './hub.ts';
 import type { HubJob } from './hub.ts';
 import { writeReport, readReport } from './report.ts';
 import type { DailyReport } from './report.ts';
 import { putMail, listMail, doneMail } from './claude-mail.ts';
 import { writeSaw, readSaws } from './saw.ts';
-import { cutStarts } from './progress.ts';
+import { cutStarts, progressRequest } from './progress.ts';
 import { builtRequest } from './built.ts';
 import { centralDay } from './central-day.ts';
 import { backupRows } from './backup-rows.ts';
@@ -348,6 +348,17 @@ export class ApsRoom {
       return new Response(JSON.stringify(snap), { headers: { 'Content-Type': 'application/json' } });
     }
 
+    if (url.pathname === '/internal/hub-folders' && request.method === 'POST') {
+      return new Response(JSON.stringify(await hubFolders(this.state.storage as unknown as KvStorage)), { headers: { 'Content-Type': 'application/json' } });
+    }
+    // How far along each job is (progress.ts), worked out here from what `user` may see.
+    if (url.pathname === '/internal/progress' && request.method === 'POST') {
+      const body = await request.json() as { user: RoomAttachment; names?: boolean };
+      const seen = filterRoomStateForAttachment(await this.loadRoomState(), body.user);
+      const out = await progressRequest(this.state.storage as unknown as KvStorage, seen, body.user, !!body.names, centralDay(Date.now()));
+      return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
+    }
+
     // Panels built (built.ts): the Built page's reads and taps.
     if (url.pathname === '/internal/built' && request.method === 'POST') {
       let body: Record<string, unknown>;
@@ -360,7 +371,7 @@ export class ApsRoom {
     if (url.pathname === '/internal/saw-list') {
       const saws = await readSaws(this.state.storage as unknown as KvStorage);
       // which saw jobs landed on a job folder (the rest matched no design file)
-      const hub = await readHub(this.state.storage as unknown as KvStorage);
+      const hub = await readHub(this.state.storage as unknown as KvStorage, { plans: false });
       const matched: Record<string, string> = {};
       hub.jobs.forEach((h) => (h.cut || []).forEach((c) => { matched[c.job.toLowerCase()] = (h.po ? h.po + ' ' : '') + h.name; }));
       return new Response(JSON.stringify({ saws, matched }), { headers: { 'Content-Type': 'application/json' } });
@@ -375,7 +386,7 @@ export class ApsRoom {
       // to that day (progress.ts cutStarts). Never lets a problem here fail the saw's report.
       let moved = 0;
       try {
-        const hub = await readHub(this.state.storage as unknown as KvStorage);
+        const hub = await readHub(this.state.storage as unknown as KvStorage, { plans: false });
         const today = centralDay(Date.now());
         const roomState = await this.loadRoomState();
         const who = { username: 'saw-report', displayName: body.saw + ' (saw report)', role: 'editor', assignedProjectId: null, ip: 'saw-report', via: 'Saw report', view: null, projectId: null } as unknown as RoomAttachment;
