@@ -8,7 +8,7 @@
 // linked-job data model are covered by tests/unit-project.spec.js.
 import { genId, safeJsonParse } from '../utils/id';
 import { noteMyEdit } from './notifications';
-import { showToast } from '../utils/ui';
+import { showToast, isPanelActive } from '../utils/ui';
 import { toBoardColor } from '../utils/color';
 import { hasMinTier } from '../auth/permissions';
 import {
@@ -523,10 +523,27 @@ export function updateProjectToggle(): void {
   if (label) label.textContent = isAdmin ? 'Projects' : 'Switch project';
 }
 
+// Both a date change and fresh progress can arrive during a drag. Wait
+// until it ends so a redraw cannot replace a bar or an in-progress edit.
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let dateChanged = false;
+export function refreshSchedule(newDay = false): void {
+  dateChanged ||= newDay;
+  clearTimeout(refreshTimer);
+  if (isBusyEditing()) {
+    refreshTimer = setTimeout(refreshSchedule, 1000);
+    return;
+  }
+  if (isPanelActive('board')) renderBoard();
+  if (!newDay && isPanelActive('gantt')) renderGantt();
+  if (dateChanged && isPanelActive('calendar')) renderCalendar();
+  dateChanged = false;
+}
+
 export function renderAll(): void {
   // The loading bars' numbers: fetched now and then; drawn on the next render when they changed
   // (not in the middle of someone's drag or typing).
-  ensureProgressLoaded(function () { if (!isBusyEditing()) renderAll(); });
+  ensureProgressLoaded(refreshSchedule);
   renderGantt();
   renderJobList();
   updateJobCount();
