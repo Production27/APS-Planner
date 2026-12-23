@@ -79,3 +79,22 @@ test('presenceAvatarColor/presenceAnimDelay: deterministic per key, not random p
   expect(result.colorFirst).toBe(result.colorSecond);
   expect(result.delayFirst).toBe(result.delaySecond);
 });
+
+test('presence heartbeat: a full update while the tab is showing, only a bare ping in the background', async ({ page }) => {
+  await page.goto(FIXTURE_URL);
+  const sent = await page.evaluate(() => {
+    const out = [];
+    activeProjectId = 'p1'; myPresenceSessionId = 'me';
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { get: () => hidden });
+    roomSocket = { readyState: 1, send: (m) => out.push(m === 'ping' ? m : JSON.parse(m).type) };
+    presenceHeartbeat();
+    hidden = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    presenceHeartbeat();
+    hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    return out;
+  });
+  expect(sent).toEqual(['setPresence', 'ping', 'setPresence']);
+});

@@ -20,6 +20,7 @@ import { cutStarts, progressRequest } from './progress.ts';
 import { builtRequest } from './built.ts';
 import { centralDay } from './central-day.ts';
 import { backupRows } from './backup-rows.ts';
+import { attachmentsRequest } from './attachment-files.ts';
 import { AccountStore } from './accounts.ts';
 import type { AccountOp } from './accounts.ts';
 import type { SawJob } from './saw.ts';
@@ -30,10 +31,10 @@ import { describeChange, auditKey, AUDIT_PREFIX, AUDIT_RETENTION_DAYS } from './
 import type { AuditEntry } from './audit.ts';
 
 // A presence entry is dropped from the broadcast if its connection hasn't
-// sent a setPresence heartbeat in this long — well above the client's
-// heartbeat interval so a couple of missed beats (backgrounded tab,
-// brief network hiccup) don't cause a false prune.
-const PRESENCE_STALE_MS = 90 * 1000;
+// been heard from in this long — well above the client's heartbeat (once a
+// minute; 25 seconds in older ones) so a couple of missed beats
+// (backgrounded tab, brief network hiccup) don't cause a false prune.
+const PRESENCE_STALE_MS = 180 * 1000;
 
 // Connections that see the same data share a scope: every admin and every
 // unrestricted account sees everything; a restricted account sees only its
@@ -237,9 +238,22 @@ export class ApsRoom {
       return new Response('ok');
     }
 
+    // Maintenance mode was turned on or off (maintenance.ts): tell every open app.
+    if (url.pathname === '/internal/maintenance' && request.method === 'POST') {
+      const payload = JSON.stringify({ type: 'maintenance', status: await request.json() });
+      for (const ws of this.state.getWebSockets()) { try { ws.send(payload); } catch (e) { /* dead socket */ } }
+      return new Response('ok');
+    }
+
     // Account changes, one at a time (accounts.ts).
     if (url.pathname === '/internal/account' && request.method === 'POST') {
       const out = await this.accounts.run(await request.json() as AccountOp);
+      return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // Which attached files are in use (attachment-files.ts).
+    if (url.pathname === '/internal/attachments' && request.method === 'POST') {
+      const out = await attachmentsRequest(this.state.storage as unknown as KvStorage, await this.loadRoomState(), await request.json());
       return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
     }
 
@@ -440,8 +454,6 @@ export class ApsRoom {
       const pair = new WebSocketPair();
       this.state.acceptWebSocket(pair[1]);
       pair[1].serializeAttachment({ mail: true, username: 'office-pc', displayName: 'Office PC', role: 'viewer', assignedProjectId: null, view: null, projectId: null });
-      // "ping" is answered "pong" without waking this object.
-      this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
@@ -483,7 +495,7 @@ export class ApsRoom {
     const roomState = await this.loadRoomState();
     const scoped = filterRoomStateForAttachment(roomState, attachment);
     server.send(JSON.stringify(Object.assign({ type: 'snapshot' }, scoped)));
-    this.broadcastPresence();
+    this.broadcastPresence({ to: server });
 
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -526,17 +538,29 @@ export class ApsRoom {
     this.broadcastPresence();
   }
 
-  broadcastPresence(): void {
+  // Sent only when the list differs from the last one sent (a heartbeat
+  // alone changes nothing), and always to `to`, a connection that has just
+  // opened. `gone` is a connection that is closing.
+  //
+  // A tab in the background sends a bare "ping" instead of its heartbeat: the
+  // runtime answers it without waking this object and notes the time, which
+  // counts here as having been heard from.
+  private lastPresence = '';
+  broadcastPresence(opts: { to?: WebSocket; gone?: WebSocket } = {}): void {
     const now = Date.now();
     const users: { username: string; displayName: string; view: string | null; projectId: string | null; sessionId: string | null }[] = [];
     for (const ws of this.state.getWebSockets()) {
       const a = ws.deserializeAttachment() as RoomAttachment | null;
-      if (!a) continue;
-      if (a.lastSeen && (now - a.lastSeen) > PRESENCE_STALE_MS) continue;
+      if (!a || ws === opts.gone) continue;
+      const pinged = this.state.getWebSocketAutoResponseTimestamp ? this.state.getWebSocketAutoResponseTimestamp(ws) : null;
+      if (a.lastSeen && (now - Math.max(a.lastSeen, pinged ? pinged.getTime() : 0)) > PRESENCE_STALE_MS) continue;
       users.push({ username: a.username, displayName: a.displayName, view: a.view || null, projectId: a.projectId || null, sessionId: a.sessionId || null });
     }
     const payload = JSON.stringify({ type: 'presence', users: users });
+    const changed = payload !== this.lastPresence;
+    this.lastPresence = payload;
     for (const ws of this.state.getWebSockets()) {
+      if (!changed && ws !== opts.to) continue;
       try { ws.send(payload); } catch (e) { /* dead socket — webSocketClose() cleans up */ }
     }
   }
@@ -780,7 +804,7 @@ export class ApsRoom {
     try { ws.close(code, reason); } catch (e) {}
     // So everyone else's presence list drops this person promptly
     // instead of waiting for the next unrelated broadcast.
-    this.broadcastPresence();
+    this.broadcastPresence({ gone: ws });
   }
 
   async webSocketError(ws: WebSocket, error: unknown): Promise<void> {

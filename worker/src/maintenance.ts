@@ -1,4 +1,5 @@
-// --- MAINTENANCE MODE — a small admin-controlled flag the client polls
+// --- MAINTENANCE MODE — a small admin-controlled flag, sent to
+// open apps when it changes and checked by each of them now and then,
 // so a genuine cutover moment shows a "TeamSync is being updated"
 // message instead of a half-migrated app quietly misbehaving. KV-backed
 // (reuses USERS_KV, same reasoning as the login-lockout counters and the
@@ -10,6 +11,7 @@
 // migrated app while one is running).
 import { recordAudit, clientIp } from './audit.ts';
 import { jsonResponse } from './http.ts';
+import { getRoomStub } from './room-stub.ts';
 import { resolveCaller } from './users.ts';
 import { requireAdmin } from './users-admin.ts';
 
@@ -59,6 +61,8 @@ export async function handleSetMaintenanceStatus(request: Request, env: Env, cor
 
   const status = normalizeMaintenanceStatus({ active: !!body.active, message: body.message });
   await env.USERS_KV.put(MAINTENANCE_KV_KEY, JSON.stringify(status));
+  // Open apps hear about it at once; one that misses this finds out on its next check.
+  try { await getRoomStub(env).fetch('https://internal/internal/maintenance', { method: 'POST', body: JSON.stringify(status) }); } catch (e) { console.error('Maintenance push failed:', e); }
   await recordAudit(env, { user: admin.user!.username, role: 'admin', action: status.active ? 'Turned on maintenance mode' : 'Turned off maintenance mode', ip: clientIp(request) });
   return jsonResponse({ success: true, status }, 200, corsHeaders);
 }
