@@ -15,7 +15,8 @@ import { safeFolderLink, FOLDER_FIELD } from '../views/job-folder';
 import { goTab, phoneJobsShown, syncAreaToTab } from './areas';
 import { pickBuiltJob, hasBuiltJob } from './built';
 import { stepsNow, stepOf, linesOf, moveOf, ownerOf, firstName, needNames, type Line, type Move } from './steps';
-import { cardsIn, itemsOf, countDone, tasksIn, firstStart, lastEnd, dayName, todayIso, registerPage, redrawIfShown, isOpened, type Info } from './stage-today';
+import { countDone } from '../core/checklist';
+import { cardsIn, itemsOf, pctText, tasksIn, firstStart, lastEnd, dayName, todayIso, registerPage, redrawIfShown, isOpened, type Info } from './stage-today';
 
 const COPY_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V5a2 2 0 00-2-2H6a2 2 0 00-2 2v10a2 2 0 002 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 const attr = (s: string) => escapeHtml(s);
@@ -329,7 +330,7 @@ export function plainComing(col: BoardColumn): StepPage['coming'] {
     rows: cardsIn(prev.col).map((info) => {
       const items = itemsOf(info.card, prev.col);
       const start = firstStart(tasksIn(info.phase, col));
-      return { info, name: info.label, sub: start ? col.label + ' starts ' + dayName(start) : '', pct: items.length ? Math.round((countDone(items) / items.length) * 100) + '%' : '' };
+      return { info, name: info.label, sub: start ? col.label + ' starts ' + dayName(start) : '', pct: pctText(items) };
     }),
   };
 }

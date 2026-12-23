@@ -2,7 +2,8 @@
 // The jobs in the Design stage, soonest Cut first, each with when Cut starts and its next move; under
 // them the jobs still in Sold (what Design waits on).
 import type { BoardColumn } from '../core/types';
-import { stage, dayName, todayIso, itemsOf, countDone, cardsIn, tasksIn, firstStart, type Info } from './stage-today';
+import { countDone } from '../core/checklist';
+import { stage, dayName, todayIso, itemsOf, pctText, cardsIn, tasksIn, firstStart, type Info } from './stage-today';
 import { stepHomeHtml, wireStepPage, type JobRow, type ComingRow } from './step-home';
 
 interface Row { info: Info; items: ReturnType<typeof itemsOf>; next: string; cut: string }
@@ -19,8 +20,6 @@ function rowsIn(col: BoardColumn | undefined, cutCol: BoardColumn | undefined): 
   return rows;
 }
 
-const pctOf = (r: Row) => (r.items.length ? Math.round((countDone(r.items) / r.items.length) * 100) : 0);
-
 function drawToday(): void {
   const body = document.getElementById('dtodayBody');
   if (!body) return;
@@ -33,7 +32,7 @@ function drawToday(): void {
   });
   const sold = stage(/^sold/);
   const coming: ComingRow[] = rowsIn(sold, cut).map((r) => ({
-    info: r.info, name: r.info.label, pct: r.items.length ? pctOf(r) + '%' : '',
+    info: r.info, name: r.info.label, pct: pctText(r.items),
     sub: [r.items.length ? countDone(r.items) + ' of ' + r.items.length + ' done' : '', r.cut ? 'cut starts ' + dayName(r.cut) : ''].filter(Boolean).join(' · '),
   }));
   body.innerHTML = stepHomeHtml({ tab: 'dtoday', col: design, rows, coming: sold ? { title: 'Coming from ' + sold.label, rows: coming } : undefined });

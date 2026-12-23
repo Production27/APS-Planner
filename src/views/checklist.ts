@@ -15,14 +15,15 @@
 // canAssignChecklistStages() (standalone one-liner), the "Manage Column
 // Checklist" modal (managingChecklistColumnId/openManageColumnChecklist/
 // closeManageColumnChecklist/renderManageColumnChecklistBody/
-// addColumnChecklistDefaultItem/removeColumnChecklistDefaultItem/
-// getChecklistForStageInProject), and the entire "My Checklist" tab
+// addColumnChecklistDefaultItem/removeColumnChecklistDefaultItem), and the
+// entire "My Checklist" tab
 // (buildMyChecklistRows through setMyChecklistStageAssignee).
 import type { BoardCard, BoardColumn, ChecklistItem, ChecklistSubItem, Job } from '../core/types';
 import { noteMyEdit } from '../app/notifications';
 import { escapeHtml } from '../utils/html';
 import { genId } from '../utils/id';
 import { findJob, getJobPhases } from '../core/models';
+import { getChecklistForStageInProject, stageItems } from '../core/checklist';
 import { pushProjectToShared } from '../sync/outbound';
 import { closeAllColSettings, openEditCard } from './board';
 import { openModal, closeModal, showToast, toggleMsDropdown, msSetAll, msDropdownLabelText } from '../utils/ui';
@@ -99,12 +100,7 @@ function getOpenChecklistItemsForCard(card: BoardCard): string[] {
   ensureCardChecklists(card);
   if (!isChecklistStageVisibleToMe(card.checklistAssignees, card.column)) return [];
   const stageCol = BOARD_COLUMNS.find(function (c) { return c.id === card.column; });
-  const templ = (stageCol && stageCol.defaultChecklist) || [];
-  const stored = (card.checklists && card.checklists[card.column]) || [];
-  const storedIds = stored.map(function (i) { return i.id; });
-  const checklist: ChecklistItem[] = stored.filter(function (i) { return !i.removed; }).concat(
-    templ.filter(function (d) { return storedIds.indexOf(d.id) === -1; }).map(function (d): ChecklistItem { return { id: d.id, text: d.text, done: false, assignee: '' }; })
-  );
+  const checklist = stageItems(card, card.column, stageCol);
   // Once any item on this stage has been flagged required (the "killer
   // item" set — see toggleMyChecklistItemRequired() below), only THOSE
   // gate a move; a stage nobody's triaged yet still gates on
@@ -149,7 +145,7 @@ function canAssignChecklistStages(): boolean {
 
 // ===== BOARD COLUMN: DEFAULT CHECKLIST =====
 // A column's default checklist template — see BOARD_COLUMNS[].
-// defaultChecklist and getChecklistForStageInProject() below, which
+// defaultChecklist and getChecklistForStageInProject() (src/core/checklist.ts), which
 // materializes these into a job's actual checklist the first time that
 // stage's checklist is viewed. Reuses the same chip-list UI as Manage
 // Custom Fields' option editor, just against {id, text} objects instead
@@ -221,26 +217,6 @@ function removeColumnChecklistDefaultItem(itemId: string): void {
 // uses. A stage the job has already passed through isn't actionable
 // right now.
 
-// Returns the checklist array for one stage of a checklists map (a real
-// card's card.checklists), seeding it from that board column's
-// defaultChecklist template the first time it's asked for. Mutates
-// checklists in place and returns the array. Reads defaultChecklist from
-// the GIVEN project's own boardColumns, not the global BOARD_COLUMNS
-// (which only ever reflects the active project) — needed since an
-// interaction from My Checklist may be the first time a non-active
-// project's stage checklist has ever been materialized.
-function getChecklistForStageInProject(checklists: Record<string, ChecklistItem[]>, columnId: string, boardCols: BoardColumn[]): ChecklistItem[] {
-  if (!checklists[columnId]) checklists[columnId] = [];
-  const items = checklists[columnId];
-  const col = (boardCols || []).find(function (c) { return c.id === columnId; });
-  const defaults = (col && col.defaultChecklist) || [];
-  const existingIds = items.map(function (i) { return i.id; });
-  defaults.forEach(function (d) {
-    if (existingIds.indexOf(d.id) === -1) items.push({ id: d.id, text: d.text, done: false, assignee: '' });
-  });
-  return items;
-}
-
 interface MyChecklistRow {
   job: Job;
   card: BoardCard;
@@ -269,14 +245,7 @@ function buildMyChecklistRows(): MyChecklistRow[] {
     if (!isChecklistStageVisibleToMe(card.checklistAssignees, card.column)) return;
     const stageCol = BOARD_COLUMNS.find(function (c) { return c.id === card.column; });
     const stageLabel = stageCol ? stageCol.label : card.column;
-    const templ = (stageCol && stageCol.defaultChecklist) || [];
-    const stored = (card.checklists && card.checklists[card.column]) || [];
-    const storedIds = stored.map(function (i) { return i.id; });
-    const items: ChecklistItem[] = stored.filter(function (i) { return !i.removed; }).concat(
-      templ.filter(function (d) { return storedIds.indexOf(d.id) === -1; })
-        .map(function (d): ChecklistItem { return { id: d.id, text: d.text, done: false, assignee: [] }; })
-    );
-    items.forEach(function (item) {
+    stageItems(card, card.column, stageCol).forEach(function (item) {
       if (item.done) return;
       if (normalizeChecklistAssignees(item.assignee).indexOf(myUsername) === -1) return;
       rows.push({
@@ -519,14 +488,7 @@ function buildMyChecklistJobRows(cardId: string): MyChecklistRow[] {
   if (!isChecklistStageVisibleToMe(card.checklistAssignees, card.column)) return [];
   const stageCol = BOARD_COLUMNS.find(function (c) { return c.id === card.column; });
   const stageLabel = stageCol ? stageCol.label : card.column;
-  const templ = (stageCol && stageCol.defaultChecklist) || [];
-  const stored = (card.checklists && card.checklists[card.column]) || [];
-  const storedIds = stored.map(function (i) { return i.id; });
-  const items: ChecklistItem[] = stored.filter(function (i) { return !i.removed; }).concat(
-    templ.filter(function (d) { return storedIds.indexOf(d.id) === -1; })
-      .map(function (d): ChecklistItem { return { id: d.id, text: d.text, done: false, assignee: [] }; })
-  );
-  return items.map(function (item) {
+  return stageItems(card, card.column, stageCol).map(function (item) {
     return { job: job, card: card, columnId: card.column, columnLabel: stageLabel, item: item, subItems: item.subItems || [] };
   });
 }
@@ -759,7 +721,6 @@ export {
   renderManageColumnChecklistBody,
   addColumnChecklistDefaultItem,
   removeColumnChecklistDefaultItem,
-  getChecklistForStageInProject,
   buildMyChecklistRows,
   toggleMyChecklistHideDone,
   myChecklistAddableCards,

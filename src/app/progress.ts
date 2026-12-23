@@ -4,6 +4,8 @@
 // The numbers come from the worker (POST /hub/progress, worker/src/progress.ts): pieces cut on
 // the saws for a Cut bar, feet built against feet designed for a Panel bar. Nobody types them in.
 // A bar or job the folders say nothing about simply has no number, and then nothing is drawn.
+import type { BoardCard, BoardColumn } from '../core/types';
+import { donePct, stageItems } from '../core/checklist';
 import { postUsersEndpoint } from './worker-client';
 
 // stage says which number pct is: 'Built' once panels are being built, 'Cut' before that.
@@ -36,17 +38,9 @@ export function stagePct(p: JobProgress | null, stageLabel: string | null | unde
 // Design has nothing to count but its checklist (Karl, 2026-12-11): the share of the Design
 // stage's items that are ticked, for a card that is sitting in Design. The stage's standard
 // items count even before anyone has touched them, as everywhere else in the app.
-interface ChecklistCard { column?: unknown; checklists?: Record<string, { id: string; done?: boolean; removed?: boolean }[]> }
-interface ChecklistColumn { id: string; label?: string; defaultChecklist?: { id: string }[] }
-export function designPct(card: ChecklistCard | null | undefined, col: ChecklistColumn | null | undefined): number | null {
+export function designPct(card: BoardCard | null | undefined, col: BoardColumn | null | undefined): number | null {
   if (!card || !col || card.column !== col.id || String(col.label || '').trim().toLowerCase().indexOf('design') !== 0) return null;
-  const stored = ((card.checklists && card.checklists[col.id]) || []).filter((i) => !i.removed);
-  const all = (card.checklists && card.checklists[col.id]) || [];
-  const extra = (col.defaultChecklist || []).filter((d) => !all.some((i) => i.id === d.id)).length;
-  const total = stored.length + extra;
-  if (!total) return null;
-  const done = stored.filter((i) => i.done).length;
-  return done >= total ? 100 : Math.floor((done / total) * 100);
+  return donePct(stageItems(card, col.id, col));
 }
 
 let polling = false;

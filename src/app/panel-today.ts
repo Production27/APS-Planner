@@ -5,7 +5,8 @@
 // without them (not loaded, or no shop pages) the jobs and their checklists still show.
 // The feet per day, all jobs, are at the bottom of the Built page (built.ts).
 import { postUsersEndpoint } from './worker-client';
-import { stage, dayName as cardDay, todayIso, itemsOf, countDone, cardsIn, tasksIn, firstStart, lastEnd, pctFor, cardForRow, redrawIfShown, shopPagesOn } from './stage-today';
+import { countDone } from '../core/checklist';
+import { stage, dayName as cardDay, todayIso, itemsOf, pctText, cardsIn, tasksIn, firstStart, lastEnd, pctFor, cardForRow, redrawIfShown, shopPagesOn } from './stage-today';
 import { stepHomeHtml, wireStepPage, type JobRow, type ComingRow } from './step-home';
 
 interface Row { projectId: string; jobId: string; name: string; unit: string; pct: number | null; start: string; finish: string; deliver: string; cut: number | null }
@@ -70,7 +71,7 @@ function drawToday(): void {
     const start = firstStart(tasksIn(info.phase, panel)), delivers = firstStart(tasksIn(info.phase, deliver));
     const items = cut ? itemsOf(info.card, cut) : [];
     return {
-      info, name: info.label, pct: items.length ? Math.round((countDone(items) / items.length) * 100) + '%' : '',
+      info, name: info.label, pct: pctText(items),
       sub: [start ? 'panel starts ' + cardDay(start) : '', delivers ? 'delivers ' + cardDay(delivers) : ''].filter(Boolean).join(' · '),
     };
   });

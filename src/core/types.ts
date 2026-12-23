@@ -84,7 +84,7 @@ export interface ChecklistItem {
 // A column's default-checklist TEMPLATE only ever carries {id, text} —
 // materialized into a full ChecklistItem (done/assignee added) the first
 // time a card's stage actually needs it (see getOpenChecklistItemsForCard()/
-// getChecklistForStageInProject() in src/views/checklist.ts).
+// getChecklistForStageInProject() in src/core/checklist.ts).
 export interface ChecklistDefaultItem {
   id: string;
   text: string;

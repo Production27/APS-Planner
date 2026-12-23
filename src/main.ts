@@ -36,6 +36,7 @@ import { toggleActivitySidebar } from './app/activity-log';
 import {
   findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard, getJobCards, getPrimaryPhaseCard,
 } from './core/models';
+import { getChecklistForStageInProject } from './core/checklist';
 import {
   ensureJobTasksMatchColumns, dedupeTaskIdsAcrossPhases, splitJobIntoPhases, addJobPhase,
   splitPhaseIntoSubPhases, addPhaseSubUnit, ensureJobHasCards, migrateOrphanedCards, deriveColumnForTasks,
@@ -88,8 +89,7 @@ import { handleRoomMessage } from './sync/inbound';
 import {
   ensureCardChecklists, normalizeChecklistAssignees, isChecklistStageVisibleToMe,
   getOpenChecklistItemsForCard, openManageColumnChecklist, closeManageColumnChecklist,
-  addColumnChecklistDefaultItem, removeColumnChecklistDefaultItem, getChecklistForStageInProject,
-  buildMyChecklistRows,
+  addColumnChecklistDefaultItem, removeColumnChecklistDefaultItem, buildMyChecklistRows,
   toggleMyChecklistHideDone, onMyChecklistContextChange, addMyChecklistItemFromBar, renderMyChecklist,
   toggleMyChecklistItemDone, toggleMyChecklistSubItemDone, addMyChecklistSubItem, deleteMyChecklistSubItem,
   addMyChecklistItem, deleteMyChecklistItem, setMyChecklistItemAssignee, setMyChecklistStageAssignee,

@@ -11,7 +11,7 @@ import { getStoredUsername } from '../auth/session';
 import { hasMinTier } from '../auth/permissions';
 import { deleteCardFromShared, recordTombstone, logActivity } from '../sync/outbound';
 import { serverCopy } from '../sync/server-copy';
-import { getChecklistForStageInProject } from '../views/checklist';
+import { getChecklistForStageInProject } from './checklist';
 
 // ===== Section 1: Schema Lock — normalize tasks to the current board columns =====
 export function normalizeTasksToColumns(tasks: Task[] | undefined, fallbackColor: string | undefined): Task[] {

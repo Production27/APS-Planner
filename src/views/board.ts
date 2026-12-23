@@ -19,7 +19,7 @@
 // other at module-evaluation time, only from within functions).
 //
 // The checklist system (ensureCardChecklists/isChecklistStageVisibleToMe/
-// getChecklistForStageInProject/toggleMyChecklistItemRequired and the
+// toggleMyChecklistItemRequired and the
 // whole "My Checklist" tab) is deliberately NOT part of Board — it's
 // cross-cutting (also used by Job Manager and its own dedicated tab) —
 // see src/views/checklist.ts, which this file imports
@@ -48,6 +48,7 @@ import { offerUndo } from '../app/undo';
 import { pushProjectToShared, deleteCardFromShared, logActivity } from '../sync/outbound';
 import { archiveJob, renderJobList } from './job-list';
 import { redrawJobFormFields, refreshJobAttachmentsIfOpen, refreshJobFormIfOpen } from './job-form';
+import { stageItems } from '../core/checklist';
 import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove, openManageColumnChecklist } from './checklist';
 import { buildHomeStageSummary, buildHomeStalledRows, computeColumnStalledFloors, renderHomeDashboard } from './home';
 import { displayNameForUsername, getLeadRoster, whenUserRosterLoads } from '../app/user-roster';
@@ -1480,29 +1481,16 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
     metaLines.push({ label: def.label, value: val });
   });
 
-  // Current stage's checklist only — a pure read (no lazy-seed/write here,
-  // this renders on every board paint and could race a remote sync if it
-  // wrote to card.checklists). Previews exactly what
-  // getChecklistForStageInProject() (the My Checklist tab) would
-  // materialize if this stage were opened right now: stored items
-  // (minus any soft-deleted ones — see deleteMyChecklistItem()) plus any
-  // template item this stage hasn't seen yet (matched by id, so a
-  // deliberately-removed template item never gets counted back in just
-  // because the template gained an unrelated new item).
+  // Current stage's checklist only.
   ensureCardChecklists(card);
   const stageCol = BOARD_COLUMNS.find((c) => c.id === card.column);
-  const templ = (stageCol && stageCol.defaultChecklist) || [];
-  const stored = (card.checklists && card.checklists[card.column]) || [];
-  const storedIds = stored.map((i: any) => i.id);
-  let checklist: any[] = stored.filter((i: any) => !i.removed).concat(
-    (templ as any[]).filter((d: any) => storedIds.indexOf(d.id) === -1).map((d: any) => ({ id: d.id, text: d.text, done: false, assignee: '' }))
-  );
+  let checklist = stageItems(card, card.column, stageCol);
   // A stage assigned to someone else (see setMyChecklistStageAssignee()) is
   // private — no badge leaking its progress to viewers who can't open it.
   if (!isChecklistStageVisibleToMe(card.checklistAssignees, card.column)) checklist = [];
   // Sub-items count toward this badge too — see My Checklist's own
   // matching per-item rendering.
-  const allDoneFlags: boolean[] = checklist.reduce((acc: boolean[], i: any) => acc.concat([i.done], (i.subItems || []).map((s: any) => s.done)), []);
+  const allDoneFlags = checklist.reduce((acc: boolean[], i) => acc.concat([i.done], (i.subItems || []).map((s) => s.done)), []);
   let checklistBadge: CardChecklistBadge | null = null;
   if (allDoneFlags.length) {
     const doneCount = allDoneFlags.filter(Boolean).length;
@@ -1521,9 +1509,8 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
   // approximation, since a board card (unlike the Gantt panel) is a flat,
   // non-translucent fill.
   // The stage the card is in, while it is Cut or Panel: how far that stage is (app/progress.ts).
-  const cardCol = BOARD_COLUMNS.find((c) => c.id === card.column);
-  const cardStage = cardCol ? String(cardCol.label || '') : '';
-  const cardDesign = designPct(card, cardCol);
+  const cardStage = stageCol ? String(stageCol.label || '') : '';
+  const cardDesign = designPct(card, stageCol);
   const cardPct = cardDesign !== null ? cardDesign : stagePct(cardProgress(card.jobId, card.phaseId), cardStage);
   const titleColor = card.color || '#3949ab';
   const titleColorLight = tintedTextColor(titleColor, '#ffffff', JOB_NAME_CONTRAST);
