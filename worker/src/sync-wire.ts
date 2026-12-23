@@ -20,10 +20,14 @@
 // before it can match) and snapshots carry a new `restore` number: changes
 // an app made before that and hadn't sent are set aside, and it says so.
 //
+// Deletes work like saves: they carry the version of what was deleted, and
+// the server keeps (and sends back) anything that has changed since.
+//
 // Mixed versions: a server that understands this says `sync: 3` in every
-// snapshot. An older server says nothing and ignores `base`/`exact`; an
-// older app sends no `base`, and its items are accepted by timestamp as
-// they always were.
+// snapshot, and the app says `sync=3` when it connects. An older server says
+// nothing and ignores `base`/`exact`; an older app sends no `base`, and its
+// items are accepted by timestamp as they always were, until the worker
+// setting REFUSE_OLD_APPS is "on" (see needsCurrentApp() in room-state.ts).
 
 export const SYNC_VERSION = 3;
 
@@ -64,8 +68,14 @@ export interface SetFieldMessage extends Outgoing {
   exact?: boolean; // the base revision must be the current one (older apps guess ahead)
   name?: string;   // setHeader: the project's name, which follows its title
 }
-export interface DeleteItemMessage extends Outgoing { type: 'deleteFromMap'; mapKey: SyncKind; id: string | number }
-export interface RecordTombstoneMessage extends Outgoing { type: 'recordTombstone'; id: string | number }
+// `base`: the version that was deleted. `also`: what goes with it (a job's
+// cards), all of it or none of it. `restore`: the backup restore the app knew
+// about. All three are absent from apps older than sync version 3.
+export interface DeletedWith { kind: SyncKind; id: string; base: number | null }
+interface Deleting extends Outgoing { id: string | number; base?: number | null; also?: DeletedWith[]; restore?: number }
+export interface DeleteItemMessage extends Deleting { type: 'deleteFromMap'; mapKey: SyncKind }
+// A phase that was taken out of job `jobId`; `base` is that job's version.
+export interface RecordTombstoneMessage extends Deleting { type: 'recordTombstone'; jobId?: string }
 export interface LogActivityMessage extends Outgoing { type: 'logActivity'; who: string; what: string; when: number }
 export interface RenameProjectMessage extends Outgoing { type: 'renameProject'; name: string }
 export interface RemoveProjectMessage extends Outgoing { type: 'removeProject' }
@@ -78,6 +88,7 @@ export type ClientMessage =
 // saved:    stored; `version` is its new version
 // same:     the server already has exactly this
 // conflict: someone saved it first; `item` is what the server has
+//           (the answer to a delete: it was changed since, so it is kept)
 // deleted:  it no longer exists
 // refused:  not allowed for this account ('role') or malformed ('invalid');
 //           `item` is what the server has, if anything

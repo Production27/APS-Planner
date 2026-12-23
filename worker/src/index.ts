@@ -82,6 +82,9 @@ export default {
     if (await runDueDeletion(env)) return;
     // Account changes KV refused earlier go first, so they are in the backup.
     await changeAccount(env, { op: 'flush' });
+    // Before the backup, so it has today's stages (the 06:00 UTC run is just
+    // after midnight in Minnesota).
+    try { await getRoomStub(env).fetch('https://internal/internal/stage-day', { method: 'POST' }); } catch (e) { console.error('Stages not caught up:', e); }
     const { failed } = await runBackup(env);
     try { await noticeUncollected(env); } catch (e) { console.error('Saw files check failed:', e); }
     // Attached files: only after the backups, and never in their way.

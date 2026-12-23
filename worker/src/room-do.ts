@@ -6,7 +6,7 @@ import { tierAtLeast } from './tiers.ts';
 import {
   emptyRoomState, MESSAGE_TIER_REQUIREMENTS,
   filterRoomStateForAttachment, filterUpsertProjectBatchByTier, applyMessage,
-  computeRoomDelta, filterRoomDeltaForAttachment, restoredState
+  computeRoomDelta, filterRoomDeltaForAttachment, restoredState, needsCurrentApp, withAllProjectParts
 } from './room-state.ts';
 import { readItemizedRoom, writeFullRoom, writeRoomChange, migrateLegacyRoom, LEGACY_KEY } from './room-storage.ts';
 import type { KvStorage } from './room-storage.ts';
@@ -19,6 +19,7 @@ import { writeSaw, readSaws } from './saw.ts';
 import { cutStarts, progressRequest } from './progress.ts';
 import { builtRequest } from './built.ts';
 import { centralDay } from './central-day.ts';
+import { stageMoves } from './stage-day.ts';
 import { backupRows } from './backup-rows.ts';
 import { attachmentsRequest } from './attachment-files.ts';
 import { AccountStore } from './accounts.ts';
@@ -65,6 +66,8 @@ interface RoomAttachment extends Attachment {
   // the WebSocket URL). 2 = accepts {type:'delta'} messages after every
   // write; absent/1 = older client, still gets a full snapshot each time.
   proto?: number;
+  // The sync version it speaks (sync-wire.ts); 0 = an app from before that.
+  sync?: number;
   // The client's address at connect time, for the audit trail.
   ip?: string;
   // Set for writes that arrive through an integration rather than the app
@@ -201,7 +204,7 @@ export class ApsRoom {
     const storage = this.state.storage as unknown as KvStorage;
     const itemized = await readItemizedRoom(storage);
     if (itemized) {
-      this.roomState = itemized;
+      this.roomState = withAllProjectParts(itemized);
       // One line per room load (Durable Objects restart on deploys and
       // after going idle) — confirms which layout is live and how big.
       console.log('Room loaded (per-item layout): ' + describeRoom(itemized));
@@ -216,7 +219,7 @@ export class ApsRoom {
     const result = await migrateLegacyRoom(storage, legacy);
     if (result.ok) {
       console.log('Room storage migrated to per-item layout:', JSON.stringify(result));
-      this.roomState = (await readItemizedRoom(storage)) as RoomState;
+      this.roomState = withAllProjectParts((await readItemizedRoom(storage)) as RoomState);
     } else {
       console.error('Room storage migration failed — staying on the single-value layout:', JSON.stringify(result));
       this.legacyLayout = true;
@@ -404,7 +407,7 @@ export class ApsRoom {
         return new Response(JSON.stringify({ error: 'expected { projects: {...} }' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       const previousState = await this.loadRoomState();
-      this.roomState = restoredState(previousState, imported);
+      this.roomState = restoredState(previousState, withAllProjectParts(imported));
       try {
         await this.persist(null);
       } catch (e) {
@@ -474,6 +477,10 @@ export class ApsRoom {
 
     if (url.pathname === '/internal/hub-folders' && request.method === 'POST') {
       return new Response(JSON.stringify(await hubFolders(this.state.storage as unknown as KvStorage)), { headers: { 'Content-Type': 'application/json' } });
+    }
+    // Moves every card whose dates have reached another stage (stage-day.ts).
+    if (url.pathname === '/internal/stage-day' && request.method === 'POST') {
+      return new Response(JSON.stringify({ moved: await this.catchUpStages() }), { headers: { 'Content-Type': 'application/json' } });
     }
     // How far along each job is (progress.ts), worked out here from what `user` may see.
     if (url.pathname === '/internal/progress' && request.method === 'POST') {
@@ -581,6 +588,9 @@ export class ApsRoom {
     if (!identity) {
       return new Response('Unauthorized', { status: 401 });
     }
+    if (this.isRefusedApp(identity.role as string, Number(url.searchParams.get('sync')) || 0)) {
+      return new Response('This version of TeamSync is too old to save changes. Reload the page.', { status: 426 });
+    }
 
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -598,6 +608,7 @@ export class ApsRoom {
       view: null,
       projectId: null,
       proto: url.searchParams.get('proto') === '2' ? 2 : 1,
+      sync: Number(url.searchParams.get('sync')) || 0,
       ip: request.headers.get('CF-Connecting-IP') || '',
       wiped: Number(url.searchParams.get('wiped')) || 0
     };
@@ -605,6 +616,15 @@ export class ApsRoom {
 
     return new Response(null, { status: 101, webSocket: client });
   }
+
+  // Worker setting REFUSE_OLD_APPS ("on" / "off", wrangler.jsonc): whether an
+  // app from before sync version 3 may still save. Its saves don't say what
+  // they were made from, so they can undo newer ones. When on, such an app
+  // can't connect, unless its account can only look: it then shows "Offline: 3
+  // changes waiting" and asks to reload, which brings the current app. (Any
+  // answer to the save itself would make it show "Live", as if saved.)
+  private refusesOldApps(): boolean { return String((this.env as unknown as Record<string, unknown>).REFUSE_OLD_APPS || '').toLowerCase() === 'on'; }
+  isRefusedApp(role: string, sync: number): boolean { return this.refusesOldApps() && sync < 3 && tierAtLeast(role, 'commenter'); }
 
   // A newly accepted connection: remember who it is, send it everything.
   async welcome(server: WebSocket, attachment: RoomAttachment): Promise<void> {
@@ -709,6 +729,11 @@ export class ApsRoom {
       ws.send(JSON.stringify({ type: 'error', msgId: msg && msg.msgId, message: 'All company data was deleted since this page was opened. Reload the page.' }));
       return;
     }
+    if (this.refusesOldApps() && msg && needsCurrentApp(msg)) {
+      // No answer, so it stays "waiting" there; coming back is refused above.
+      ws.close(4003, 'Reload TeamSync');
+      return;
+    }
     const result = await this.applyAsUser(msg, attachment, (ack) => ws.send(JSON.stringify(ack)));
     if (result.error) {
       ws.send(JSON.stringify({ type: 'error', msgId: msg && msg.msgId, message: result.error, retry: result.retry }));
@@ -811,6 +836,15 @@ export class ApsRoom {
       if (lastAck && refused.length) lastAck.items = (lastAck.items || []).concat(refused);
     }
 
+    // The connector changed a job's dates: its cards follow in the same save.
+    if (opts.expect && anyChanged && !msgs.some((m) => m.type === 'upsertCard')) {
+      for (const m of msgs) {
+        const jobId = m.type === 'upsertJob' && m.projectId ? (m.job as { id: string }).id : null;
+        const move = jobId && stageMoves(m.projectId as string, working.projects[m.projectId as string], Date.now(), jobId);
+        if (move) working = applyMessage(working, move, attachment && { ...attachment, role: 'admin' }).state;
+      }
+    }
+
     if (anyChanged) {
       // Persist BEFORE acking: the client's pendingWrites/
       // armStuckWriteWatch() (src/sync/outbound.ts) treats an ack as "the
@@ -866,6 +900,18 @@ export class ApsRoom {
   // from interleaving: between them this object only awaits its own storage,
   // and a Durable Object delivers no other request or WebSocket message
   // while a storage operation is in flight (its input gate).
+  // Cards whose dates have reached another stage; how many were moved.
+  async catchUpStages(): Promise<number> {
+    let moved = 0;
+    for (const pid of Object.keys((await this.loadRoomState()).projects)) {
+      const move = stageMoves(pid, (this.roomState as RoomState).projects[pid], Date.now());
+      if (!move) continue;
+      const res = await this.commitAsUser([move], { username: 'teamsync', displayName: 'TeamSync', role: 'admin', assignedProjectId: null, view: null, projectId: null, via: 'dates' });
+      if (res.changed) moved += (move.boardCards as unknown[]).length;
+    }
+    return moved;
+  }
+
   async applyMcpMessages(attachment: RoomAttachment, messages: McpMessage[]): Promise<{ result?: ApplyAsUserResult; limited?: boolean }> {
     const now = Date.now();
     const rate = await this.mcpWriteCount(attachment.username, now);

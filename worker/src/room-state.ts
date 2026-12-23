@@ -3,7 +3,7 @@
 import { tierAtLeast } from './tiers.ts';
 import type { RoomState, Project, Job, BoardCard, CalendarEvent, Attachment, RoomMessage, ActivityLogEntry } from './types.ts';
 import { SYNC_KINDS, TOMBSTONE_TTL_MS } from './sync-wire.ts';
-import type { ItemResult, SyncKind, WireItem, AckMessage } from './sync-wire.ts';
+import type { ItemResult, SyncKind, WireItem, AckMessage, DeletedWith } from './sync-wire.ts';
 
 export { TOMBSTONE_TTL_MS };
 export const ACTIVITY_LOG_CAP = 50;
@@ -116,6 +116,22 @@ export function blankProject(name?: string | null): Project {
     rev: 0,
     fieldRevisions: { boardColumns: 0, fieldOptions: 0, header: 0, workflowItems: 0 }
   };
+}
+
+// A project from before some of its parts existed (an old backup, say) gets
+// them, empty.
+export function withAllParts(project: Project): Project {
+  const blank = blankProject(project.name);
+  const out: Project = { ...project, fieldRevisions: { ...blank.fieldRevisions, ...project.fieldRevisions } };
+  (['jobs', 'boardCards', 'calendarEvents', 'fieldOptions', 'deletedIds', 'activityLog', 'boardColumns'] as const).forEach(function (k) {
+    if (!out[k]) (out as Record<string, unknown>)[k] = blank[k];
+  });
+  return out;
+}
+export function withAllProjectParts(state: RoomState): RoomState {
+  const projects: RoomState['projects'] = {};
+  Object.keys(state.projects || {}).forEach(function (pid) { projects[pid] = isPlainObject(state.projects[pid]) ? withAllParts(state.projects[pid]) : state.projects[pid]; });
+  return { ...state, projects };
 }
 
 export function cloneRoomState<T>(state: T): T {
@@ -566,7 +582,7 @@ export const SET_WHOLE_FIELD_ARRAY_FIELDS = ['boardColumns', 'workflowItems'];
 export const SET_WHOLE_FIELD_OBJECT_FIELDS = ['fieldOptions', 'header'];
 
 export function handleSetWholeField(project: Project, msg: { baseFieldRevision?: number; value?: unknown; exact?: boolean; name?: unknown }, fieldName: keyof Project['fieldRevisions']): HandlerResult {
-  const currentRev = project.fieldRevisions[fieldName] || 0;
+  const currentRev = (project.fieldRevisions && project.fieldRevisions[fieldName]) || 0;
   const baseRev = typeof msg.baseFieldRevision === 'number' ? msg.baseFieldRevision : -1;
   // Apps from sync version 3 on send the exact revision they edited; older
   // ones may guess ahead. Sending what is already there (a replay after a
@@ -624,6 +640,45 @@ export function handleDeleteFromMap(project: Project, msg: { mapKey?: string; id
   return { project: next, changed: true };
 }
 
+// A delete from an app of sync version 3: it names the version of everything
+// it wants gone. If any of that has changed since (or a backup was restored),
+// all of it stays, and the answer carries what the server has.
+interface VersionedDelete { type?: string; mapKey?: string; id: string | number; jobId?: string; base?: number | null; also?: DeletedWith[]; restore?: number }
+export function handleVersionedDelete(project: Project, msg: VersionedDelete, restoredAt: number): HandlerResult {
+  const isPhase = msg.type === 'recordTombstone';
+  const id = String(msg.id);
+  const also = (Array.isArray(msg.also) ? msg.also : []).filter(function (a) { return a && SYNC_KINDS.indexOf(a.kind) !== -1; });
+  if (!isPhase && SYNC_KINDS.indexOf(msg.mapKey as SyncKind) === -1) return { project, changed: false, error: 'deleteFromMap: invalid mapKey' };
+  const own = function (kind: SyncKind, key: string): WireItem | undefined {
+    const map = (project[kind] || {}) as unknown as Record<string, WireItem>;
+    return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+  };
+  const main: DeletedWith = { kind: isPhase ? 'jobs' : msg.mapKey as SyncKind, id: isPhase ? String(msg.jobId) : id, base: typeof msg.base === 'number' ? msg.base : null };
+  const listed = [main].concat(also.map(function (a) { return { kind: a.kind, id: String(a.id), base: a.base }; }));
+  // A card someone gave the job (or phase) since is a change to it too.
+  Object.values(project.boardCards || {}).forEach(function (card) {
+    const goes = isPhase ? card && card.jobId === msg.jobId && String(card.phaseId) === id : card && main.kind === 'jobs' && card.jobId === id;
+    if (goes && !listed.some(function (x) { return x.kind === 'boardCards' && x.id === String(card.id); })) listed.push({ kind: 'boardCards', id: String(card.id), base: null });
+  });
+  const there = listed.filter(function (x) { return !!own(x.kind, x.id); });
+  const changed = there.some(function (x) { return x.base !== ((own(x.kind, x.id) as WireItem).updatedAt || 0); });
+  if (there.length && (changed || (typeof msg.restore === 'number' && msg.restore !== restoredAt))) {
+    return { project, changed: false, items: listed.map(function (x): ItemResult {
+      const item = own(x.kind, x.id);
+      return item ? { kind: x.kind, id: x.id, status: 'conflict', version: item.updatedAt || 0, item } : { kind: x.kind, id: x.id, status: 'deleted' };
+    }) };
+  }
+  const gone = (isPhase ? also : listed).filter(function (x) { return !!own(x.kind, String(x.id)); });
+  // Already gone (a repeat of the same delete): nothing to do.
+  if (!gone.length && (!isPhase || project.deletedIds[id])) return { project, changed: false };
+  const next = copyProjectForWrite(project);
+  const ids: Record<string, number> = { [id]: Date.now() };
+  gone.forEach(function (x) { delete (next[x.kind] as unknown as Record<string, unknown>)[String(x.id)]; ids[String(x.id)] = Date.now(); });
+  next.deletedIds = mergeTombstones(next.deletedIds, ids);
+  next.rev++;
+  return { project: next, changed: true };
+}
+
 export function handleRecordTombstone(project: Project, msg: { id: string | number }): HandlerResult {
   const id = String(msg.id);
   if (project.deletedIds[id]) return { project, changed: false };
@@ -675,6 +730,21 @@ export const MESSAGE_TIER_REQUIREMENTS: Record<string, string> = {
   removeProject: 'admin'
 };
 
+// What only an app older than sync version 3 sends: a change that doesn't say
+// what it was made from, so it can silently undo a newer one. Refused over
+// the app's connection once REFUSE_OLD_APPS is on (room-do.ts). The server's
+// own writers (the Claude connector, the hub, the saw reports) check what they
+// change in other ways and don't come through there.
+export function needsCurrentApp(msg: RoomMessage): boolean {
+  switch (msg.type) {
+    case 'upsertJob': case 'upsertCard': case 'upsertCalendarEvent': case 'renameProject': return true;
+    case 'upsertProjectBatch': return !msg.base;
+    case 'setBoardColumns': case 'setFieldOptions': case 'setHeader': case 'setWorkflowItems': return !msg.exact;
+    case 'deleteFromMap': case 'recordTombstone': return msg.base === undefined;
+    default: return false;
+  }
+}
+
 export interface ApplyMessageResult {
   state: RoomState;
   changed: boolean;
@@ -684,10 +754,25 @@ export interface ApplyMessageResult {
 }
 
 // Messages that do something each time they run, so a repeat (the app sends
-// again anything it got no answer to) must be recognized. Saves and settings
-// don't need it: their versions already make a repeat harmless.
+// again anything it got no answer to) must be recognized: activity lines, and
+// deletes from older apps. Everything else carries a version, which already
+// makes a repeat harmless.
+//
+// How many are remembered, per project: about 50 KB, stored with the project's
+// settings, and at 100 activity lines a day some ten days' worth. For an
+// activity line older than that there is no telling whether it is a repeat,
+// so it is left out: a missing old line does no harm, a double one misleads.
 const RUN_ONCE = ['logActivity', 'deleteFromMap', 'recordTombstone'];
-export const RECENT_MSG_IDS_CAP = 300;
+export const RECENT_MSG_IDS_CAP = 1000;
+function rememberedAs(msgId: string, now: number): string { return now.toString(36) + '.' + msgId; }
+function alreadyApplied(project: Project, msg: RoomMessage): boolean {
+  const seen = project.recentMsgIds || [];
+  if (typeof msg.msgId !== 'string') return false;
+  const end = '.' + msg.msgId;
+  if (seen.some(function (s) { return s.endsWith(end); })) return true;
+  if (msg.type !== 'logActivity' || seen.length < RECENT_MSG_IDS_CAP || typeof msg.when !== 'number') return false;
+  return msg.when < parseInt(seen[0].split('.')[0], 36);
+}
 
 export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: Attachment | null): ApplyMessageResult {
   if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') {
@@ -701,6 +786,11 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
   // operates on the whole state directly (see removeProject() just below
   // applyMessage), no reason to fabricate a blank project first.
   if (msg.type === 'removeProject') {
+    // Only an empty one: nothing in the app deletes a project's jobs this way.
+    const there = state.projects[msg.projectId];
+    if (there && SYNC_KINDS.some(function (kind) { return Object.keys(there[kind] || {}).length > 0; })) {
+      return { state, changed: false, error: 'That project has jobs, cards or events in it, so it was not removed' };
+    }
     const result = removeProject(state, msg.projectId);
     return {
       state: result.state,
@@ -710,12 +800,11 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
   }
 
   const known = state.projects[msg.projectId];
-  if (RUN_ONCE.indexOf(msg.type) !== -1) {
+  const versionedDelete = msg.type !== 'logActivity' && msg.base !== undefined && RUN_ONCE.indexOf(msg.type) !== -1;
+  const runOnce = RUN_ONCE.indexOf(msg.type) !== -1 && !versionedDelete;
+  if (runOnce || versionedDelete) {
     // None of these may bring a removed project back as an empty one.
-    if (!known) return { state, changed: false, ack: { type: 'ack', msgId: msg.msgId } };
-    if (typeof msg.msgId === 'string' && (known.recentMsgIds || []).indexOf(msg.msgId) !== -1) {
-      return { state, changed: false, ack: { type: 'ack', msgId: msg.msgId } };
-    }
+    if (!known || (runOnce && alreadyApplied(known, msg))) return { state, changed: false, ack: { type: 'ack', msgId: msg.msgId } };
   }
   if (!known && msg.type === 'upsertProjectBatch' && msg.base && !msg.create) {
     const batch = msg as unknown as Record<SyncKind, WireItem[]>;
@@ -738,8 +827,8 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
     case 'setFieldOptions': result = handleSetWholeField(project, msg as { baseFieldRevision?: number; value?: unknown }, 'fieldOptions'); break;
     case 'setHeader': result = handleSetWholeField(project, msg as { baseFieldRevision?: number; value?: unknown }, 'header'); break;
     case 'setWorkflowItems': result = handleSetWholeField(project, msg as { baseFieldRevision?: number; value?: unknown }, 'workflowItems'); break;
-    case 'deleteFromMap': result = handleDeleteFromMap(project, msg as unknown as { mapKey?: string; id: string | number }); break;
-    case 'recordTombstone': result = handleRecordTombstone(project, msg as unknown as { id: string | number }); break;
+    case 'deleteFromMap': result = versionedDelete ? handleVersionedDelete(project, msg as unknown as VersionedDelete, state.restoredAt || 0) : handleDeleteFromMap(project, msg as unknown as { mapKey?: string; id: string | number }); break;
+    case 'recordTombstone': result = versionedDelete ? handleVersionedDelete(project, msg as unknown as VersionedDelete, state.restoredAt || 0) : handleRecordTombstone(project, msg as unknown as { id: string | number }); break;
     case 'logActivity': result = handleLogActivity(project, msg as { who?: string; what?: string }, attachment); break;
     case 'renameProject': {
       const next = copyProjectForWrite(project);
@@ -762,8 +851,8 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
     };
   }
 
-  if (RUN_ONCE.indexOf(msg.type) !== -1 && typeof msg.msgId === 'string') {
-    result.project.recentMsgIds = (project.recentMsgIds || []).concat(msg.msgId).slice(-RECENT_MSG_IDS_CAP);
+  if (runOnce && typeof msg.msgId === 'string') {
+    result.project.recentMsgIds = (project.recentMsgIds || []).concat(rememberedAs(msg.msgId, Date.now())).slice(-RECENT_MSG_IDS_CAP);
   }
   const newState: RoomState = { ...working, projects: { ...working.projects, [msg.projectId]: result.project } };
   return {
@@ -824,10 +913,8 @@ export interface RemoveProjectResult {
   changed: boolean;
 }
 
-// Removes a project entirely — a real capability now (used once to clean
-// up a stray empty project a client-side bug created; see the fix in the
-// client's applyRoomSnapshot() isFirstSnapshot handling, src/sync/inbound.ts).
-// Project deletion is still not exposed anywhere in the app's own UI otherwise.
+// Removes a project entirely. applyMessage() only lets an empty one through,
+// and nothing in the app asks for it.
 export function removeProject(state: RoomState, projectId: string): RemoveProjectResult {
   if (!state.projects[projectId]) return { state, changed: false };
   const next: RoomState = { ...state, projects: { ...state.projects } };
