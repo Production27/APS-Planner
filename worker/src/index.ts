@@ -26,6 +26,7 @@
 
 import { getRoomStub } from './room-stub.ts';
 import { jsonResponse } from './http.ts';
+import { tooMany } from './rate-limit.ts';
 import { handleAuth, handleAuthMfa } from './auth.ts';
 import { handleSsoConfig, handleGoogleStart, handleGoogleCallback, handleSsoRedeem, handleSsoSettings, handleSsoLinkTicket } from './sso.ts';
 import { handleAccountMe, handleAccountEmail } from './account.ts';
@@ -357,7 +358,7 @@ export default {
   },
 
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    return fetchWithConnector(request, env, ctx, router);
+    return (await tooMany(request, env)) || fetchWithConnector(request, env, ctx, router);
   },
 
   // Mail to claude@useteamsync.com (claude-mail.ts).

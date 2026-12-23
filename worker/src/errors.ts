@@ -33,9 +33,32 @@ interface ReportErrorBody {
 // own knowledge of who's connected over anything client-claimed), falling
 // back to "unauthenticated" rather than trusting a spoofable plain-text
 // username field.
+// A report keeps under 4,000 characters of what is sent (below); the app's own
+// are far smaller than this.
+export const REPORT_MAX_BYTES = 32 * 1024;
+
+// The body as text, or null once it is over `max`: read a piece at a time, so
+// an endless one is dropped rather than held in memory.
+async function textUpTo(request: Request, max: number): Promise<string | null> {
+  if (Number(request.headers.get('Content-Length')) > max) return null;
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '', size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > max) { await reader.cancel(); return null; }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
 export async function handleReportError(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
   let body: ReportErrorBody;
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
+  const text = await textUpTo(request, REPORT_MAX_BYTES);
+  if (text === null) return jsonResponse({ error: "Report too large" }, 413, corsHeaders);
+  try { body = JSON.parse(text); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
 
   let identity = null;
   try { identity = await resolveCaller(env, body); } catch (e) { /* unauthenticated report — fine */ }

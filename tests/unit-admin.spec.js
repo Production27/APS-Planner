@@ -201,7 +201,7 @@ test('submitUserForm: rejects a missing username or a too-short password before 
   await page.locator('#userFormUsername').fill('newguy');
   await page.locator('#userFormPassword').fill('short');
   await page.evaluate(() => submitUserForm());
-  await expect(page.locator('#userFormHint')).toHaveText('Password must be at least 6 characters.');
+  await expect(page.locator('#userFormHint')).toHaveText('Password must be at least 8 characters.');
   expect(addCalled).toBe(false);
 });
 

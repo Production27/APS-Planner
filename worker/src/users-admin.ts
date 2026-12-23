@@ -91,8 +91,8 @@ export async function handleUsersAdd(request: Request, env: Env, corsHeaders: Re
   if (!newUsername || !/^[a-z0-9._-]{2,40}$/.test(newUsername)) {
     return jsonResponse({ error: "Username must be 2-40 characters (letters, numbers, . _ -)" }, 400, corsHeaders);
   }
-  if (newPassword.length < 6) {
-    return jsonResponse({ error: "Password must be at least 6 characters" }, 400, corsHeaders);
+  if (newPassword.length < 8) {
+    return jsonResponse({ error: "Password must be at least 8 characters" }, 400, corsHeaders);
   }
   if (await currentUser(env, newUsername)) {
     return jsonResponse({ error: "That username is already taken" }, 409, corsHeaders);
@@ -238,8 +238,8 @@ export async function handleUsersResetPassword(request: Request, env: Env, corsH
   if (!target) return jsonResponse({ error: "User not found" }, 404, corsHeaders);
 
   const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
-  if (newPassword.length < 6) {
-    return jsonResponse({ error: "Password must be at least 6 characters" }, 400, corsHeaders);
+  if (newPassword.length < 8) {
+    return jsonResponse({ error: "Password must be at least 8 characters" }, 400, corsHeaders);
   }
 
   const salt = genSaltHex();

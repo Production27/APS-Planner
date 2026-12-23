@@ -16,6 +16,7 @@
 import { jsonResponse } from './http.ts';
 import { signRoomToken, verifyRoomToken } from './room-token.ts';
 import { recordAudit, clientIp } from './audit.ts';
+import { personAllowed } from './rate-limit.ts';
 import {
   normalizeUsername, verifyCredentials, resolveSignInName,
   AUTH_MAX_FAILURES_PER_USERNAME, AUTH_MAX_FAILURES_PER_IP,
@@ -116,6 +117,8 @@ export async function passwordStep(env: Env, request: Request, ctx: ExecutionCon
   // get extra tries.
   const signInName = await resolveSignInName(env, typed);
   const keys = failKeys(request, signInName);
+  // Refused without an audit row each, so a flood can't fill the log either.
+  if (!(await personAllowed(env, request, signInName))) return { kind: 'locked' };
   if (await isLockedOut(env, keys)) {
     // Skips verifyCredentials()/the PBKDF2 hash entirely once locked out.
     const blocked = recordAudit(env, Object.assign({ user: signInName, action: 'Sign-in blocked (too many attempts)', ip: clientIp(request) }, details));
@@ -141,6 +144,7 @@ export async function passwordStep(env: Env, request: Request, ctx: ExecutionCon
 export async function mfaStep(env: Env, request: Request, ctx: ExecutionContext | undefined, user: UserRecord, code: unknown, via?: string): Promise<'locked' | 'bad' | 'code' | 'recovery'> {
   const details = via ? { details: via } : {};
   const keys = failKeys(request, user.username);
+  if (!(await personAllowed(env, request, user.username))) return 'locked';
   if (await isLockedOut(env, keys)) {
     const wait = later(ctx, recordAudit(env, Object.assign({ user: user.username, action: 'Sign-in blocked (too many attempts)', ip: clientIp(request) }, details))); if (wait) await wait;
     return 'locked';
