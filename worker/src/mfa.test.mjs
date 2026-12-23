@@ -1,3 +1,4 @@
+import { answerAccount } from './test-fakes.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -78,7 +79,7 @@ async function makeEnv() {
     ROOM_TOKEN_SECRET: 'test-secret',
     APS_ROOM: {
       idFromName: (n) => ({ n }),
-      get: () => ({ fetch: async (url, init) => { if (String(url).includes('/internal/audit')) audit.push(...JSON.parse(init.body).entries); return new Response('{}'); } }),
+      get: () => ({ fetch: async (url, init) => { const acct = await answerAccount(env, url, init); if (acct) return acct; if (String(url).includes('/internal/audit')) audit.push(...JSON.parse(init.body).entries); return new Response('{}'); } }),
     },
   };
   for (const [username, role] of [['bob', 'editor'], ['boss', 'admin']]) {

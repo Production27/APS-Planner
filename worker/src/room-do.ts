@@ -19,6 +19,8 @@ import { writeSaw, readSaws } from './saw.ts';
 import { cutStarts } from './progress.ts';
 import { builtRequest } from './built.ts';
 import { centralDay } from './central-day.ts';
+import { AccountStore } from './accounts.ts';
+import type { AccountOp } from './accounts.ts';
 import type { SawJob } from './saw.ts';
 import type { InMail } from './claude-mail.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
@@ -102,6 +104,7 @@ export class ApsRoom {
   state: DurableObjectState;
   env: Env;
   roomState: RoomState | null;
+  accounts: AccountStore;
   auditSeq = 0;
   lastAuditPruneAt = 0;
 
@@ -109,6 +112,7 @@ export class ApsRoom {
     this.state = state;
     this.env = env;
     this.roomState = null;
+    this.accounts = new AccountStore(state.storage as unknown as KvStorage, env.USERS_KV);
 
     if (typeof WebSocketRequestResponsePair !== 'undefined' && this.state.setWebSocketAutoResponse) {
       this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -230,6 +234,12 @@ export class ApsRoom {
 
     if (url.pathname === '/internal/ping') {
       return new Response('ok');
+    }
+
+    // Account changes, one at a time (accounts.ts).
+    if (url.pathname === '/internal/account' && request.method === 'POST') {
+      const out = await this.accounts.run(await request.json() as AccountOp);
+      return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/internal/audit' && request.method === 'POST') {
@@ -427,7 +437,7 @@ export class ApsRoom {
   async handleWebSocketUpgrade(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const token = url.searchParams.get('token');
-    const identity = await resolveIdentityFromToken(this.env, token);
+    const identity = await resolveIdentityFromToken(this.env, token, async (u) => (await this.accounts.current(u)).user);
     if (!identity) {
       return new Response('Unauthorized', { status: 401 });
     }

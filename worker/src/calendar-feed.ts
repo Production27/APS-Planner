@@ -22,9 +22,11 @@
 // account is removed or has its password reset (tokensValidAfter), the
 // same as a signed-in session.
 import { jsonResponse } from './http.ts';
-import { resolveCaller, getUser, putUser, bytesToHex } from './users.ts';
+import { resolveCaller, getUser, bytesToHex } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
+import { changeAccount, currentUser } from './accounts.ts';
+import { accountProblem } from './users-admin.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import type { RoomState, Project, UserRecord } from './types.ts';
 
@@ -46,7 +48,7 @@ export async function handleCalendarFeedLink(request: Request, env: Env, corsHea
   let body: { token?: string; action?: string };
   try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders); }
   const caller = await resolveCaller(env, body);
-  const user = caller ? await getUser(env, caller.username) : null;
+  const user = caller ? await currentUser(env, caller.username) : null;
   if (!user) return jsonResponse({ error: 'Invalid credentials' }, 401, corsHeaders);
   const action = body.action === 'reset' || body.action === 'off' ? body.action : 'get';
   const old = typeof user.calFeedToken === 'string' ? user.calFeedToken : '';
@@ -54,18 +56,22 @@ export async function handleCalendarFeedLink(request: Request, env: Env, corsHea
   if (action === 'get' && old && (await env.USERS_KV.get(FEED_KEY_PREFIX + old))) {
     return jsonResponse({ feedToken: old }, 200, corsHeaders);
   }
-  if (old) await env.USERS_KV.delete(FEED_KEY_PREFIX + old);
   if (action === 'off') {
-    delete user.calFeedToken;
-    await putUser(env, user);
+    const off = await changeAccount(env, { op: 'change', username: user.username, unset: ['calFeedToken'] });
+    if (!off.ok) return accountProblem(off, corsHeaders);
+    if (old) await env.USERS_KV.delete(FEED_KEY_PREFIX + old);
     if (old) await recordAudit(env, { user: user.username, role: user.role, action: 'Turned off calendar link', ip: clientIp(request), details: '' });
     return jsonResponse({ feedToken: null }, 200, corsHeaders);
   }
   const feedToken = newFeedToken();
   const rec: FeedRecord = { username: user.username, createdAt: Date.now() };
   await env.USERS_KV.put(FEED_KEY_PREFIX + feedToken, JSON.stringify(rec));
-  user.calFeedToken = feedToken;
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { calFeedToken: old || null }, set: { calFeedToken: feedToken } });
+  if (!saved.ok) {
+    await env.USERS_KV.delete(FEED_KEY_PREFIX + feedToken);
+    return accountProblem(saved, corsHeaders);
+  }
+  if (old) await env.USERS_KV.delete(FEED_KEY_PREFIX + old);
   await recordAudit(env, { user: user.username, role: user.role, action: old ? 'Reset calendar link' : 'Created calendar link', ip: clientIp(request), details: '' });
   return jsonResponse({ feedToken }, 200, corsHeaders);
 }

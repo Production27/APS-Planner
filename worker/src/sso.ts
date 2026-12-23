@@ -38,7 +38,8 @@
 import { jsonResponse } from './http.ts';
 import { base64UrlEncode, base64UrlDecode, signRoomToken } from './room-token.ts';
 import { recordAudit, clientIp } from './audit.ts';
-import { getUser, putUser, resolveCaller, normalizeEmail, findUserByEmail, setAccountEmail } from './users.ts';
+import { getUser, resolveCaller, normalizeEmail, findUserByEmail } from './users.ts';
+import { changeAccount } from './accounts.ts';
 import { requireAdmin } from './users-admin.ts';
 import { issueSession, resolveTicket } from './auth.ts';
 import type { UserRecord } from './types.ts';
@@ -278,11 +279,11 @@ export async function handleGoogleCallback(request: Request, env: Env, url: URL,
     return fail('domain', email + ' is not in an allowed Google Workspace domain', email);
   }
   if (saved.linkUsername) {
-    const target = await getUser(env, saved.linkUsername);
-    if (!target) return fail('failed', 'account to connect no longer exists', saved.linkUsername);
-    const error = await setAccountEmail(env, target, email, true);
-    if (error) return fail('email_taken', email + ': ' + error, target.username);
-    await putUser(env, target);
+    const linked = await changeAccount(env, { op: 'change', username: saved.linkUsername, email: { address: email, confirmed: true } });
+    if (linked.problem === 'missing') return fail('failed', 'account to connect no longer exists', saved.linkUsername);
+    if (linked.problem === 'email') return fail('email_taken', email + ': ' + linked.error, saved.linkUsername);
+    if (!linked.ok) return fail('failed', String(linked.error), saved.linkUsername);
+    const target = linked.user!;
     await recordAudit(env, { user: target.username, role: target.role, action: 'Connected Google account', ip, details: email + ' (email confirmed)' });
     return backToApp(saved.returnUrl, { sso_linked: email });
   }

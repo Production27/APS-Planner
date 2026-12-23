@@ -9,8 +9,9 @@
 // The {ticket} forms are for someone the company requires to set up
 // two-step before they can finish signing in (auth.ts).
 import { jsonResponse } from './http.ts';
-import { resolveCaller, getUser, putUser, verifyCredentials, normalizeUsername, bumpAuthFailure } from './users.ts';
-import { requireAdmin } from './users-admin.ts';
+import { resolveCaller, verifyCredentials, normalizeUsername, bumpAuthFailure } from './users.ts';
+import { requireAdmin, accountProblem } from './users-admin.ts';
+import { changeAccount, currentUser } from './accounts.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import { resolveTicket, issueSession, checkSecondFactor } from './auth.ts';
 import {
@@ -37,7 +38,7 @@ async function resolveAccount(env: Env, body: Body, allowTicket: boolean): Promi
   }
   const caller = await resolveCaller(env, body);
   if (!caller) return null;
-  const user = await getUser(env, caller.username);
+  const user = await currentUser(env, caller.username);
   return user ? { user, viaTicket: false } : null;
 }
 
@@ -69,8 +70,9 @@ export async function handleMfaSetup(request: Request, env: Env, corsHeaders: Re
   }
   if (user.mfa) return jsonResponse({ error: "Two-step verification is already on" }, 409, corsHeaders);
   const secret = generateTotpSecret();
-  user.mfaPending = { secret: await encryptSecret(env, secret), createdAt: Date.now() };
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { passwordHash: user.passwordHash, mfaSecret: null },
+    set: { mfaPending: { secret: await encryptSecret(env, secret), createdAt: Date.now() } } });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
   return jsonResponse({ secret, uri: otpauthUri(secret, user.username) }, 200, corsHeaders);
 }
 
@@ -92,12 +94,12 @@ export async function handleMfaEnable(request: Request, env: Env, corsHeaders: R
     return jsonResponse({ error: "That code didn't match — make sure you scanned the new code and try the current one." }, 400, corsHeaders);
   }
   const recoveryCodes = generateRecoveryCodes();
-  user.mfa = { secret: pending.secret, enabledAt: Date.now(), lastStep: step, recovery: await hashAll(recoveryCodes) };
-  delete user.mfaPending;
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { passwordHash: user.passwordHash, mfaSecret: null, pendingSecret: pending.secret },
+    set: { mfa: { secret: pending.secret, enabledAt: Date.now(), lastStep: step, recovery: await hashAll(recoveryCodes) } }, unset: ['mfaPending'] });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
   await recordAudit(env, { user: user.username, role: user.role, action: 'Turned on two-step verification', ip: clientIp(request) });
   if (acct.viaTicket) {
-    return issueSession(env, request, ctx, user, 'password + new two-step setup', corsHeaders, { recoveryCodes });
+    return issueSession(env, request, ctx, saved.user!, 'password + new two-step setup', corsHeaders, { recoveryCodes });
   }
   return jsonResponse({ recoveryCodes }, 200, corsHeaders);
 }
@@ -120,8 +122,8 @@ export async function handleMfaDisable(request: Request, env: Env, corsHeaders: 
     await bumpAuthFailure(env, "authfail:" + normalizeUsername(user.username));
     return jsonResponse({ error: "That code didn't work" }, 403, corsHeaders);
   }
-  delete user.mfa;
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { passwordHash: user.passwordHash, mfaSecret: user.mfa.secret }, unset: ['mfa'] });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
   await recordAudit(env, { user: user.username, role: user.role, action: 'Turned off two-step verification', ip: clientIp(request) });
   return jsonResponse({ success: true }, 200, corsHeaders);
 }
@@ -138,8 +140,8 @@ export async function handleMfaRecoveryCodes(request: Request, env: Env, corsHea
     return jsonResponse({ error: "That code didn't work" }, 403, corsHeaders);
   }
   const recoveryCodes = generateRecoveryCodes();
-  user.mfa.recovery = await hashAll(recoveryCodes);
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { passwordHash: user.passwordHash, mfaSecret: user.mfa.secret }, recovery: await hashAll(recoveryCodes) });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
   await recordAudit(env, { user: user.username, role: user.role, action: 'Made new two-step recovery codes', ip: clientIp(request) });
   return jsonResponse({ recoveryCodes }, 200, corsHeaders);
 }
@@ -149,11 +151,9 @@ export async function handleUsersResetMfa(request: Request, env: Env, corsHeader
   if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
   const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
   if (admin.error) return admin.error;
-  const target = await getUser(env, normalizeUsername(body.targetUsername));
-  if (!target) return jsonResponse({ error: "User not found" }, 404, corsHeaders);
-  delete target.mfa;
-  delete target.mfaPending;
-  await putUser(env, target);
+  const saved = await changeAccount(env, { op: 'change', username: normalizeUsername(body.targetUsername), actor: admin.user!.username, unset: ['mfa', 'mfaPending'] });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
+  const target = saved.user!;
   await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Reset two-step verification', item: target.username, ip: clientIp(request) });
   return jsonResponse({ success: true }, 200, corsHeaders);
 }

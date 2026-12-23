@@ -69,3 +69,14 @@ export function makeFakeWs(attachment) {
     _closed: null,
   };
 }
+
+// The room's answer to /internal/account (accounts.ts), for a test whose
+// APS_ROOM is a hand-written stand-in: the real AccountStore over the test's
+// own KV. Returns undefined for any other address.
+const accountStores = new WeakMap();
+export async function answerAccount(env, url, init) {
+  if (!String(url).endsWith('/internal/account')) return undefined;
+  const { AccountStore } = await import('./accounts.ts');
+  if (!accountStores.has(env.USERS_KV)) accountStores.set(env.USERS_KV, new AccountStore(makeFakeStorage().storage, env.USERS_KV, 0));
+  return new Response(JSON.stringify(await accountStores.get(env.USERS_KV).run(JSON.parse(init.body))));
+}

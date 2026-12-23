@@ -1,3 +1,4 @@
+import { answerAccount } from './test-fakes.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -61,7 +62,7 @@ async function makeEnv({ configured = true } = {}) {
   const env = {
     USERS_KV: kv, ROOM_TOKEN_SECRET: 'test-secret',
     GOOGLE_CLIENT_ID: configured ? CLIENT_ID : undefined, GOOGLE_CLIENT_SECRET: configured ? 'shh' : undefined,
-    APS_ROOM: { idFromName: (n) => ({ n }), get: () => ({ fetch: async (url, init) => { if (String(url).includes('/internal/audit')) audit.push(...JSON.parse(init.body).entries); return new Response('{}'); } }) },
+    APS_ROOM: { idFromName: (n) => ({ n }), get: () => ({ fetch: async (url, init) => { const acct = await answerAccount(env, url, init); if (acct) return acct; if (String(url).includes('/internal/audit')) audit.push(...JSON.parse(init.body).entries); return new Response('{}'); } }) },
   };
   for (const [username, role, email] of [['boss', 'admin', 'boss@aps-cut.com'], ['bob', 'editor', 'bob@aps-cut.com'], ['eve', 'editor', null], ['ola', 'editor', 'ola@outlook.com']]) {
     const salt = genSaltHex();
