@@ -7,9 +7,8 @@ const FIXTURE_URL = pathToFileURL(path.resolve(__dirname, 'unit-fixture.html')).
 // Direct unit tests for the data builders Board and Reports share
 // (src/views/home.ts; named for the Home widgets that used them first) — against the REAL built bundle (same approach as
 // tests/unit-calendar.spec.js). These are pure
-// functions (jobs/boardCards in, row arrays out), so the signed-in role is
-// set and isFinishedColumnId() (still ambient — the real one stays in
-// index.html) is stubbed directly in each test rather than needing the
+// functions (jobs/boardCards in, row arrays out), so the signed-in role and
+// the columns are set directly in each test rather than needing the
 // full app boot, same pattern as tests/unit-checklist.spec.js's
 // getEffectiveRole()/getStoredUsername() stubs.
 //
@@ -39,7 +38,7 @@ test('buildHomeOverdueRows: separates overdue from due-soon, excludes finished c
   const result = await page.evaluate((dates) => {
     // A teammate sees only the jobs they are a member of.
     currentUserRole = 'editor'; viewAsRole = null; viewAsUsername = 'me';
-    isFinishedColumnId = (colId) => colId === 'complete';
+    BOARD_COLUMNS = [{ id: 'active', label: 'Active' }, { id: 'complete', label: 'Complete' }];
     jobs = [
       { id: 'j1', name: 'Overdue Job', archived: false, tasks: [] },
       { id: 'j2', name: 'Due Soon Job', archived: false, tasks: [] },
@@ -69,7 +68,7 @@ test('buildHomeOverdueRows: a card with no Due date uses its last stage finish; 
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate((dates) => {
     currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
-    isFinishedColumnId = (colId) => colId === 'complete';
+    BOARD_COLUMNS = [{ id: 'active', label: 'Active' }, { id: 'complete', label: 'Complete' }];
     const task = (id, start, finish) => ({ id, name: id, start, finish });
     jobs = [
       { id: 'j1', name: 'Wrapping Up', archived: false, tasks: [task('t1', dates.past, dates.soon)] },
@@ -100,7 +99,6 @@ test('buildHomeStalledRows: uses a column\'s own stalledAfterDays, falling back 
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
     currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
-    isFinishedColumnId = (colId) => colId === 'complete';
     BOARD_COLUMNS = [
       { id: 'bid', label: 'Bid', stalledAfterDays: 5 },
       { id: 'active', label: 'Active' }, // no override — uses the 14-day default
@@ -127,7 +125,6 @@ test('buildHomeStalledRows: with 3+ cards in a column, raises the effective thre
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
     currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
-    isFinishedColumnId = (colId) => colId === 'complete';
     BOARD_COLUMNS = [{ id: 'bid', label: 'Bid' }, { id: 'complete', label: 'Complete' }]; // no override — uses the 14-day default
     jobs = [
       { id: 'j1', name: 'Bid A', archived: false, tasks: [] },

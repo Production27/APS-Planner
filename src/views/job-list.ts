@@ -6,7 +6,7 @@
 // lives elsewhere.
 import { formatDate } from '../utils/date';
 import type { Job } from '../core/types';
-import { findJob, getJobPhases, getPhaseCard, getJobCards, getPrimaryPhaseCard } from '../core/models';
+import { findJob, getJobPhases, getPhaseCard, getJobCards, getPrimaryPhaseCard, isFinishedColumnId } from '../core/models';
 import { genId, safeJsonParse } from '../utils/id';
 import { tintedTextColor, JOB_NAME_CONTRAST } from '../utils/color';
 import { openModal, closeModal, showToast, isPanelActive } from '../utils/ui';
@@ -23,11 +23,6 @@ import { renderArchivedJobsListInto } from './job-list-archived';
 import { safeFolderLink, openFolderPicker } from './job-folder';
 import { applyPermissionGating, saveJobs, saveBoardCards } from '../app/project';
 import { closeJobDrawer, addNewJob, editJob, cancelPendingJobAutosave, setJobNameHint, showTaskRowWarnings, cancelEdit } from './job-form';
-
-declare global {
-  // eslint-disable-next-line no-var
-  var editingTaskId: string | null;
-}
 
 // Teammates' changes skip redrawing the Jobs list while it isn't on
 // screen (the desktop rail is closed by default; on a phone it only shows
@@ -438,7 +433,6 @@ export function executeDelete(): void {
     logActivity('deleted job "' + jobName + '"');
     if (editingJobId === deleteTargetJobId) {
       editingJobId = null;
-      editingTaskId = null;
       setJobNameHint(false);
       showTaskRowWarnings([]);
       closeJobDrawer();

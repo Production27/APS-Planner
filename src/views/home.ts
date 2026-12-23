@@ -13,7 +13,7 @@
 // DEFAULT_STALLED_AFTER_DAYS is read here and in board.ts's
 // setColumnStalledThreshold() (src/core/constants.ts).
 import type { BoardCard, Job } from '../core/types';
-import { findJob, getJobPhases, getPhaseSubUnits } from '../core/models';
+import { findJob, getJobPhases, getPhaseSubUnits, isFinishedColumnId } from '../core/models';
 import { renderJobListIfStale } from './job-list';
 import { showBunkOrganizer } from '../app/bunk-organizer';
 import { showBuilt } from '../app/built';

@@ -8,8 +8,7 @@
 //
 // currentGridTasks/editingPhaseId/editingSubPhaseId/jobLinkPickerOpen are
 // real module state here (not ambient) — every reader and writer of each
-// lives in this file. jmDraftAttachments stays an ambiently-declared
-// `var` (declared in index.html) rather than real module state.
+// lives in this file.
 //
 // The job/phase data model (splitJobIntoPhases/addJobPhase/removeJobPhase/
 // unsplitJobFromPhases/splitPhaseIntoSubPhases/addPhaseSubUnit/
@@ -44,10 +43,9 @@ import {
 import { applyPermissionGating, saveJobs, saveBoardCards, isLinkEnabledLocally, getOtherProjectIds, linkJobs, setJobLinkEnabled, unlinkJobById } from '../app/project';
 import { COLOR_PRESETS } from '../core/constants';
 
-declare global {
-  // eslint-disable-next-line no-var
-  var jmDraftAttachments: unknown[];
-}
+// The attachments the job window lists. Kept apart from the card window's own
+// (src/views/board.ts) so stale drafts in one can't reach the other.
+let jmDraftAttachments: unknown[] = [];
 
 // ===== Fixed task grid =====
 // Just formats for the compact display span below — the real value lives
@@ -786,7 +784,6 @@ export function addNewJob(): void {
   setJobNameHint(false);
   showTaskRowWarnings([]);
   editingJobId = null;
-  editingTaskId = null;
   editingPhaseId = null;
   editingSubPhaseId = null;
   renderJobPhaseStrip(null);
@@ -862,8 +859,6 @@ export function editJob(jobId: string, phaseId?: string | null, subPhaseId?: str
   // renderJobFormForPhase(). Also resolves editingPhaseId to a valid phase
   // (defaulting to the first one) if it wasn't set to a real one above.
   renderJobFormForPhase(job);
-  const firstPhaseTasks = (getJobPhases(job).find(function (p) { return (p.id || null) === (editingPhaseId || null); }) || { tasks: undefined as Task[] | undefined }).tasks;
-  editingTaskId = firstPhaseTasks && firstPhaseTasks[0] ? firstPhaseTasks[0].id : null;
 
   const commentsPanel = document.getElementById('jobCommentsPanel') as HTMLElement;
   commentsPanel.style.display = 'flex';
@@ -907,7 +902,6 @@ export function refreshJobFormIfOpen(jobId: string): void {
     // and resurrect it with whatever stale data was still in the fields.
     cancelPendingJobAutosave();
     editingJobId = null;
-    editingTaskId = null;
     setJobNameHint(false);
     showTaskRowWarnings([]);
     closeJobDrawer();
@@ -1124,7 +1118,6 @@ export function autoSaveJobForm(): void {
     };
     jobs.push(job);
     editingJobId = job.id;
-    editingTaskId = job.tasks![0] ? job.tasks![0].id : null;
     ensureJobHasCards(job); // give it a board card immediately, not just on next load
     editingPhaseId = null;
     justCreated = true;
@@ -1229,7 +1222,6 @@ export function cancelEdit(): void {
   jobEdits = newJobEdits();
   endDraft();
   editingJobId = null;
-  editingTaskId = null;
   setJobNameHint(false);
   showTaskRowWarnings([]);
   closeJobDrawer();

@@ -48,7 +48,6 @@ declare global {
   // their bare name (src/main.ts puts each one on window) -----
   function saveProjects(): void;
   function flushProjectsToLocalCache(opts?: { closing?: boolean }): void;
-  function isFinishedColumnId(colId: string): boolean;
   function updateProjectToggle(): void;
   function mergeTombstones(a: Record<string, number> | undefined, b: Record<string, number>): Record<string, number>;
   function renderHomeDashboard(): void;

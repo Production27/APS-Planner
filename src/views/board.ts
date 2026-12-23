@@ -32,7 +32,7 @@
 // surfaces share; the job form (src/views/job-form.ts) imports them.
 import { formatDate } from '../utils/date';
 import type { BoardCard, BoardColumn, Job, Task, Phase, CustomFieldDef } from '../core/types';
-import { findJob } from '../core/models';
+import { findJob, isFinishedColumn, isFinishedColumnId } from '../core/models';
 import { ensureJobTasksMatchColumns, setCardColumn, syncCardColumns, isJobVisibleToMe } from '../core/jobs';
 import { escapeHtml } from '../utils/html';
 import { refreshFolderButtons, safeFolderLink } from './job-folder';
@@ -64,12 +64,7 @@ import { renderGantt } from './gantt';
 // declared once in src/shared-globals.d.ts, not repeated here.
 declare global {
   // eslint-disable-next-line no-var
-  var editingCardId: string | null;
-  // eslint-disable-next-line no-var
-  var draftAttachments: unknown[];
-  // eslint-disable-next-line no-var
   var fieldOptions: Record<string, string[]>;
-  function isFinishedColumn(col: BoardColumn): boolean;
 }
 
 // The Board's column colors are Trello's list palette (BOARD_COLORS in
@@ -834,6 +829,10 @@ function resolveCardNameTarget(card: BoardCard): { type: 'card' } | { type: 'job
   }
   return { type: 'job', job: job };
 }
+
+// The card the modal shows, and the attachments listed in it.
+let editingCardId: string | null = null;
+let draftAttachments: unknown[] = [];
 
 function openEditCard(id: string): void {
   // Flush whatever card this modal was previously open on (defensive —

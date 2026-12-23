@@ -48,14 +48,13 @@ declare global {
   // eslint-disable-next-line no-var
   var calendarEvents: CalendarEvent[];
   // eslint-disable-next-line no-var
-  var editingCalendarEventId: string | null;
-  // eslint-disable-next-line no-var
-  var calendarEventTargetDate: string | null;
-  // eslint-disable-next-line no-var
   var calendarViewDate: Date;
   // eslint-disable-next-line no-var
   var calDragState: CalDragState | null;
 }
+
+// The event the add/edit window shows (null = a new one).
+let editingCalendarEventId: string | null = null;
 
 // Everything a bar-drag (handleCalBarMouseDown/Move/Up) needs to carry
 // from mousedown through to mouseup. job/task are CalJob/CalTask (not the
@@ -285,7 +284,6 @@ function ensureCalendarEventIds(arr: CalendarEvent[]): CalendarEvent[] {
 // click handler (renderWeekHourGrid()), which always has one.
 function openAddCalendarEvent(dateStr: string, timeStr?: string): void {
   editingCalendarEventId = null;
-  calendarEventTargetDate = dateStr;
   document.getElementById('calendarEventModalTitle')!.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="5" width="18" height="16" rx="2" fill="#fff" stroke="#7e57c2" stroke-width="1.5"/><rect x="3" y="5" width="18" height="4" rx="2" fill="#7e57c2"/><rect x="6" y="13" width="3" height="3" fill="#7e57c2"/><rect x="10.5" y="13" width="3" height="3" fill="#7e57c2"/><rect x="15" y="13" width="3" height="3" fill="#7e57c2"/></svg> New Event';
   (document.getElementById('ceDeleteBtn') as HTMLElement).style.display = 'none';
   (document.getElementById('ce_title') as HTMLInputElement).value = '';
@@ -319,7 +317,6 @@ function openEditCalendarEvent(eventId: string, sourceDate?: string): void {
   // calendar bar. See isJobVisibleToMe()/editJob()'s identical guard.
   if (!isCalendarEventVisibleToMe(evt)) return;
   editingCalendarEventId = eventId;
-  calendarEventTargetDate = null;
   document.getElementById('calendarEventModalTitle')!.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M4 20l1-4.5L15.5 5 19 8.5 8.5 19 4 20z" fill="#f0ad4e"/><path d="M15.5 5L19 8.5" stroke="#fff" stroke-width="1"/></svg> Edit Event';
   (document.getElementById('ceDeleteBtn') as HTMLElement).style.display = 'inline-flex';
   (document.getElementById('ce_title') as HTMLInputElement).value = evt.title;
@@ -344,8 +341,7 @@ function openEditCalendarEvent(eventId: string, sourceDate?: string): void {
 function closeCalendarEventModal(): void {
   closeModal('calendarEventModal', function () {
     editingCalendarEventId = null;
-    calendarEventTargetDate = null;
-  });
+    });
 }
 
 function toggleRepeatUntilField(): void {

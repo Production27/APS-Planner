@@ -36,7 +36,7 @@ import { escapeHtml } from '../utils/html';
 import { tintedTextColor, ganttPastel, ganttPastelHex, softChip, boardColumnColors, JOB_NAME_CONTRAST } from '../utils/color';
 import { applyTaskDrag, applyDueDrag } from './task-drag';
 import { isBusyEditing } from '../sync/connection';
-import { findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard } from '../core/models';
+import { findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard, isFinishedColumnId } from '../core/models';
 import { buildDateHeaderCells, renderDateHeaderInto } from './gantt-date-header';
 import { renderFocusBannerInto } from './gantt-focus-banner';
 import { renderTaskRowsInto, type TaskRowProps, type TaskRowPillProps } from './gantt-task-row';
@@ -80,8 +80,6 @@ declare global {
   var startDate: Date;
   // eslint-disable-next-line no-var
   var endDate: Date;
-  // eslint-disable-next-line no-var
-  var ganttFirstRender: boolean;
 }
 
 // Gantt row/bar sizing — threaded through renderGantt(), the drag/resize
@@ -2422,6 +2420,7 @@ function redrawConnectorLinesLive(jobBarMap: Record<string, JobBarMapEntry[]>, l
   });
 }
 
+let ganttFirstRender = true;
 function restoreScrollPosition(savedScrollTop: number, savedScrollLeft: number): void {
   requestAnimationFrame(() => {
     const tb = document.getElementById('timelineBody');

@@ -10,7 +10,7 @@
 // see that file's own note next to each declaration. Every call site
 // across the app (500+ of them) calls findJob(jobId) etc. exactly as
 // before.
-import type { Job, Phase, SubPhase, BoardCard, FoundJob, FoundTask } from './types';
+import type { Job, Phase, SubPhase, BoardCard, BoardColumn, FoundJob, FoundTask } from './types';
 
 // `jobs`/`boardCards` (used throughout this file) are declared once,
 // ambiently, in src/shared-globals.d.ts.
@@ -160,4 +160,25 @@ export function getPrimaryPhaseCard(job: Job): BoardCard | undefined {
 export function stageLabel(card: BoardCard | undefined): string {
   const col = card && card.column ? BOARD_COLUMNS.find((c) => c.id === card.column) : undefined;
   return col ? col.label : '';
+}
+
+// A column counts as a "finished" trigger — cards sitting in it are done,
+// excluded from Reports' overdue/due-soon/active-jobs counts and the
+// board's own per-card overdue badge — via col.isFinished. Undefined
+// (every column predating this setting, including on projects saved
+// before it existed) falls back to the original hardcoded pair so
+// existing boards keep behaving exactly as before with no migration
+// needed; explicitly toggling any column (including Complete/Invoiced
+// themselves) via the board's ⋮ menu overrides that default either way.
+// Single source of truth other than the delete-guard on 'complete'/
+// 'invoiced' in deleteBoardColumn(), which is intentionally NOT re-based
+// on this — see that function's own comment.
+export function isFinishedColumn(col: BoardColumn | undefined): boolean {
+  if (!col) return false;
+  if (col.isFinished !== undefined) return !!col.isFinished;
+  return col.id === 'complete' || col.id === 'invoiced';
+}
+// The same for a column of the open project, by id.
+export function isFinishedColumnId(colId: string): boolean {
+  return isFinishedColumn(BOARD_COLUMNS.find((c) => c.id === colId));
 }

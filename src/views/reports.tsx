@@ -4,7 +4,7 @@ import { pageControlsInHeader, onPageControlsPlacementChange } from '../app/page
 import { useState } from 'preact/hooks';
 import { addDays, formatDate, parseDay, startOfWeek } from '../utils/date';
 import type { BoardCard, Job } from '../core/types';
-import { getJobPhases, getPhaseSubUnits, getPrimaryPhaseCard } from '../core/models';
+import { getJobPhases, getPhaseSubUnits, getPrimaryPhaseCard, isFinishedColumnId } from '../core/models';
 import { getVisibleJobs, syncCardColumns } from '../core/jobs';
 import { buildHomeOverdueRows, buildHomeStalledRows } from './home';
 import { displayNameForUsername } from '../app/user-roster';

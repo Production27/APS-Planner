@@ -35,6 +35,7 @@ import { stagePct, designPct } from './app/progress';
 import { toggleActivitySidebar } from './app/activity-log';
 import {
   findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard, getJobCards, getPrimaryPhaseCard,
+  isFinishedColumn,
 } from './core/models';
 import { getChecklistForStageInProject } from './core/checklist';
 import {
@@ -61,9 +62,7 @@ import {
   closeManageFields, addFieldOption, removeFieldOption, BOARD_COLOR_PRESETS, DEFAULT_TASK_DURATION_DAYS,
   CUSTOM_FIELD_DEFS,
 } from './views/board';
-import {
-  API_BASE_URL, COLOR_PRESETS, DEFAULT_BOARD_COLUMNS, DEFAULT_STALLED_AFTER_DAYS, ARCHIVE_CUTOFF_DAYS,
-} from './core/constants';
+import { API_BASE_URL, COLOR_PRESETS, DEFAULT_BOARD_COLUMNS, ARCHIVE_CUTOFF_DAYS } from './core/constants';
 import {
   getCalendarEventOccurrences, isCalendarEventVisibleToMe, ensureCalendarEventIds, openAddCalendarEvent,
   openEditCalendarEvent, toggleRepeatUntilField, toggleCalendarEventVisibilityFields,
@@ -159,8 +158,8 @@ Object.assign(window, {
   getVisibleJobs, isJobFinished, switchProject, saveActiveProject, toggleProject, applyPermissionGating,
   saveJobs, saveBoardCards, isLinkEnabledLocally, init, renderFieldDefHtml, MAX_ATTACHMENT_SIZE,
   openManageFields, closeManageFields, removeFieldOption, BOARD_COLOR_PRESETS, DEFAULT_TASK_DURATION_DAYS,
-  COLOR_PRESETS, DEFAULT_STALLED_AFTER_DAYS, ARCHIVE_CUTOFF_DAYS, postJobComment, renderJobList, archiveJob,
-  restoreJob, openArchivedJobsModal, duplicateJob, promptDeleteJob, executeDelete, addNewJob, cancelEdit,
+  COLOR_PRESETS, ARCHIVE_CUTOFF_DAYS, postJobComment, renderJobList, archiveJob, restoreJob,
+  openArchivedJobsModal, duplicateJob, promptDeleteJob, executeDelete, addNewJob, cancelEdit,
   getCalendarEventOccurrences, isCalendarEventVisibleToMe, ensureCalendarEventIds, openAddCalendarEvent,
   openEditCalendarEvent, saveCalendarEventFromModal, deleteCalendarEventFromModal, setCalendarView,
   calendarPrev, calendarNext, calendarToday, renderCalendar, openDayView, handleCalBarMouseDown,
@@ -178,5 +177,5 @@ Object.assign(window, {
   setMyChecklistItemAssignee, setMyChecklistStageAssignee, getActiveTab, switchTabMorphed, switchTab,
   toggleJobRail, setMobileView, buildHomeOverdueRows, buildHomeStalledRows, buildHomeStageSummary,
   toggleJobChat, buildJobChatFeed, addChatReply, saveBoardColumns, createProject, deleteCardFromShared,
-  saveCalendarEvents, deleteCalendarEventFromShared, logActivity,
+  saveCalendarEvents, deleteCalendarEventFromShared, logActivity, isFinishedColumn,
 });

@@ -5457,15 +5457,6 @@ const APP_VERSION = '2026-09-17.16';
 var jobs = [];
 // `var` — src/sync/inbound.ts's bundled refreshActiveProjectFromShared() reads this.
 var editingJobId = null;
-// `var` — src/views/job-list.ts's bundled executeDelete() reads/writes this.
-var editingTaskId = null;
-// Which phase's tasks/card the Job Manager's grid + description/due/
-// checklists/attachments fields currently show, when the open job has
-// phases (see getJobPhases()). null for an unphased job's single "phase".
-let editingPhaseId = null;
-// Which sub-phase's tasks the grid shows, within the currently-selected
-// phase (see getPhaseSubUnits()). null for a phase with no sub-phases.
-let editingSubPhaseId = null;
 // `var`, not `let` — src/views/gantt.ts's bundled drag/resize code reads this.
 var dayWidth = 34;
 // GANTT_ROW_H/GANTT_BAR_H/GANTT_BAR_PAD moved into src/views/gantt.ts (real
@@ -5519,8 +5510,6 @@ var ganttFocusedTaskColumnId = null;
 // src/views/board.ts, ARCHIVE_CUTOFF_DAYS/DEFAULT_BOARD_COLUMNS into
 // src/core/constants.ts, DEFAULT_TASK_DURATION_DAYS into src/views/board.ts
 // — all real module-owned exports now (none was ever reassigned anywhere).
-// `var`, not `let` — src/views/gantt.ts's bundled renderGantt() reads/writes this.
-var ganttFirstRender = true;
 
 // ===== TRELLO-STYLE BOARD =====
 var BOARD_COLUMNS = [];
@@ -5535,42 +5524,13 @@ var BOARD_COLUMNS = [];
 // boards can reasonably want a different breakdown.
 var WORKFLOW_ITEMS = [];
 
-// A column counts as a "finished" trigger — cards sitting in it are done,
-// excluded from Reports' overdue/due-soon/active-jobs counts and the
-// board's own per-card overdue badge — via col.isFinished. Undefined
-// (every column predating this setting, including on projects saved
-// before it existed) falls back to the original hardcoded pair so
-// existing boards keep behaving exactly as before with no migration
-// needed; explicitly toggling any column (including Complete/Invoiced
-// themselves) via the board's ⋮ menu overrides that default either way.
-// Single source of truth other than the delete-guard on 'complete'/
-// 'invoiced' in deleteBoardColumn(), which is intentionally NOT re-based
-// on this — see that function's own comment.
-function isFinishedColumn(col) {
-  if (!col) return false;
-  if (col.isFinished !== undefined) return !!col.isFinished;
-  return col.id === 'complete' || col.id === 'invoiced';
-}
-function isFinishedColumnId(colId) {
-  return isFinishedColumn(BOARD_COLUMNS.find(c => c.id === colId));
-}
-
 var boardCards = [];
 var calendarEvents = [];
-var editingCalendarEventId = null;
-var calendarEventTargetDate = null; // set by openAddCalendarEvent(), read by saveCalendarEventFromModal()
-var editingCardId = null;
 // isBusyEditing() (still in this file) reads draggedCardId directly.
 var draggedCardId = null;
 var draggedColId = null;
 // `var` — src/sync/outbound.ts's logActivity() reads/writes this.
 var localActivityLog = [];
-var draftAttachments = [];
-// Job Manager's own copy of the card modal's draft attachment state — kept
-// separate so editing a job's attachments there can't collide with the
-// Board's quick-edit popup if both happen to hold stale drafts.
-// `var` — src/views/job-form.ts's bundled functions read/write this too.
-var jmDraftAttachments = [];
 
 // ===== CALENDAR EVENT VISIBILITY =====
 // A calendar event's own 'all'/'private'/'members' setting (see the
