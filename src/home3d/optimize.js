@@ -108,7 +108,7 @@ H3.mergeStatic = function(root, keep){
     groups.forEach(gr=>{ const mat = mats[gr.materialIndex || 0]; if(!mat) return;
       const col = !!mat.vertexColors, key = sig(mat)+'|'+o.castShadow+'|'+o.receiveShadow+'|'+o.renderOrder+'|'+col;
       let b = buckets.get(key); if(!b){ b = {mat, cast:o.castShadow, recv:o.receiveShadow, ro:o.renderOrder, col, vertices:0, indices:[], indexed:false, pos:[], nor:[], uv:[], c:[]}; buckets.set(key, b); }
-      const P = g.attributes.position.array, N = attr(g, 'normal', n, 3), U = attr(g, 'uv', n, 2, 0), C = col ? attr(g, 'color', n, 3, 1) : null;
+      const P = g.attributes.position.array, N = attr(g, 'normal', n, 3), U = TEX.some(k=>mat[k]) && attr(g, 'uv', n, 2, 0), C = col ? attr(g, 'color', n, 3, 1) : null;
       const s = gr.start, e = Math.min(n, gr.start + gr.count);
       const offset = b.vertices;
       b.vertices += e-s;
@@ -118,14 +118,14 @@ H3.mergeStatic = function(root, keep){
         const j = flip && i%3 ? i + (i%3===1 ? 1 : -1) : i;
         b.indices.push(offset + (indexed ? g.index.getX(j) : j));
       }
-      const take = (arr,size)=>arr.slice(s*size,e*size);
-      b.pos.push(take(P,3)); b.nor.push(take(N,3)); b.uv.push(take(U,2)); if(C) b.c.push(take(C,3)); });
+      const take = (arr,size)=>arr.subarray(s*size,e*size);
+      b.pos.push(take(P,3)); b.nor.push(take(N,3)); if(U) b.uv.push(take(U,2)); if(C) b.c.push(take(C,3)); });
     g.dispose(); gone.push(o);
   }
   visit(root, true);
   gone.forEach(o=>o.parent && o.parent.remove(o));
   const cat = a=>{ let n = 0; a.forEach(x=>n += x.length); const out = new Float32Array(n); let i = 0; a.forEach(x=>{ out.set(x, i); i += x.length; }); return out; };
-  buckets.forEach(b=>{ const q = new T.BufferGeometry(); q.setAttribute('position', new T.BufferAttribute(cat(b.pos), 3)); q.setAttribute('normal', new T.BufferAttribute(cat(b.nor), 3)); q.setAttribute('uv', new T.BufferAttribute(cat(b.uv), 2));
+  buckets.forEach(b=>{ const q = new T.BufferGeometry(); q.setAttribute('position', new T.BufferAttribute(cat(b.pos), 3)); q.setAttribute('normal', new T.BufferAttribute(cat(b.nor), 3)); if(b.uv.length) q.setAttribute('uv', new T.BufferAttribute(cat(b.uv), 2));
     if(b.col) q.setAttribute('color', new T.BufferAttribute(cat(b.c), 3));
     if(b.indexed) q.setIndex(b.indices);
     q.computeBoundingSphere(); q.computeBoundingBox();

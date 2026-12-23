@@ -8,6 +8,8 @@ test.beforeEach(async ({page}) => {
   const scripts = ['three.min.js', 'kit.js',
     ...fs.readdirSync(path.join(root,'models')).filter(f=>f.endsWith('.js')).map(f=>'models/'+f),
     'stage.js', 'optimize.js', 'hidden.js', 'scenes.js'];
+  await page.addInitScript(() => { Element.prototype.requestPointerLock = () => {}; });
+  await page.goto('about:blank');
   await page.setContent('<body style="--red:#be2428"><canvas></canvas></body>');
   await page.addScriptTag({content:'const homeRoot=document.body; window.APS3D={};\n' +
     scripts.map(f=>fs.readFileSync(path.join(root,f),'utf8')).join('\n;\n')});

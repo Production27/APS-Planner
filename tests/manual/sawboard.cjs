@@ -9,6 +9,8 @@ const bundle = fs.readFileSync('dist/home3d.js','utf8')
 
 async function run(browser, width, height, repeat) {
   const page = await browser.newPage({viewport:{width,height}});
+  await page.addInitScript(() => { Element.prototype.requestPointerLock = () => {}; });
+  await page.goto('about:blank');
   await page.setContent('<style>body{margin:0;--red:#be2428}canvas{position:absolute;width:100%;height:100%}</style><div><canvas></canvas></div>');
   await page.addScriptTag({content:bundle});
   const gpu = await page.evaluate(()=>{
