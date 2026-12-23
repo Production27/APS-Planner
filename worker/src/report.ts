@@ -9,6 +9,7 @@
 // wipes and rewrites):
 //   rep|d|<YYYY-MM-DD>   that day's report; saving again the same day replaces it
 // The newest REPORTS_KEPT days are kept.
+import { centralDay } from './central-day.ts';
 import type { RoomState, Project, Job } from './types.ts';
 import type { KvStorage } from './room-storage.ts';
 import type { HubSnapshot, HubJob } from './hub.ts';
@@ -41,12 +42,6 @@ const MAX_TAG = 24;
 export interface ReportItem { text: string; tag?: string; jobId?: string; projectId?: string }
 export interface ReportSection { title: string; tone: ReportTone; items: ReportItem[] }
 export interface DailyReport { date: string; headline: string; sections: ReportSection[]; writtenAt: number; by: string }
-
-// The shop's calendar day (Minnesota), so a report written at 6 AM and one
-// written at 9 PM both land on the day people there call "today".
-export function shopDay(now: number): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
-}
 
 function txt(v: unknown, max: number): string {
   // eslint-disable-next-line no-control-regex
@@ -273,7 +268,7 @@ function jobFacts(job: Job, project: Project, projectId: string, hub: HubJob[], 
   }
 
   const comments = (Array.isArray(job.comments) ? job.comments as AnyObj[] : []).filter((c) => c && typeof c.when === 'number' && c.when >= now - NEW_WITHIN_DAYS * 86400000);
-  comments.slice(-3).forEach((c) => lines.push('Comment ' + fmtDay(shopDay(c.when)) + ' by ' + txt(c.author, 60) + ': ' + txt(c.text, 1200)));
+  comments.slice(-3).forEach((c) => lines.push('Comment ' + fmtDay(centralDay(c.when)) + ' by ' + txt(c.author, 60) + ': ' + txt(c.text, 1200)));
 
   // ---- Flags: the crisp ones only; judgement is Claude's ----
   const hasDesign = folders.some((h) => h.design.length);
@@ -297,7 +292,7 @@ function jobFacts(job: Job, project: Project, projectId: string, hub: HubJob[], 
 }
 
 export function reportFactsText(state: RoomState, user: McpUser, hub: HubSnapshot, now: number, last: DailyReport | null): string {
-  const today = shopDay(now);
+  const today = centralDay(now);
   const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'long' }).format(new Date(now));
   const out: string[] = ['Facts for the morning report. Today is ' + weekday + ', ' + fmtDay(today) + ' (' + today + ').'];
   out.push(hub.meta ? 'Job folders last scanned ' + hub.meta.scannedAt + ' by the office PC.' : 'The office PC has not sent the job folders yet, so there are no folder facts.');

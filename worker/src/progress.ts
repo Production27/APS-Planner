@@ -21,6 +21,7 @@ import { roomGateway } from './mcp/handler.ts';
 import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
+import { centralDay } from './central-day.ts';
 
 // Karl, 2026-12-11: "Show the percentage done to everyone" (it was admins only while he looked).
 export const PROGRESS_MIN_TIER = 'viewer';
@@ -285,7 +286,7 @@ export async function handleHubProgress(request: Request, env: Env, cors: Record
   ]);
   if (!hubRes.ok) return json(out, 200);
   const snap = await hubRes.json() as HubSnapshot;
-  const today = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 10);   // the shop's day (Central)
+  const today = centralDay(Date.now());
   Object.values(state.projects || {}).forEach((p) => {
     if (!p || isProjectArchived(p)) return;
     progressOf(p, snap.jobs || [], today, out, (job) => isJobVisible(job, p, me));

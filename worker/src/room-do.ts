@@ -18,6 +18,7 @@ import { putMail, listMail, doneMail } from './claude-mail.ts';
 import { writeSaw, readSaws } from './saw.ts';
 import { cutStarts } from './progress.ts';
 import { builtRequest } from './built.ts';
+import { centralDay } from './central-day.ts';
 import type { SawJob } from './saw.ts';
 import type { InMail } from './claude-mail.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
@@ -334,7 +335,7 @@ export class ApsRoom {
     if (url.pathname === '/internal/built' && request.method === 'POST') {
       let body: Record<string, unknown>;
       try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
-      const today = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 10);   // the shop's day (Central)
+      const today = centralDay(Date.now());
       const res = await builtRequest(this.state.storage as unknown as KvStorage, await this.loadRoomState(), body, today);
       return new Response(JSON.stringify(res.data), { status: res.status, headers: { 'Content-Type': 'application/json' } });
     }
@@ -358,7 +359,7 @@ export class ApsRoom {
       let moved = 0;
       try {
         const hub = await readHub(this.state.storage as unknown as KvStorage);
-        const today = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 10);
+        const today = centralDay(Date.now());
         const roomState = await this.loadRoomState();
         const who = { username: 'saw-report', displayName: body.saw + ' (saw report)', role: 'editor', assignedProjectId: null, ip: 'saw-report', via: 'Saw report', view: null, projectId: null } as unknown as RoomAttachment;
         for (const m of cutStarts(roomState.projects || {}, hub.jobs, today)) {

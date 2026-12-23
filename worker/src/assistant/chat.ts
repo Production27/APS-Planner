@@ -16,6 +16,7 @@
 // (ASSISTANT_MODEL overrides which one). Each person gets a daily number of
 // questions (ASSISTANT_DAILY_LIMIT, default 60).
 import { jsonResponse } from '../http.ts';
+import { centralDay } from '../central-day.ts';
 import { resolveCaller, getUser, timingSafeEqualStr } from '../users.ts';
 import { TOOLS, findTool, runTool } from '../mcp/tools.ts';
 import type { ToolDef } from '../mcp/tools.ts';
@@ -69,10 +70,6 @@ export function pickModel(env: Env): AssistantModel | null {
   if ((want === 'claude' || (!want && env.ANTHROPIC_API_KEY)) && env.ANTHROPIC_API_KEY) return claudeModel(env.ANTHROPIC_API_KEY);
   if (env.AI) return workersAiModel(env.AI, env.ASSISTANT_MODEL || DEFAULT_WORKERS_AI_MODEL);
   return null;
-}
-
-function centralDay(now: number): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
 }
 
 export function cleanHistory(raw: unknown): ChatTurn[] | null {

@@ -9,7 +9,8 @@ import { makeFakeState } from './test-fakes.mjs';
 import { signRoomToken } from './room-token.ts';
 import { findTool, runTool } from './mcp/tools.ts';
 import { roomGateway } from './mcp/handler.ts';
-import { cleanReport, shopDay, REPORT_PREFIX, REPORTS_KEPT, writeReport, readReport } from './report.ts';
+import { cleanReport, REPORT_PREFIX, REPORTS_KEPT, writeReport, readReport } from './report.ts';
+import { centralDay } from './central-day.ts';
 
 const TOKEN = 'x'.repeat(40);
 const COLUMNS = [
@@ -95,9 +96,9 @@ const REPORT = {
   ],
 };
 
-test('shopDay is the calendar day in Minnesota, not UTC', () => {
-  assert.equal(shopDay(Date.UTC(2026, 11, 9, 3)), '2026-12-08', '9 PM the evening before');
-  assert.equal(shopDay(Date.UTC(2026, 11, 9, 12)), '2026-12-09');
+test('centralDay is the calendar day in Minnesota, not UTC', () => {
+  assert.equal(centralDay(Date.UTC(2026, 11, 9, 3)), '2026-12-08', '9 PM the evening before');
+  assert.equal(centralDay(Date.UTC(2026, 11, 9, 12)), '2026-12-09');
 });
 
 test('cleanReport: needs a headline and at least one item; caps and cleans the rest', () => {

@@ -20,7 +20,7 @@ import PostalMime from 'postal-mime';
 import { EmailMessage } from 'cloudflare:email';
 import { timingSafeEqualStr } from './users.ts';
 import { getRoomStub } from './room-stub.ts';
-import { shopDay } from './report.ts';
+import { centralDay } from './central-day.ts';
 import type { DailyReport } from './report.ts';
 import type { KvStorage } from './room-storage.ts';
 import { fmtDay } from './mcp/schedule.ts';
@@ -213,7 +213,7 @@ export async function handleHubMail(request: Request, env: Env, path: string): P
     if (path === 'send-report') {
       const res = await getRoomStub(env).fetch('https://internal/internal/report-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const got = await res.json() as { report: DailyReport | null };
-      const today = shopDay(Date.now());
+      const today = centralDay(Date.now());
       if (!got.report || got.report.date !== today) return json({ error: 'no report was saved for ' + today }, 409);
       const m = reportMail(got.report);
       await sendToOwner(env, m);
