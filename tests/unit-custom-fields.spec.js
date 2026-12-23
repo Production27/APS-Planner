@@ -34,7 +34,7 @@ test('renderCustomFieldsGrid: renders a select field\'s real options and a multi
   await expect(page.locator('#teamFieldsGrid .cf-multiselect-option').first()).toContainText('Alice');
 });
 
-test('collectCustomFieldValues: reads a select value and checked multiselect checkboxes back out of the DOM', async ({ page }) => {
+test('card fields: a chosen select value and checked multiselect checkboxes are saved on the card', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.route(WORKER_ORIGIN + '/users/roster', (route) => {
@@ -52,14 +52,17 @@ test('collectCustomFieldValues: reads a select value and checked multiselect che
   await page.locator('#customFieldsGrid select[data-field="jobType"]').selectOption('Remodel');
   // The checkbox sits inside a collapsed ms-dropdown-panel (see
   // toggleMsDropdown()), so drive it directly rather than through a real
-  // click — this test only verifies collectCustomFieldValues()'s DOM read,
+  // click — this test only verifies what the form saves,
   // not the dropdown's own open/close UI.
   await page.locator('#teamFieldsGrid .cf-multiselect-option input[type="checkbox"]').evaluate((el) => {
     el.checked = true;
     el.dispatchEvent(new Event('change', { bubbles: true }));
   });
 
-  const values = await page.evaluate(() => collectCustomFieldValues());
+  const values = await page.evaluate((id) => {
+    flushCardAutosave();
+    return boardCards.find((c) => c.id === id).customFields;
+  }, cardId);
   expect(values.jobType).toBe('Remodel');
   expect(values.members).toEqual(['alice']);
 });

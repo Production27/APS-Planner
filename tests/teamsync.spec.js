@@ -1890,20 +1890,34 @@ test('card modal: editing the due date and custom fields saves through autosave,
   expect(stillExists).toBe(false);
 });
 
-test('buildCardEl: an overdue card gets the overdue badge, a finished-column card does not', async ({ page }) => {
+// Draws a card the way the Board does (renderBoard() -> buildCardProps() ->
+// board-card.tsx) and hands back the element on screen.
+async function installDrawCard(page) {
+  await page.evaluate(() => {
+    switchTabMorphed('board');
+    window.__drawCard = (card) => {
+      boardCards.push(card);
+      renderBoard();
+      return document.querySelector('.board-card[data-id="' + card.id + '"]');
+    };
+  });
+}
+
+test('board card: an overdue card gets the overdue badge, a finished-column card does not', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  await installDrawCard(page);
 
   const result = await page.evaluate(() => {
     const overdueCard = { id: 'test-1', column: 'bid', due: '2020-01-01' };
     const finishedColCard = { id: 'test-2', column: 'complete', due: '2020-01-01' };
     const notDueYetCard = { id: 'test-3', column: 'bid', due: '2099-01-01' };
     return {
-      overdue: buildCardEl(overdueCard).querySelector('.board-card-due.overdue') !== null,
-      finishedColNotOverdue: buildCardEl(finishedColCard).querySelector('.board-card-due.overdue') === null,
-      notYetDue: buildCardEl(notDueYetCard).querySelector('.board-card-due.overdue') === null,
+      overdue: window.__drawCard(overdueCard).querySelector('.board-card-due.overdue') !== null,
+      finishedColNotOverdue: window.__drawCard(finishedColCard).querySelector('.board-card-due.overdue') === null,
+      notYetDue: window.__drawCard(notDueYetCard).querySelector('.board-card-due.overdue') === null,
     };
   });
   expect(result.overdue).toBe(true);
@@ -1911,37 +1925,39 @@ test('buildCardEl: an overdue card gets the overdue badge, a finished-column car
   expect(result.notYetDue).toBe(true);
 });
 
-test('buildCardEl: checklist progress badge reflects done/total counts, including sub-items', async ({ page }) => {
+test('board card: checklist progress badge reflects done/total counts, including sub-items', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  await installDrawCard(page);
 
   const badgeText = await page.evaluate(() => {
     const card = {
       id: 'test-checklist', column: 'bid',
       checklists: { bid: [{ id: 'i1', text: 'Item 1', done: true }, { id: 'i2', text: 'Item 2', done: false, subItems: [{ done: true }, { done: false }] }] },
     };
-    const badge = buildCardEl(card).querySelector('.mini-badge');
+    const badge = window.__drawCard(card).querySelector('.mini-badge');
     return badge ? badge.textContent.trim() : null;
   });
   // 2 of 4 flags done: item1 (done), item2 (not done), sub1 (done), sub2 (not done)
   expect(badgeText).toContain('2/4');
 });
 
-test('buildCardEl: the attachment count badge only appears when attachments exist', async ({ page }) => {
+test('board card: the attachment count badge only appears when attachments exist', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  await installDrawCard(page);
 
   const result = await page.evaluate(() => {
     const withAttachments = { id: 'a1', column: 'bid', attachments: [{ name: 'a.pdf' }, { name: 'b.pdf' }] };
     const withoutAttachments = { id: 'a2', column: 'bid' };
-    const badges = [...buildCardEl(withAttachments).querySelectorAll('.mini-badge')].map((b) => b.textContent.trim());
+    const badges = [...window.__drawCard(withAttachments).querySelectorAll('.mini-badge')].map((b) => b.textContent.trim());
     return {
       withCount: badges.some((t) => t.includes('2')),
-      withoutBadge: buildCardEl(withoutAttachments).querySelector('.board-card-badges') === null,
+      withoutBadge: window.__drawCard(withoutAttachments).querySelector('.board-card-badges') === null,
     };
   });
   expect(result.withCount).toBe(true);
