@@ -95,3 +95,12 @@ test('/bo/probe: only with the hub key, only a few read-only addresses', async (
   await probe('__sync-full', 'h'.repeat(40));
   assert.equal(seen[1].url, 'http://bunk-organizer/__sync?full=1');
 });
+
+test('/bo/s/: a pass from before a forced sign-out is refused', async () => {
+  const { env, usersKv } = await setup();
+  const { url } = await (await open(env, await tokenFor(env, 'ed', 'editor'))).json();
+  assert.equal((await call(env, new URL(url).pathname)).status, 200);
+  await new Promise((r) => setTimeout(r, 3));
+  await usersKv.put('user:ed', JSON.stringify({ ...JSON.parse(await usersKv.get('user:ed')), tokensValidAfter: Date.now() }));
+  assert.equal((await call(env, new URL(url).pathname)).status, 401);
+});

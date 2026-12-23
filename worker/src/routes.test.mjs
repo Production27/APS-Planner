@@ -59,7 +59,7 @@ test('each route asks for the role listed', async () => {
 // of this work, answers to the very same questions (scripts/record-old-routes.mjs).
 // Everything must be the same but for what was changed on purpose:
 const NEW_ROUTES = ['POST /attachments/trash', 'GET /attachments/trash'];
-const CHANGED = ['POST /list-backups | admin: 200 | application/json | * | backups -> 200 | application/json | * | backups,part,status'];
+const CHANGED = ['POST /list-backups | admin: 200 | application/json | * | backups -> 200 | application/json | * | accountsWaiting,backups,part,status'];
 test('the answers are those of the version before the route table, but for what is listed', () => {
   const was = JSON.parse(readFileSync(new URL('./routes.before.json', import.meta.url), 'utf8')), now = JSON.parse(readFileSync(GOLDEN, 'utf8'));
   const flat = (rec) => Object.fromEntries(Object.entries(rec).flatMap(([route, answers]) => Object.entries(answers).flatMap(([a, names]) => names.split(', ').map((n) => [route + ' | ' + n, a]))));

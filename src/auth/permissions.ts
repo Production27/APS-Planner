@@ -10,14 +10,11 @@ import { initBuilt } from '../app/built';
 import { checkMaintenanceStatus } from '../app/maintenance';
 import { refreshAdminNotices } from '../app/admin-notices';
 import { updateAccountButton } from '../app/account-nav';
+import { enforceProjectScopeForRole, updateProjectToggle, applyPermissionGating } from '../app/project';
 
 declare global {
   // eslint-disable-next-line no-var
   var viewAsRole: string | null;
-  function enforceProjectScopeForRole(): void;
-  // applyPermissionGating()/updateProjectToggle() are declared once in
-  // src/shared-globals.d.ts instead (every src/ file sees them
-  // automatically) — not repeated here.
   // currentAssignedProjectId stays a real `var` in index.html (not owned
   // here) — src/app/project.ts's switchProject()/enforceProjectScopeForRole()
   // read/write it directly, so a real module-local binding here would

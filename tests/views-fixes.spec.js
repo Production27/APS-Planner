@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { APP_URL, WORKER_ORIGIN, seedSession } = require('./helpers');
+const { APP_URL, WORKER_ORIGIN, seedSession, mockRoomWebSocket, waitForGanttReady } = require('./helpers');
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -59,22 +59,17 @@ async function open(page, data, tab, role = 'admin', reply = () => ({})) {
 
 // Drive the same start/end handlers as teamsync.spec.js. The room actually
 // replaces the job between those calls, while the preview is still active.
-for (const gesture of ['move', 'left', 'right', 'tick', 'calendar', 'deleted']) {
+for (const gesture of ['move', 'left', 'right', 'tick', 'deleted']) {
   test('1 current task at drop - ' + gesture, async ({ page }) => {
     const data = project();
     Object.assign(data.jobs.j0.tasks[2], { start: '2026-09-10', finish: '2026-09-14' });
     Object.assign(data.jobs.j0.tasks[3], { start: '2026-09-15', finish: '2026-09-16' });
-    const room = await open(page, data, gesture === 'calendar' ? 'calendar' : 'gantt');
+    const room = await open(page, data, 'gantt');
     await page.evaluate(kind => {
       const bar = document.createElement('div');
       bar.style.cssText = 'left:0px;width:100px';
       const args = [new MouseEvent('mousedown'), 'j0', 'j0design', bar];
-      if (kind === 'calendar') {
-        bar.className = 'cal-event-bar';
-        Object.assign(bar.dataset, { calJobId: 'j0', calTaskId: 'j0design' });
-        handleCalBarMouseDown({ target: bar, preventDefault() {}, clientX: 0, clientY: 0 });
-        applyCalBarMouseMove({ clientX: calDragState.cellWidth * 2, clientY: 0 });
-      } else if (kind === 'tick') {
+      if (kind === 'tick') {
         startTickResize(...args);
         tickResizeState.currentDuration += 2;
       } else if (kind === 'left' || kind === 'right') {
@@ -98,8 +93,7 @@ for (const gesture of ['move', 'left', 'right', 'tick', 'calendar', 'deleted']) 
           : design?.task.finish === '2026-09-13');
     }, gesture);
     const result = await page.evaluate(kind => {
-      if (kind === 'calendar') handleCalBarMouseUp({ clientX: calDragState.cellWidth * 2, clientY: 0 });
-      else if (kind === 'tick') onTickResizeEnd({});
+      if (kind === 'tick') onTickResizeEnd({});
       else if (kind === 'left' || kind === 'right') onBarResizeEnd({});
       else onBarMoveEnd({});
       const task = findTask('j0', 'j0design')?.task;
@@ -327,6 +321,30 @@ for (const tab of ['calendar', 'board']) {
     await expect(current('2026-09-10', 'sold')).toHaveCount(1);
   });
 }
+
+// Nothing on the calendar can reschedule one stage: a job shows as whole-run
+// bars that only open it. Only due dates and events drag (tests below).
+test('1 the calendar has no draggable bar for a single task', async ({ page }) => {
+  const data = project();
+  Object.assign(data.jobs.j0.tasks[2], { start: '2026-09-10', finish: '2026-09-11' });
+  Object.assign(data.jobs.j0.tasks[3], { start: '2026-09-15', finish: '2026-09-16' });
+  data.boardCards.c0.due = '2026-09-16';
+  data.calendarEvents.ev = { id: 'ev', title: 'Pour', start: '2026-09-15', duration: 1, repeat: 'none',
+    exceptions: {}, color: '#0c66e4', visibility: 'all' };
+  await open(page, data, 'calendar');
+  for (const mode of ['month', 'week']) {
+    const bars = await page.evaluate(m => {
+      calendarViewDate = new Date('2026-09-15T00:00:00');
+      setCalendarView(m);
+      return [...document.querySelectorAll('.cal-event-bar')].map(b => ({ id: b.dataset.calTaskId, handles: b.querySelectorAll('[data-drag]').length }));
+    }, mode);
+    expect(bars.length).toBeGreaterThanOrEqual(3);
+    for (const b of bars) {
+      expect(b.id).toMatch(/^(calspan\||calevt\||__due__$)/);
+      if (!b.id.startsWith('calevt|')) expect(b.handles).toBe(0);
+    }
+  }
+});
 
 test('the once-a-minute Gantt redraw waits while a bar or stage line is being resized', async ({ page }) => {
   await page.clock.install();
@@ -605,4 +623,23 @@ test('A typing in the job form is not redrawn when a Gantt move settles', async 
     flushAutoSaveJobForm();
   });
   expect(await page.evaluate(() => { const t = findTask('j0', 'j0design').task; return [t.start, t.finish]; })).toEqual(['2026-09-12', '2026-09-18']);
+});
+
+test('the Gantt opens at today even when it is redrawn twice in the same moment', async ({ page }) => {
+  await seedSession(page, { role: 'admin' });
+  await mockRoomWebSocket(page);
+  await page.goto(APP_URL);
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  await page.evaluate(() => switchTabMorphed('gantt'));
+  await waitForGanttReady(page);
+  const left = await page.evaluate(async () => {
+    const body = document.getElementById('timelineBody');
+    body.scrollLeft = 0;
+    ganttFirstRender = true;
+    renderGantt();
+    renderGantt();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return body.scrollLeft;
+  });
+  expect(left).toBeGreaterThan(100);
 });

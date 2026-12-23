@@ -14,7 +14,7 @@ import { serverCopy } from '../sync/server-copy';
 import { tidy } from '../sync/tidy';
 import { same } from '../sync/merge';
 import { centralDay } from '../../worker/src/central-day';
-import { getChecklistForStageInProject } from '../views/checklist';
+import { getChecklistForStageInProject } from './checklist';
 
 // ===== Section 1: Schema Lock — normalize tasks to the current board columns =====
 // `unitId` (the job, phase or sub-phase they belong to): a missing row gets an
@@ -603,7 +603,7 @@ export function getVisibleJobs(): Job[] {
 // A job is "finished" only once every one of its tasks has finished —
 // used for the job-card styling in the Manager list, where a single
 // finished task shouldn't mark a still-in-progress multi-task job as done.
-export function isTaskFinished(job: Job, task: Task): boolean {
+export function isTaskFinished(job: { archived?: boolean }, task: { finish?: string }): boolean {
   if (job.archived) return false;
   const today = new Date();
   today.setHours(0, 0, 0, 0);

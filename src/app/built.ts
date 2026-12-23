@@ -8,6 +8,7 @@
 //
 // The tab (#tab-built) stays hidden until the server says there is a job with panels to show.
 import { postUsersEndpoint } from './worker-client';
+import { dayName } from '../utils/date';
 import { escapeHtml } from '../utils/html';
 import { refreshAreas } from './areas';
 import { isPanelActive } from '../utils/ui';
@@ -43,11 +44,7 @@ function len(inches: number): string {
   const whole = Math.round(inches);
   return Math.floor(whole / 12) + '\'' + (whole % 12 ? ' ' + (whole % 12) + '"' : '');
 }
-function dayName(iso: string, today: string): string {
-  if (iso === today) return 'Today';
-  const d = new Date(iso + 'T12:00:00');
-  return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
-}
+const dayLabel = (iso: string, today: string) => (iso === today ? 'Today' : dayName(iso, today));
 const kindWord = (k: string) => (k === 'ext' ? 'Exterior' : k === 'int' ? 'Interior' : '');
 
 // Count back from the shop's date, even if the phone is in a different time zone.
@@ -124,7 +121,7 @@ function draw(): void {
   if (!view) { body.innerHTML = '<div class="built-wrap"><div class="built-top">' + jobPick + '</div><p class="built-msg">' + escapeHtml(note || 'Loading…') + '</p></div>'; return; }
   const fl = floorNow();
   const day = view.days.find((d) => d.date === (earlier || view!.today));
-  const when = earlier ? escapeHtml(dayName(earlier, view.today)) : 'today';
+  const when = earlier ? escapeHtml(dayLabel(earlier, view.today)) : 'today';
   const floorPick = view.floors.length > 1 ? '<div class="built-floors" role="tablist">' + view.floors.map((f) =>
     '<button type="button" role="tab" class="built-floor' + (fl && f.id === fl.id ? ' on' : '') + '" aria-selected="' + (fl && f.id === fl.id) + '" data-floor="' + escapeHtml(f.id) + '">' + escapeHtml(f.label) + '</button>').join('') + '</div>' : '';
   const groups = fl ? fl.groups.map((g, gi) => {
@@ -137,7 +134,7 @@ function draw(): void {
       '<span class="built-bunk-ft">' + feet(built) + ' of ' + feet(total) + ' ft</span></div>' + measure(built, total) +
       '<div class="built-chips">' + g.panels.map((p, pi) => {
         const other = earlier && p.d && p.d !== earlier;
-        const date = p.d ? escapeHtml(dayName(p.d, view!.today)) : '';
+        const date = p.d ? escapeHtml(dayLabel(p.d, view!.today)) : '';
         return '<button type="button" class="built-chip' + (other ? ' other' : p.d ? ' on' : '') + '" data-g="' + gi + '" data-p="' + pi + '" aria-pressed="' + (!!p.d && !other) + '"' + (view!.canMark ? '' : ' disabled') +
           (date ? ' title="Built ' + date + '"' : '') + '>' + escapeHtml(p.id) + ' <small>' + escapeHtml(len(p.in)) + '</small>' +
           (other ? '<span>' + date + '</span>' : '') + '</button>';
@@ -146,7 +143,7 @@ function draw(): void {
       (view!.canMark && action.panels.length && /^Bunk /.test(g.name) ? '<div><button type="button" class="built-all" data-all="' + gi + '">' +
         (action.built ? (earlier ? 'Mark remaining panels' : 'Whole bunk') : (earlier ? 'Undo ' + when + ' in this bunk' : 'Undo bunk')) + '</button></div>' : '') + '</section>';
   }).join('') : '<p class="built-msg">This job has no panels to show yet.</p>';
-  const days = view.days.slice(0, 5).map((d) => '<span>' + escapeHtml(dayName(d.date, view!.today)) + ' <b>' + feet(d.feet) + ' ft</b></span>').join('');
+  const days = view.days.slice(0, 5).map((d) => '<span>' + escapeHtml(dayLabel(d.date, view!.today)) + ' <b>' + feet(d.feet) + ' ft</b></span>').join('');
   body.innerHTML = '<div class="built-wrap">' +
     '<div class="built-top"><div class="built-picks">' + jobPick + floorPick + '</div>' +
     '<div class="built-today"><b>' + feet(day ? day.feet : 0) + ' ft</b><small>built ' + when + (day && (day.ext || day.int) ? ' · ' + feet(day.ext) + ' ext, ' + feet(day.int) + ' int' : '') + '</small></div></div>' +
@@ -166,7 +163,7 @@ function feetTable(today: string): string {
   const peak = feetDays.reduce((n, d) => Math.max(n, d.feet), 0);
   return '<div class="pt-box pt-scroll built-feet"><div class="pt-cap">Feet per day, all jobs</div><table class="pt-table">' +
     '<tr><th>Day</th><th>Feet</th><th>Exterior</th><th>Interior</th><th class="pt-jobs">Jobs</th></tr>' +
-    feetDays.map((x) => '<tr><td>' + escapeHtml(dayName(x.date, today)) + '</td><td><b>' + feet(x.feet) + '</b>' + measure(x.feet, peak) + '</td><td data-label="Exterior">' + feet(x.ext) + '</td><td data-label="Interior">' + feet(x.int) + '</td><td class="pt-jobs">' +
+    feetDays.map((x) => '<tr><td>' + escapeHtml(dayLabel(x.date, today)) + '</td><td><b>' + feet(x.feet) + '</b>' + measure(x.feet, peak) + '</td><td data-label="Exterior">' + feet(x.ext) + '</td><td data-label="Interior">' + feet(x.int) + '</td><td class="pt-jobs">' +
       escapeHtml(x.jobs.map((j) => j.name + ' ' + feet(j.feet)).join(', ')) + '</td></tr>').join('') +
     '</table></div>';
 }

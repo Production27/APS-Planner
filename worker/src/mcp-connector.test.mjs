@@ -15,7 +15,7 @@ import { roomGateway, currentConnectorUser } from './mcp/handler.ts';
 import { isAllowedRedirectUri } from './mcp/policy.ts';
 import { buildNewJob } from './mcp/schedule.ts';
 import { MAINTENANCE_KV_KEY } from './maintenance.ts';
-import { runDueDeletion, DELETION_KV_KEY } from './compliance.ts';
+import { runDueDeletion, DELETION_KV_KEY, DELETION_DELAY_MS } from './compliance.ts';
 import { AUDIT_PREFIX } from './audit.ts';
 
 // ---- Fakes ----
@@ -884,8 +884,9 @@ test('"Delete all company data" also clears the connector\'s sign-in storage', a
   const { env, usersKv } = await setup({ oauth: true });
   env.BACKUP_BUCKET = { list: async () => ({ objects: [] }), delete: async () => {} };
   await env.OAUTH_KV.put('grant:ed:g1', '{}');
-  await usersKv.put(DELETION_KV_KEY, JSON.stringify({ requestedBy: 'karl', requestedAt: 1, executeAt: 2 }));
-  assert.equal(await runDueDeletion(env, 3), true);
+  const at = Date.now();
+  await usersKv.put(DELETION_KV_KEY, JSON.stringify({ requestedBy: 'karl', requestedAt: at - DELETION_DELAY_MS, executeAt: at }));
+  assert.equal(await runDueDeletion(env), true);
   assert.equal(env.OAUTH_KV._store.size, 0);
 });
 

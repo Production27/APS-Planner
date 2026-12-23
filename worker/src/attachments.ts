@@ -20,6 +20,7 @@ import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { resolveIdentityFromToken } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
+import { CLOSED_MESSAGE, removeIfDeleted } from './closing.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import { removeAttachment, openAttachment, listTrash, restoreFromTrash, CLEANUP_STATUS_KEY } from './attachment-files.ts';
 
@@ -36,6 +37,7 @@ export const handleAttachmentUpload = checks('editor', async (request: Request, 
   // body to put them in the way every other POST endpoint does, and a
   // query string would land in Worker access logs like the backup
   // endpoints used to.
+  const began = Date.now();
   const identity = await resolveIdentityFromToken(env, request.headers.get("X-Aps-Token"));
   if (!identity) return jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders);
   // Same floor as upsertCard/upsertJob over the WebSocket (see
@@ -67,6 +69,7 @@ export const handleAttachmentUpload = checks('editor', async (request: Request, 
   const key = "attachments/" + crypto.randomUUID() + ext;
 
   await env.BACKUP_BUCKET.put(key, request.body, { httpMetadata: { contentType: storedType } });
+  if (await removeIfDeleted(env, key, began)) return jsonResponse({ error: CLOSED_MESSAGE }, 503, corsHeaders);
   return jsonResponse({ key, name }, 200, corsHeaders);
 });
 

@@ -6,12 +6,12 @@
 // A UTF-8 byte-order mark is prepended so Excel on Windows reads accented
 // characters and em dashes correctly instead of as mojibake.
 import type { Job, Task, BoardCard } from '../core/types';
-import { getJobPhases, getPhaseSubUnits, getPhaseCard, getPrimaryPhaseCard } from '../core/models';
+import { getJobPhases, getPhaseSubUnits, getPhaseCard, getPrimaryPhaseCard, stageLabel } from '../core/models';
 import { getVisibleJobs, syncCardColumns } from '../core/jobs';
 import { displayNameForUsername } from './user-roster';
 import { getActiveProject } from './project';
 import { openModal, closeModal, showToast } from '../utils/ui';
-import { toIsoDate } from '../utils/date';
+import { todayIso } from '../utils/date';
 
 type Cell = string | number | null | undefined;
 
@@ -50,12 +50,6 @@ function daysBetween(start: string, finish: string): number | '' {
   if (!start || !finish) return '';
   const ms = new Date(finish + 'T00:00:00').getTime() - new Date(start + 'T00:00:00').getTime();
   return isNaN(ms) ? '' : Math.round(ms / 86400000) + 1;
-}
-
-function stageLabel(card: BoardCard | undefined): string {
-  if (!card || !card.column) return '';
-  const col = BOARD_COLUMNS.find((c) => c.id === card.column);
-  return col ? col.label : '';
 }
 
 function field(card: BoardCard | undefined, key: string): string {
@@ -165,7 +159,7 @@ export function runExport(): void {
   }
   const project = getActiveProject();
   const projectName = project && project.name ? safeFilePart(String(project.name)) : 'TeamSync';
-  const filename = projectName + ' - ' + (kind === 'tasks' ? 'Tasks' : 'Jobs') + ' - ' + toIsoDate(new Date()) + '.csv';
+  const filename = projectName + ' - ' + (kind === 'tasks' ? 'Tasks' : 'Jobs') + ' - ' + todayIso() + '.csv';
   downloadTextFile(filename, toCsv(rows), 'text/csv;charset=utf-8');
   closeExportModal();
   showToast('Exported ' + (rows.length - 1) + (kind === 'tasks' ? ' tasks' : ' jobs'), 'success');

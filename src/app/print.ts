@@ -18,16 +18,13 @@ import { getActiveProject } from './project';
 import { getCalendarEventOccurrences, isCalendarEventVisibleToMe } from '../views/calendar';
 import { openModal, closeModal, showToast } from '../utils/ui';
 import { escapeHtml } from '../utils/html';
-import { toIsoDate } from '../utils/date';
+import { addDays, parseDay, startOfWeek, todayIso, toIsoDate } from '../utils/date';
 
 interface PrintSegment { name: string; color: string; start: Date; finish: Date; }
 interface PrintRow { label: string; sublabel: string; jobColor: string; segments: PrintSegment[]; }
 
 const DAY_MS = 86400000;
 
-function parseDay(s: string): Date { return new Date(s + 'T00:00:00'); }
-function addDays(d: Date, n: number): Date { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
-function startOfWeek(d: Date): Date { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; } // Monday
 function dayDiff(a: Date, b: Date): number { return Math.round((b.getTime() - a.getTime()) / DAY_MS); }
 function fmt(d: Date, opts: Intl.DateTimeFormatOptions): string { return d.toLocaleDateString(undefined, opts); }
 
@@ -177,7 +174,7 @@ export function buildCalendarPrintHtml(year: number, month: number): string {
   const lastOfMonth = new Date(year, month + 1, 0);
   const weeks = Math.ceil((dayDiff(gridStart, lastOfMonth) + 1) / 7);
   const gridEnd = addDays(gridStart, weeks * 7 - 1);
-  const today = toIsoDate(new Date());
+  const today = todayIso();
 
   const byDay = new Map<string, string[]>();
   const push = (d: Date, html: string) => { const k = toIsoDate(d); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k)!.push(html); };
@@ -239,7 +236,7 @@ export function openPrintModal(): void {
   const startInput = document.getElementById('printGanttStart') as HTMLInputElement;
   if (startInput && !startInput.value) startInput.value = toIsoDate(addDays(startOfWeek(new Date()), -7));
   const monthInput = document.getElementById('printCalMonth') as HTMLInputElement;
-  if (monthInput && !monthInput.value) monthInput.value = toIsoDate(new Date()).slice(0, 7);
+  if (monthInput && !monthInput.value) monthInput.value = todayIso().slice(0, 7);
   syncPrintKind();
   openModal('printModal');
 }
@@ -255,7 +252,7 @@ export function runPrint(): void {
   const kind = (document.querySelector('input[name="printKind"]:checked') as HTMLInputElement | null)?.value || 'gantt';
   let html: string;
   if (kind === 'calendar') {
-    const v = (document.getElementById('printCalMonth') as HTMLInputElement).value || toIsoDate(new Date()).slice(0, 7);
+    const v = (document.getElementById('printCalMonth') as HTMLInputElement).value || todayIso().slice(0, 7);
     const [y, m] = v.split('-').map(Number);
     html = buildCalendarPrintHtml(y, m - 1);
   } else {

@@ -22,6 +22,8 @@ import { centralDay } from './central-day.ts';
 import { stageMoves } from './stage-day.ts';
 import { backupRows } from './backup-rows.ts';
 import { attachmentsRequest } from './attachment-files.ts';
+import { CLOSED_KEY, WIPED_KEY, DeletionDesk } from './closing.ts';
+import type { Closure, DeletionOp } from './closing.ts';
 import { AccountStore } from './accounts.ts';
 import type { AccountOp } from './accounts.ts';
 import type { SawJob } from './saw.ts';
@@ -158,8 +160,6 @@ export function slimForConnector(state: RoomState): RoomState {
 
 // Durable Object storage accepts at most 128 keys per put/delete call.
 const STORAGE_BATCH = 128;
-const CLOSED_KEY = 'closed-for-deletion';
-const WIPED_KEY = 'wiped-at';
 const AUDIT_PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
 const AUDIT_LIST_MAX = 5000;
 
@@ -168,6 +168,7 @@ export class ApsRoom {
   env: Env;
   roomState: RoomState | null;
   accounts: AccountStore;
+  deletion: DeletionDesk;
   auditSeq = 0;
   lastAuditPruneAt = 0;
 
@@ -178,6 +179,8 @@ export class ApsRoom {
     this.accounts = new AccountStore(state.storage as unknown as KvStorage, env.USERS_KV, (ms) => {
       if (this.state.storage.setAlarm) this.state.storage.setAlarm(Date.now() + ms).catch((e) => console.error('Account retry not set:', e));
     });
+
+    this.deletion = new DeletionDesk(state.storage, env.USERS_KV);
 
     if (typeof WebSocketRequestResponsePair !== 'undefined' && this.state.setWebSocketAutoResponse) {
       this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -285,14 +288,19 @@ export class ApsRoom {
   }
 
   // Closed while all company data is deleted (closing.ts, compliance.ts):
-  // only the wipe itself is answered. Kept in storage, so it outlives a restart.
-  private closed: boolean | null = null;
+  // only the deletion itself is answered. Kept in storage, so it outlives a
+  // restart. undefined = not looked yet.
+  private closed: Closure | null | undefined = undefined;
   private async isClosed(): Promise<boolean> {
-    if (this.closed === null) {
+    if (this.closed === undefined) {
       this.wipedAt = (await this.state.storage.get<number>(WIPED_KEY)) || 0;
-      this.closed = !!(await this.state.storage.get(CLOSED_KEY));
+      const row = await this.state.storage.get<Closure>(CLOSED_KEY);
+      this.closed = row && typeof row.id === 'string' ? row : null;
     }
-    return this.closed;
+    return !!this.closed;
+  }
+  private dropConnections(): void {
+    for (const ws of this.state.getWebSockets()) { try { ws.close(4002, 'Company data deleted'); } catch (e) {} }
   }
 
   // When all company data was last deleted (0 = never). A browser that was open
@@ -303,31 +311,38 @@ export class ApsRoom {
   // Read with the lock above, before anything else is answered.
   private wipedAt = 0;
 
-  // One step at a time, called by runDueDeletion(): close; empty (no step
-  // named) as often as needed; left = how many rows there are; open again,
-  // with the one audit entry that says what happened.
+  // One step at a time, called by runDueDeletion() with the id of the request:
+  // close (the mailbox; the room closes itself as the deletion starts); empty
+  // (no step named) as often as needed; left = how many rows there are; open
+  // again, for the room with the one audit entry that says what happened.
   private async wipe(step: string | null, request: Request): Promise<Response> {
     const storage = this.state.storage;
     const answer = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
-    const wasClosed = await this.isClosed();
+    const { id = '', ...entry } = await request.json().catch(() => ({})) as Partial<AuditEntry> & { id?: string };
+    await this.isClosed();
     if (step === 'left') return answer({ left: Array.from((await storage.list({ limit: 2 })).keys()).filter((k) => k !== CLOSED_KEY).length });
-    if (step === 'open') {
-      const entry = await request.json().catch(() => null) as AuditEntry | null;
-      if (entry) {
-        await this.appendAudit([entry]);
-        await storage.put(WIPED_KEY, entry.at);
-        this.wipedAt = entry.at;
-      }
-      await storage.delete(CLOSED_KEY);
-      this.closed = false;
+    if (step === 'close') {
+      await storage.put(CLOSED_KEY, { id });
+      this.closed = { id };
+      this.dropConnections();
       return answer({ success: true });
     }
-    if (step === 'close') { this.closed = true; await storage.put(CLOSED_KEY, true); }
-    for (const ws of this.state.getWebSockets()) { try { ws.close(4002, 'Company data deleted'); } catch (e) {} }
-    if (step === 'close') return answer({ success: true });
+    if (step === 'open') {
+      if (typeof entry.action === 'string') {
+        await this.appendAudit([entry as AuditEntry]);
+        await storage.put(WIPED_KEY, entry.at);
+        this.wipedAt = entry.at as number;
+      }
+      if (this.closed) await storage.delete(CLOSED_KEY);
+      this.closed = null;
+      return answer({ success: true });
+    }
+    // Never without the deletion that closed it.
+    if (!this.closed || this.closed.id !== id) return new Response('Not closed for this deletion', { status: 409 });
+    this.dropConnections();
     if (storage.deleteAlarm) await storage.deleteAlarm();
     await storage.deleteAll();
-    if (wasClosed) await storage.put(CLOSED_KEY, true);
+    await storage.put(CLOSED_KEY, this.closed);
     this.roomState = null;
     this.legacyLayout = false;
     return answer({ success: true });
@@ -346,6 +361,12 @@ export class ApsRoom {
     // trail, and disconnects everyone.
     if (url.pathname === '/internal/wipe' && request.method === 'POST') {
       return this.wipe(url.searchParams.get('step'), request);
+    }
+    // Scheduling, cancelling and starting that deletion (closing.ts).
+    if (url.pathname === '/internal/deletion' && request.method === 'POST') {
+      const out = await this.deletion.run(await request.json() as DeletionOp).finally(() => { this.closed = undefined; });
+      if (await this.isClosed()) this.dropConnections();
+      return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
     }
     if (await this.isClosed()) return new Response('Closed: all company data is being deleted', { status: 503 });
 

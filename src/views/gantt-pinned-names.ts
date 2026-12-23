@@ -16,7 +16,8 @@
 // (not inside the Preact-rendered barsLayer) and ignore pointer events, so
 // dragging and tapping bars works exactly as before.
 
-const PHONE_QUERY = '(max-width: 480px), (max-height: 480px)';
+import { PHONE_QUERY } from '../utils/ui';
+
 const EDGE = 8;
 let lastLayerHtml = '';
 

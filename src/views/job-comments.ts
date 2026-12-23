@@ -11,6 +11,8 @@ import { getStoredDisplayName, getStoredUsername, DISPLAY_NAME_KEY } from '../au
 import { logActivity } from '../sync/outbound';
 import { renderJobChatIfShown } from './job-chat';
 import { renderJobCommentFeedInto, type JobChatItemProps, type JobChatReply } from './job-comment-item';
+import { applyPermissionGating, saveJobs } from '../app/project';
+import { renderJobList } from './job-list';
 
 // One shared formatter: toLocaleString() with options builds a new
 // formatter on every call, which made this the single most expensive

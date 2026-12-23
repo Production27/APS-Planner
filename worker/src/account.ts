@@ -30,7 +30,7 @@ export const handleAccountEmail = signedIn('user', async ({ request, env, cors: 
   });
   if (!saved.ok) return accountProblem(saved, corsHeaders);
   const now = saved.user!;
-  const before = saved.before!.email || '';
+  const before = saved.before ? saved.before.email || '' : '(unknown)';
   if ((now.email || '') !== before) {
     await recordAudit(env, { user: now.username, role: now.role, action: 'Changed own email', ip: clientIp(request), details: (before || 'none') + ' -> ' + (now.email || 'none') + ' (not confirmed)' });
   }

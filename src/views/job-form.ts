@@ -8,16 +8,14 @@
 //
 // currentGridTasks/editingPhaseId/editingSubPhaseId/jobLinkPickerOpen are
 // real module state here (not ambient) — every reader and writer of each
-// lives in this file. jmDraftAttachments stays an ambiently-declared
-// `var` (declared in index.html) rather than real module state.
+// lives in this file.
 //
 // The job/phase data model (splitJobIntoPhases/addJobPhase/removeJobPhase/
 // unsplitJobFromPhases/splitPhaseIntoSubPhases/addPhaseSubUnit/
 // removePhaseSubUnit/unsplitPhaseFromSubPhases/ensureJobHasCards/
 // ensureJobTasksMatchColumns/isJobVisibleToMe) is a real import from
-// src/core/jobs.ts. The linked-job data model (getOtherFixedProjectId/
-// isLinkEnabledLocally/linkJobs/setJobLinkEnabled/unlinkJobById), real in
-// src/app/project.ts, is referenced here as an ambient global instead.
+// src/core/jobs.ts. The linked-job data model (isLinkEnabledLocally/
+// linkJobs/setJobLinkEnabled/unlinkJobById) is in src/app/project.ts.
 import type { Job, Phase, SubPhase, Task, BoardCard } from '../core/types';
 import { offerUndo } from '../app/undo';
 import { findJob, getJobPhases, getPhaseSubUnits, getPhaseCard, getPrimaryPhaseCard } from '../core/models';
@@ -27,10 +25,12 @@ import { getBusinessDaysDiff, addBusinessDays, toIsoDate } from '../utils/date';
 import { createAutosaveController, newFieldEdits, noteFieldEdit, applyFieldEdits } from '../utils/autosave';
 import { showToast, isPanelActive } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
-import { queueSharedSync } from '../sync/outbound';
+import { queueSharedSync, logActivity } from '../sync/outbound';
 import { renderGantt } from './gantt';
 import { renderCalendar } from './calendar';
-import { renderBoard, renderFieldDefHtml, renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem, type AttachmentTarget } from './board';
+import {
+  renderBoard, DEFAULT_TASK_DURATION_DAYS,
+} from './board';
 import { renderJobList, archiveJob, restoreJob } from './job-list';
 import { renderJobComments } from './job-comments';
 import { refreshFolderButtons } from './job-folder';
@@ -39,17 +39,14 @@ import {
   unsplitJobFromPhases, splitPhaseIntoSubPhases, addPhaseSubUnit, removePhaseSubUnit,
   unsplitPhaseFromSubPhases, isJobVisibleToMe, syncCardColumns,
 } from '../core/jobs';
+import { applyPermissionGating, saveJobs, saveBoardCards, isLinkEnabledLocally, getOtherProjectIds, linkJobs, setJobLinkEnabled, unlinkJobById } from '../app/project';
+import { COLOR_PRESETS } from '../core/constants';
+import { CUSTOM_FIELD_DEFS, TEAM_FIELD_KEYS, renderFieldDefHtml } from './custom-fields';
+import { renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem, type AttachmentTarget } from './attachments';
 
-declare global {
-  // eslint-disable-next-line no-var
-  var jmDraftAttachments: unknown[];
-  function getOtherFixedProjectId(projectId: string | null): string | null;
-  function getOtherProjectIds(projectId: string | null): string[];
-  function isLinkEnabledLocally(jobId: string): boolean;
-  function linkJobs(jobA: Job, projectAId: string | null, jobBId: string, projectBId: string): boolean;
-  function setJobLinkEnabled(jobId: string, projectId: string | null, enabled: boolean): void;
-  function unlinkJobById(jobId: string, projectId: string | null): void;
-}
+// The attachments the job window lists. Kept apart from the card window's own
+// (src/views/board.ts) so stale drafts in one can't reach the other.
+let jmDraftAttachments: unknown[] = [];
 
 // ===== Fixed task grid =====
 // Just formats for the compact display span below — the real value lives
@@ -121,7 +118,7 @@ export function renderFixedTaskGrid(taskList: Task[]): void {
     // A board hidden from the Gantt/Calendar is hidden here too — its data
     // (dates/notes) is untouched, it just isn't editable from this grid
     // while hidden. Un-hide the board to edit it again.
-    if (col && (col as any).hideFromSchedule) return;
+    if (col && col.hideFromSchedule) return;
 
     const row = document.createElement('div');
     row.className = 'task-fixed-row';
@@ -207,7 +204,7 @@ export function renderFixedTaskGrid(taskList: Task[]): void {
       // configured duration (see the board's ⋮ settings) — otherwise keep
       // whatever duration/finish relationship already exists.
       if (!durationInput.value && !finishInput.value) {
-        durationInput.value = String((col && (col as any).defaultDuration) || DEFAULT_TASK_DURATION_DAYS);
+        durationInput.value = String((col && col.defaultDuration) || DEFAULT_TASK_DURATION_DAYS);
       }
       if (durationInput.value) applyDurationToFinish();
       else applyFinishToDuration();
@@ -238,7 +235,7 @@ export function updateJobCurrentBoardIndicator(job: Job | null, phaseId?: string
   const card = job ? getPhaseCard(job, phaseId) : null;
   const col = card ? BOARD_COLUMNS.find(function (c) { return c.id === card.column; }) : null;
   if (!col) { el.style.display = 'none'; return; }
-  const manual = !!(card && (card as any).manualColumn && (card as any).manualColumnUntil && Date.now() < (card as any).manualColumnUntil);
+  const manual = !!(card && card.manualColumn && card.manualColumnUntil && Date.now() < card.manualColumnUntil);
   el.style.display = 'flex';
   el.innerHTML = '<span class="job-card-board-dot" style="background:' + (col.color || '#3949ab') + ';"></span> Currently on <strong>' + escapeHtml(col.label) + '</strong>' + (manual ? ' (manually placed)' : '');
 }
@@ -725,7 +722,7 @@ export function confirmJobLinkUI(otherProjectId: string): void {
   const select = document.getElementById('jobLinkPickerSelect') as HTMLSelectElement | null;
   const otherJobId = select && select.value;
   if (!otherJobId) return;
-  const ok = linkJobs(found.job, activeProjectId, otherJobId, otherProjectId);
+  const ok = linkJobs(found.job, activeProjectId as string, otherJobId, otherProjectId);
   jobLinkPickerOpen = false;
   if (!ok) { showToast('Could not link — that job may have been deleted', 'error'); return; }
   logActivity('linked job "' + found.job.name + '" to another project\'s job');
@@ -788,7 +785,6 @@ export function addNewJob(): void {
   setJobNameHint(false);
   showTaskRowWarnings([]);
   editingJobId = null;
-  editingTaskId = null;
   editingPhaseId = null;
   editingSubPhaseId = null;
   renderJobPhaseStrip(null);
@@ -864,8 +860,6 @@ export function editJob(jobId: string, phaseId?: string | null, subPhaseId?: str
   // renderJobFormForPhase(). Also resolves editingPhaseId to a valid phase
   // (defaulting to the first one) if it wasn't set to a real one above.
   renderJobFormForPhase(job);
-  const firstPhaseTasks = (getJobPhases(job).find(function (p) { return (p.id || null) === (editingPhaseId || null); }) || { tasks: undefined as Task[] | undefined }).tasks;
-  editingTaskId = firstPhaseTasks && firstPhaseTasks[0] ? firstPhaseTasks[0].id : null;
 
   const commentsPanel = document.getElementById('jobCommentsPanel') as HTMLElement;
   commentsPanel.style.display = 'flex';
@@ -909,7 +903,6 @@ export function refreshJobFormIfOpen(jobId: string): void {
     // and resurrect it with whatever stale data was still in the fields.
     cancelPendingJobAutosave();
     editingJobId = null;
-    editingTaskId = null;
     setJobNameHint(false);
     showTaskRowWarnings([]);
     closeJobDrawer();
@@ -995,7 +988,7 @@ function newJobEdits(): JobEdits { return { fields: newFieldEdits(), tasks: {} }
 let jobEdits: JobEdits = newJobEdits();
 
 // The new job being filled in, as far as attachments are concerned: null once
-// a real job is open. See AttachmentTarget (board.ts).
+// a real job is open. See AttachmentTarget (attachments.ts).
 let draftTarget: AttachmentTarget | null = null;
 function endDraft(): void {
   if (draftTarget && draftTarget.cardId === null) draftTarget.gone = true;
@@ -1126,7 +1119,6 @@ export function autoSaveJobForm(): void {
     };
     jobs.push(job);
     editingJobId = job.id;
-    editingTaskId = job.tasks![0] ? job.tasks![0].id : null;
     ensureJobHasCards(job); // give it a board card immediately, not just on next load
     editingPhaseId = null;
     justCreated = true;
@@ -1135,7 +1127,7 @@ export function autoSaveJobForm(): void {
 
   // The selected phase's card carries due/attachments — the same fields
   // the Board's quick-edit popup manages. Attachments save by themselves the
-  // moment one is added or removed (changeStoredAttachments() in board.ts);
+  // moment one is added or removed (changeStoredAttachments() in attachments.ts);
   // only a new job's wait for its card, here. Checklists are no longer edited
   // here at all — see the "My Checklist" tab. Custom fields (PM/Foreman/etc.)
   // are job-wide, not per-phase, so they always go on the primary
@@ -1231,7 +1223,6 @@ export function cancelEdit(): void {
   jobEdits = newJobEdits();
   endDraft();
   editingJobId = null;
-  editingTaskId = null;
   setJobNameHint(false);
   showTaskRowWarnings([]);
   closeJobDrawer();
@@ -1341,20 +1332,6 @@ export function redrawJobFormFields(): void {
   if (!isJobFormOpen()) return;
   renderJobCustomFieldsGrid(currentJobFields());
   redrawJobTeamFields();
-}
-
-export function collectJobCustomFieldValues(): Record<string, unknown> {
-  const values: Record<string, unknown> = {};
-  document.querySelectorAll('#jmCustomFieldsGrid [data-field], #jmTeamFieldsGrid [data-field]').forEach((el) => {
-    const input = el as HTMLInputElement;
-    if (input.type === 'checkbox') {
-      if (!values[input.dataset.field!]) values[input.dataset.field!] = [];
-      if (input.checked) (values[input.dataset.field!] as string[]).push(input.value);
-    } else {
-      values[input.dataset.field!] = input.value.trim();
-    }
-  });
-  return values;
 }
 
 const JM_ATTACHMENT_PANEL_CONFIG = {

@@ -173,3 +173,8 @@ export function unsavedFields(projectId: string): FieldName[] {
   });
   return FIELD_NAMES.filter(function (f) { return copy.editedFields.has(f); });
 }
+
+export function localList(proj: any, kind: SyncKind): any[] {
+  if (!Array.isArray(proj[kind])) proj[kind] = [];
+  return proj[kind];
+}

@@ -84,11 +84,3 @@ export async function showBunkOrganizer(): Promise<void> {
   }
   frame.src = link;
 }
-
-// For "Open in a new tab": the same Bunk Organizer, full window.
-export async function openBunkOrganizerWindow(): Promise<void> {
-  try {
-    if (!link || Date.now() - linkAt >= FRESH_MS) await askForLink();
-    window.open(link, '_blank', 'noopener');
-  } catch (e) { /* the page shows why */ }
-}

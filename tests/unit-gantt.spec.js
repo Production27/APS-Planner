@@ -9,20 +9,15 @@ const FIXTURE_URL = pathToFileURL(path.resolve(__dirname, 'unit-fixture.html')).
 // tests/unit-utils.spec.js and tests/unit-models.spec.js).
 // buildVisibleTaskRows() is pure data transformation (no DOM reads/writes).
 //
-// This fixture has no real index.html app state, so every ambient global
-// buildVisibleTaskRows() calls that normally lives in index.html
-// (getVisibleJobs/getLinkedReferenceJobs/getHiddenTaskOrders/
-// getSubUnitKey/getJobDueMarkerTask/tasksExpandedPhaseIds/
-// tasksExpandedSubPhaseIds/ganttFocusedJobId) is stubbed per-test —
-// getJobPhases()/getPhaseSubUnits() are NOT stubbed, since those are
-// real bundled Phase-3 functions this test wants to exercise for real.
+// This fixture has no index.html app state, so each test sets the state
+// buildVisibleTaskRows() reads (jobs, BOARD_COLUMNS, boardCards, the
+// signed-in role, tasksExpandedPhaseIds/tasksExpandedSubPhaseIds,
+// ganttFocusedJobId). Every function it calls is the real one.
 
 test('buildVisibleTaskRows: an unphased job with an un-expanded sub-unit collapses to one job-span row', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
-    window.getVisibleJobs = () => jobs;
-    window.getLinkedReferenceJobs = () => [];
-    window.getSubUnitKey = (job, phaseId, subPhaseId) => job.id + '::' + (phaseId || 'p0') + '::' + (subPhaseId || 's0');
+    currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
     window.ganttFocusedJobId = null;
     window.ganttFocusedTaskColumnId = null;
     tasksExpandedPhaseIds = new Set();
@@ -58,9 +53,7 @@ test('buildVisibleTaskRows: an unphased job with an un-expanded sub-unit collaps
 test('buildVisibleTaskRows: expanding the sub-unit yields one row per dated task, sorted by start date', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
-    window.getVisibleJobs = () => jobs;
-    window.getLinkedReferenceJobs = () => [];
-    window.getSubUnitKey = (job, phaseId, subPhaseId) => job.id + '::' + (phaseId || 'p0') + '::' + (subPhaseId || 's0');
+    currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
     window.ganttFocusedJobId = null;
     window.ganttFocusedTaskColumnId = null;
     tasksExpandedPhaseIds = new Set();
@@ -93,9 +86,7 @@ test('buildVisibleTaskRows: expanding the sub-unit yields one row per dated task
 test('buildVisibleTaskRows: a job\'s due-date marker gets its own row on the first sub-unit once expanded', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
-    window.getVisibleJobs = () => jobs;
-    window.getLinkedReferenceJobs = () => [];
-    window.getSubUnitKey = (job, phaseId, subPhaseId) => job.id + '::' + (phaseId || 'p0') + '::' + (subPhaseId || 's0');
+    currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
     window.ganttFocusedJobId = null;
     window.ganttFocusedTaskColumnId = null;
     tasksExpandedPhaseIds = new Set();
@@ -123,9 +114,7 @@ test('buildVisibleTaskRows: a job\'s due-date marker gets its own row on the fir
 test('buildVisibleTaskRows: task focus isolates one column across every job, ignoring collapse state', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
-    window.getVisibleJobs = () => jobs;
-    window.getLinkedReferenceJobs = () => [];
-    window.getSubUnitKey = (job, phaseId, subPhaseId) => job.id + '::' + (phaseId || 'p0') + '::' + (subPhaseId || 's0');
+    currentUserRole = 'admin'; viewAsRole = null; viewAsUsername = null;
     window.ganttFocusedJobId = null;
     window.ganttFocusedTaskColumnId = 'framing';
     // Nothing expanded — proves task focus bypasses

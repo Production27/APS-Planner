@@ -26,11 +26,12 @@ import { pageOwner, signedInUser, restoreNumber } from '../sync/outbox';
 import { notify } from '../sync/notices';
 import type { SyncKind, DeletedWith } from '../../worker/src/sync-wire';
 import { deleteItem, jobCardsAsDeleted } from '../sync/outbound';
-import { copyVersion, serverCopy } from '../sync/server-copy';
+import { copyVersion, serverCopy, localList } from '../sync/server-copy';
 import { afterChanges } from '../sync/inbound';
 import { alignActiveProject } from './project';
 import { clone } from '../sync/merge';
 import { genId } from '../utils/id';
+import { mergeTombstones } from './boot';
 
 export const UNDO_WINDOW_MS = 10000;
 const PENDING_DELETES_KEY = 'teamsync_pending_deletes_v1';
@@ -267,10 +268,11 @@ function undoneElsewhere(p: PendingJobDelete): void {
   const known = serverCopy(p.projectId).items;
   const back = function (kind: 'jobs' | 'boardCards', id: string) {
     const item = known[kind].get(String(id));
-    if (item && !proj[kind].some(function (x: any) { return x && String(x.id) === String(id); })) proj[kind].push(clone(item));
+    const list = localList(proj, kind);
+    if (item && !list.some(function (x: any) { return x && String(x.id) === String(id); })) list.push(clone(item));
   };
   back('jobs', p.jobId);
   p.cardIds.forEach(function (id) { back('boardCards', id); });
-  proj.jobs.sort(function (a: any, b: any) { return (a.order || 0) - (b.order || 0); });
+  localList(proj, 'jobs').sort(function (a: any, b: any) { return (a.order || 0) - (b.order || 0); });
   afterChanges(p.projectId, true);
 }

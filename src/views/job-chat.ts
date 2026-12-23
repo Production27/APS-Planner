@@ -13,10 +13,9 @@ import type { Job } from '../core/types';
 import { escapeHtml } from '../utils/html';
 import { formatCommentWhen, postJobComment, postJobReply, deleteJobComment, deleteJobReply } from './job-comments';
 import { renderJobCommentFeedInto, type JobChatItemProps, type JobChatReply } from './job-comment-item';
-
-declare global {
-  function editJob(jobId: string, phaseId?: string | null, subPhaseId?: string | null): void;
-}
+import { isJobVisibleToMe } from '../core/jobs';
+import { applyPermissionGating } from '../app/project';
+import { editJob } from './job-form';
 
 // ---- The rail: the job list, Job Chat, or closed ----
 

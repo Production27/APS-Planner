@@ -13,7 +13,7 @@
 // DEFAULT_STALLED_AFTER_DAYS is read here and in board.ts's
 // setColumnStalledThreshold() (src/core/constants.ts).
 import type { BoardCard, Job } from '../core/types';
-import { findJob, getJobPhases, getPhaseSubUnits } from '../core/models';
+import { findJob, getJobPhases, getPhaseSubUnits, isFinishedColumnId } from '../core/models';
 import { renderJobListIfStale } from './job-list';
 import { showBunkOrganizer } from '../app/bunk-organizer';
 import { showBuilt } from '../app/built';
@@ -33,20 +33,13 @@ import { sendPresenceUpdate } from '../sync/presence';
 import { renderReports } from './reports';
 import { realTasks, validDate } from '../app/export';
 import { setRail, railShowing } from './job-chat';
+import { isJobVisibleToMe } from '../core/jobs';
+import { DEFAULT_STALLED_AFTER_DAYS } from '../core/constants';
+import { cancelEdit } from './job-form';
 
 // Ambient globals this file shares verbatim with other src/ files
-// (BOARD_COLUMNS, jobs, activeProjectId, applyPermissionGating(), etc.)
+// (BOARD_COLUMNS, jobs, activeProjectId, etc.)
 // are declared once in src/shared-globals.d.ts, not repeated here.
-declare global {
-  function cancelEdit(): void;
-  // Loose `any` shapes kept from when the Home widgets laid out Calendar
-  // bars: TypeScript merges every file's ambient declarations of the same
-  // function, and gantt.ts/calendar.ts typecheck against these loose
-  // overloads alongside their own stricter ones.
-  function getVisibleJobs(): any[];
-  function buildCalendarJobRows(jobsArr: any[]): any[];
-  function jumpToLinkedJobReference(job: any): void;
-}
 
 // Reads whichever tab is currently showing straight off the DOM (the one
 // source of truth switchTab() itself already maintains via
@@ -180,7 +173,7 @@ function phaseLastFinish(phase: ReturnType<typeof getJobPhases>[number]): Date |
 // falls back to its phase's last stage finish, so jobs the Gantt shows
 // wrapping up appear here too. Finished work never counts, by the same rule
 // Reports uses: a card in a finished-trigger column (isFinishedColumnId(),
-// same columns buildCardEl()'s overdue badge excludes), or one whose last
+// same columns buildCardProps()'s overdue badge excludes), or one whose last
 // stage has already ended.
 function buildHomeOverdueRows(): HomeOverdueRow[] {
   const todayMidnight = new Date(new Date().toDateString());

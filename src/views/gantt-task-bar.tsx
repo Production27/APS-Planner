@@ -43,10 +43,9 @@ export interface BarTagData {
   // the bar/segment underneath it is.
   color: string;
   focused: boolean;
-  // Mirrors the original's `isTasksMode || entry.collapsible` / `entry.collapsible`
-  // gate: when true, the tag is clickable (gets the 'collapsible' class,
-  // stopPropagation on mousedown, and its own click handler); when false
-  // it's a plain inert label, exactly like the original's un-wired branch.
+  // When set, the tag is clickable (gets the 'collapsible' class,
+  // stopPropagation on mousedown, and its own click handler); without
+  // it, it's a plain label.
   onClick?: (e?: MouseEvent) => void;
 }
 

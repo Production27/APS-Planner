@@ -1,3 +1,4 @@
+import { PHONE_QUERY } from '../utils/ui';
 import { KINDS, productionSteps } from './steps';
 import { openStep, stepCol } from './step-home';
 
@@ -19,7 +20,7 @@ const tabEl = (tab: string) => document.getElementById('tab-' + tab);
 const pictures = () => Array.from(document.querySelectorAll<HTMLButtonElement>('#appNavNotch [data-step]'));
 const visibleSteps = () => pictures().filter(b => !b.hidden);
 const extraPages = () => Array.from(document.querySelectorAll<HTMLButtonElement>('#stepPages [data-step]'));
-const phone = window.matchMedia('(max-width: 480px), (max-height: 480px)');
+const phone = window.matchMedia(PHONE_QUERY);
 export const phoneJobsShown = () => phone.matches && ['jobs', 'jobchat'].includes(document.body.dataset.mobileView || 'jobs');
 
 function stepOfTab(tab: string): string {

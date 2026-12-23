@@ -8,7 +8,8 @@
 // A project's logo and archived flag live in its header (header.logo,
 // header.archived), which the server checks (isSafeHeader() in
 // worker/src/room-state.ts) and keeps when an older app leaves them out.
-import { openModal, closeModal, showToast } from '../utils/ui';
+import type { Project } from '../core/types';
+import { el, openModal, closeModal, showToast } from '../utils/ui';
 import { escapeHtml } from '../utils/html';
 import { genId } from '../utils/id';
 import {
@@ -17,6 +18,7 @@ import {
 import { createProjectOnServer, pushHeaderToShared, pushBoardColumnsToShared, pushFieldOptionsToShared, pushWorkflowItemsToShared, logActivity } from '../sync/outbound';
 import { isSyncLive } from '../sync/connection';
 import { DEFAULT_THEME_COLOR, normalizeThemeColor, projectLogoUrl, applyProjectBgVisual } from './theme';
+import { DEFAULT_BOARD_COLUMNS } from '../core/constants';
 
 const MODAL_ID = 'projectsModal';
 const SEARCH_FROM = 6;          // the search box shows once there are this many projects
@@ -29,11 +31,10 @@ let adding = false;
 let query = '';
 
 function isAdmin(): boolean { return currentUserRole === 'admin'; }
-function el<T extends HTMLElement = HTMLElement>(id: string): T { return document.getElementById(id) as T; }
 function clone<T>(v: T): T { return JSON.parse(JSON.stringify(v)); }
 
-function jobCount(p: any): number {
-  return ((p && p.jobs) || []).filter(function (j: any) { return !j.archived; }).length;
+function jobCount(p: Project | undefined): number {
+  return ((p && p.jobs) || []).filter(function (j) { return !j.archived; }).length;
 }
 
 function sortedIds(ids: string[]): string[] {
@@ -115,7 +116,7 @@ export function closeProjectsModal(): void { closeModal(MODAL_ID); }
 function saveAndPush(id: string): void {
   if (id === activeProjectId) {
     const title = document.getElementById('headerTitle');
-    if (title) title.textContent = projects[id].header.title;
+    if (title) title.textContent = projects[id].header.title ?? null;
     saveActiveProject();
   } else {
     saveProjects();

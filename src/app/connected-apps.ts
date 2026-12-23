@@ -3,7 +3,7 @@
 // one can act as them in TeamSync with their role; Disconnect revokes it
 // (the server deletes the grant and its tokens; Claude's next call is
 // refused, within about a minute at most).
-import { openModal, closeModal, showToast } from '../utils/ui';
+import { el, openModal, closeModal, showToast } from '../utils/ui';
 import { postUsersEndpoint } from './worker-client';
 import { timeAgo } from './activity-log';
 
@@ -12,10 +12,6 @@ interface ConnectedApp {
   clientName: string;
   connectedAt: number;
   lastUsedAt: number | null;
-}
-
-function el<T extends HTMLElement = HTMLElement>(id: string): T {
-  return document.getElementById(id) as T;
 }
 
 function day(ts: number): string {

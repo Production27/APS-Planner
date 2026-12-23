@@ -128,13 +128,10 @@ function cancelAutoClose(menu: MenuDef): void {
   menu.closeTimer = null;
 }
 
-export function positionSettingsMenu(): void { MENUS.forEach(positionMenu); }
 export function toggleSettingsMenu(): void { toggleMenu(settingsMenu); }
 export function toggleAccountMenu(): void { toggleMenu(accountMenu); }
 // Closes both menus: every item in either one calls this after it runs.
 export function closeSettingsMenu(): void { MENUS.forEach(closeMenu); }
-export function armSettingsMenuAutoClose(): void { armAutoClose(settingsMenu); }
-export function cancelSettingsMenuAutoClose(): void { cancelAutoClose(settingsMenu); }
 
 MENUS.forEach(function(menu) {
   document.querySelectorAll(menu.wrapSelector).forEach(function(el) {

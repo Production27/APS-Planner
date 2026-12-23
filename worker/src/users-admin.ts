@@ -1,4 +1,4 @@
-import { signedIn } from './route-auth.ts';
+import { cannotCheck, signedIn } from './route-auth.ts';
 import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { VALID_TIERS } from './tiers.ts';
@@ -8,7 +8,7 @@ import {
   hashPasswordPBKDF2, genSaltHex, normalizeUsername,
   verifyCredentials, bumpAuthFailure
 } from './users.ts';
-import { changeAccount, currentUser, currentUsers } from './accounts.ts';
+import { changeAccount, confirmedUser, currentUser, currentUsers } from './accounts.ts';
 import type { AccountResult } from './accounts.ts';
 import { signRoomToken } from './room-token.ts';
 import type { Identity, UserRecord } from './types.ts';
@@ -22,7 +22,8 @@ import { recordAudit, clientIp } from './audit.ts';
 // used to (both trusted caller.role straight off the token until this).
 export async function requireAdmin(env: Env, caller: Identity | null, corsHeaders: Record<string, string>): Promise<{ error?: Response; user?: UserRecord }> {
   if (!caller) return { error: jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders) };
-  const user = await currentUser(env, caller.username);
+  const user = await confirmedUser(env, caller.username).catch(() => undefined);
+  if (user === undefined) return { error: await cannotCheck(env, corsHeaders) };
   if (!user || user.role !== "admin") return { error: jsonResponse({ error: "Admin access required" }, 403, corsHeaders) };
   return { user };
 }
@@ -172,9 +173,9 @@ export const handleUsersUpdate = signedIn('admin', async ({ request, env, cors: 
   if (saved.problem === 'last-admin') return jsonResponse({ error: "Can't demote the last admin account" }, 400, corsHeaders);
   if (!saved.ok) return accountProblem(saved, corsHeaders);
   const now = saved.user!;
-  const { roleChanged, projectChanged } = computeRoleProjectChange(saved.before!, body);
+  const { roleChanged, projectChanged } = computeRoleProjectChange(saved.before || now, body);
 
-  if (roleChanged || projectChanged) {
+  if (!saved.before || roleChanged || projectChanged) {
     await kickUserFromRoom(env, targetUsername);
   }
   await recordAudit(env, { user: user.username, role: 'admin', action: 'Changed user account', item: targetUsername, ip: clientIp(request), details: 'role: ' + now.role + ', project: ' + (now.assignedProjectId || 'all') + ', lead: ' + (now.isLead ? 'yes' : 'no') + ', email: ' + (now.email || 'none') });

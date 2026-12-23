@@ -21,7 +21,8 @@ import { postUsersEndpoint } from './worker-client';
 import { getStoredUsername, getStoredDisplayName } from '../auth/session';
 import { hasMinTier } from '../auth/permissions';
 import { escapeHtml } from '../utils/html';
-import { formatDate } from '../utils/date';
+import { formatDate, toIsoDate } from '../utils/date';
+import { isFinishedColumn } from '../core/models';
 import { switchProject } from './project';
 import { editJob } from '../views/job-form';
 import { closeHelp, isHelpOpen } from '../views/help';
@@ -62,10 +63,6 @@ const SHOW_DAYS = 30;
 const BASE_KEY = '_base';
 
 function startOfDay(d: Date): number { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
-function isoDay(t: number): string {
-  const d = new Date(t);
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-}
 function snippet(text: unknown): string {
   const s = String(text || '').replace(/\s+/g, ' ').trim();
   return s.length > 90 ? s.slice(0, 88) + '…' : s;
@@ -75,13 +72,6 @@ function escapeRe(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, '
 export function mentionsMe(text: unknown, me: { username: string; displayName: string }): boolean {
   const names = [me.displayName, me.username].filter(Boolean);
   return names.some((n) => new RegExp('(^|[^\\w@])@' + escapeRe(n) + '(?![\\w])', 'i').test(String(text || '')));
-}
-
-function isFinished(proj: any, colId: string): boolean {
-  const col = (proj.boardColumns || []).find((c: any) => c.id === colId);
-  if (!col) return false;
-  if (col.isFinished !== undefined) return !!col.isFinished;
-  return col.id === 'complete' || col.id === 'invoiced';
 }
 
 function teamRole(card: any, username: string): string | null {
@@ -97,7 +87,7 @@ function teamRole(card: any, username: string): string | null {
 export function collectNotificationFacts(allProjects: Record<string, any>, me: Me, now: number): NotifyFact[] {
   const facts: NotifyFact[] = [];
   const today = startOfDay(new Date(now));
-  const tomorrow = isoDay(today + DAY + DAY / 2);
+  const tomorrow = toIsoDate(new Date(today + DAY + DAY / 2));
   const projectIds = Object.keys(allProjects || {}).filter((pid) => !me.onlyProjectId || pid === me.onlyProjectId);
   const isMine = (c: any) => c.by ? c.by === me.username : (!!me.displayName && c.author === me.displayName);
 
@@ -141,7 +131,7 @@ export function collectNotificationFacts(allProjects: Record<string, any>, me: M
               title: 'Checklist item assigned to you', detail: '“' + snippet(item.text) + '” · ' + where(phaseId) + ', ' + colLabel(colId) });
           });
         });
-        if (role && card.due && /^\d{4}-\d{2}-\d{2}$/.test(card.due) && !isFinished(proj, card.column)) {
+        if (role && card.due && /^\d{4}-\d{2}-\d{2}$/.test(card.due) && !isFinishedColumn((proj.boardColumns || []).find((c: any) => c.id === card.column))) {
           const dueAt = new Date(card.due + 'T00:00:00').getTime();
           const dueLabel = formatDate(new Date(dueAt), { month: 'short', day: 'numeric' });
           if (card.due === tomorrow) {

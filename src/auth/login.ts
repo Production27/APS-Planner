@@ -13,6 +13,7 @@ import { renderQrInto, renderRecoveryCodesInto, formatSecret } from './two-step-
 import { showToast } from '../utils/ui';
 import { loadedAfterWipe } from '../app/local-store';
 import { SYNC_VERSION } from '../../worker/src/sync-wire';
+import { API_BASE_URL } from '../core/constants';
 
 let loginFormSubmit: (() => void) | null = null;
 

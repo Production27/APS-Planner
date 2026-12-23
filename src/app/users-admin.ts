@@ -1,6 +1,7 @@
 // Manage Users (CRUD, password reset, "view as") via the Cloudflare Worker.
 import { openModal, closeModal, showToast } from '../utils/ui';
 import { escapeHtml } from '../utils/html';
+import { ROLE_LABELS } from '../core/constants';
 import { getStoredUsername, setStoredSessionToken } from '../auth/session';
 import { postUsersEndpoint } from './worker-client';
 import { resetUserTwoStep } from './two-step';
@@ -8,6 +9,7 @@ import { renderAll } from './project';
 import { reloadUserRoster } from './user-roster';
 import { redrawJobTeamFields } from '../views/job-form';
 import { redrawCardTeamFields } from '../views/board';
+import { logActivity } from '../sync/outbound';
 
 function redrawAfterRosterChange(): void {
   renderAll();
@@ -43,8 +45,6 @@ export function closeManageUsersModal(): void {
   closeModal('manageUsersModal');
 }
 
-export const TIER_LABELS: Record<string, string> = { admin: 'Admin', projectAdmin: 'Project Admin', editor: 'Editor', commenter: 'Commenter', viewer: 'Viewer' };
-
 export async function loadUsersList(): Promise<void> {
   const statusEl = document.getElementById('usersListStatus')!;
   const listEl = document.getElementById('usersList')!;
@@ -62,7 +62,7 @@ export async function loadUsersList(): Promise<void> {
       const row = document.createElement('div');
       row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; padding: var(--s-2-5) var(--s-3); border-bottom:1px solid var(--border); gap: var(--s-2);';
       const isMe = u.username === myUsername;
-      const tierLabel = TIER_LABELS[u.role] || u.role;
+      const tierLabel = ROLE_LABELS[u.role] || u.role;
       // Not persisted for the 'admin' tier server-side, but defensively
       // check the tier here too — an unrestricted admin should never show
       // a stale project label even if assignedProjectId somehow lingered.

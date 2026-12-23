@@ -1,16 +1,16 @@
 // Gantt view: the bar/tick drag-and-resize mechanics
-// (cascadeShiftLaterTasks/startBarResizeRight/startBarResizeLeft/
-// onBarResizeMove/applyBarResizeMove/onBarResizeEnd/startTickResize/
-// onTickResizeMove/applyTickResizeMove/onTickResizeEnd/startBarMove/
-// onBarMoveMove/applyBarMoveMove/onBarMoveEnd), the view-state toggles
+// (startBarResizeRight/startBarResizeLeft/
+// applyBarResizeMove/onBarResizeEnd/startTickResize/
+// applyTickResizeMove/onTickResizeEnd/startBarMove/
+// applyBarMoveMove/onBarMoveEnd), the view-state toggles
 // (collapse/expand, job focus, the date popover, and the task tooltip —
-// togglePhaseCollapse/getSubUnitKey/toggleTasksPhaseExpanded/
+// getSubUnitKey/toggleTasksPhaseExpanded/
 // toggleTasksSubPhaseExpanded/expandAllGantt/collapseAllGantt/
 // toggleGanttJobFocus/clearGanttJobFocus/toggleGanttTaskFocus/
 // clearGanttTaskFocus/syncGanttFocusBanner/
 // computeDateRange/showDatePopover/hideDatePopover/
-// showTooltip), the visible-row builder (byStartDate/getPhaseSegments/
-// buildSegment/buildPhaseCollapsedRow/buildSubPhaseRow/
+// showTooltip), the visible-row builder (byStartDate/
+// buildPhaseCollapsedRow/buildSubPhaseRow/
 // buildVisibleTaskRows — a pure data transformation, jobs/phases/tasks in
 // and a flat row list out, with no DOM reads or writes), renderGantt()
 // itself (by far the densest function in the app, ~800 lines), and the
@@ -30,14 +30,13 @@
 // once in a fixed order, threading each phase's return value into the
 // next call's arguments — see each function's own signature for exactly
 // what it depends on and produces, rather than reading a shared closure.
-import type { Job, Phase, SubPhase, Task, BoardColumn } from '../core/types';
-import { safeJsonParse } from '../utils/id';
-import { toIsoDate, getDaysDiff, formatDate } from '../utils/date';
+import type { Job, Phase, SubPhase, Task } from '../core/types';
+import { toIsoDate, todayIso, getDaysDiff, formatDate } from '../utils/date';
 import { escapeHtml } from '../utils/html';
 import { tintedTextColor, ganttPastel, ganttPastelHex, softChip, boardColumnColors, JOB_NAME_CONTRAST } from '../utils/color';
 import { applyTaskDrag, applyDueDrag } from './task-drag';
 import { isBusyEditing } from '../sync/connection';
-import { findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard } from '../core/models';
+import { findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard, isFinishedColumnId } from '../core/models';
 import { buildDateHeaderCells, renderDateHeaderInto } from './gantt-date-header';
 import { renderFocusBannerInto } from './gantt-focus-banner';
 import { renderTaskRowsInto, type TaskRowProps, type TaskRowPillProps } from './gantt-task-row';
@@ -47,17 +46,21 @@ import { updateGanttPinnedNames } from './gantt-pinned-names';
 import { showToast, moveTooltip, hideTooltip } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
 import { taskProgress, cardProgress, stagePct, designPct } from '../app/progress';
+import { renderBoard } from './board';
+import { getVisibleJobs, isTaskFinished } from '../core/jobs';
+import {
+  cascadeShiftLaterTasks, keepSubPhasesInOrder, keepPhasesInOrder, getSpanSubUnits, shiftSubUnitDays, parseTaskStart,
+  getHiddenTaskOrders, getPhaseSegments, buildSegment, type GanttTask, type GanttSegment,
+} from '../core/schedule';
+import { saveJobs, getLinkedReferenceJobs, jumpToLinkedJobReference } from '../app/project';
+import { ARCHIVE_CUTOFF_DAYS } from '../core/constants';
+import { renderJobList } from './job-list';
+import { editJob, refreshJobFormIfOpen } from './job-form';
+import { logActivity } from '../sync/outbound';
 
 // Ambient globals this file shares verbatim with other src/ files
-// (BOARD_COLUMNS, saveJobs(), showToast(), etc.) are declared once in
-// src/shared-globals.d.ts, not repeated here. DUE_MARKER_TASK_ID/
-// getJobDueMarkerTask() are real exports of THIS file now (see near the
-// bottom) — src/shared-globals.d.ts still ambiently declares them too,
-// for src/views/calendar.ts's own bare references to keep resolving;
-// that central declaration is intentionally left alone rather than
-// converted, since calendar.ts and this file would otherwise need to
-// agree on one exact shared type for a value each already types its own
-// way (GanttTask vs CalTask).
+// (BOARD_COLUMNS etc.) are declared once in src/shared-globals.d.ts, not
+// repeated here.
 declare global {
   // eslint-disable-next-line no-var
   var dayWidth: number;
@@ -67,16 +70,6 @@ declare global {
   var tickResizeState: TickResizeState | null;
   // eslint-disable-next-line no-var
   var barMoveState: BarMoveState | null;
-  // getVisibleJobs/getLinkedReferenceJobs/editJob/jumpToLinkedJobReference/
-  // isTaskFinished are declared here (rather than in shared-globals.d.ts)
-  // because this file types them with its own Job/GanttTask shapes —
-  // src/views/calendar.ts declares the same index.html functions with
-  // its own, differently named/shaped types. TypeScript allows an
-  // ambient `function` (unlike `var`) to be re-declared with a different
-  // signature per file — each file gets its own narrower view of the
-  // same real function.
-  function getVisibleJobs(): Job[];
-  function getLinkedReferenceJobs(): Job[];
   // A phase's own id can be null (an unphased job's synthetic default
   // phase — see getJobPhases()), so this has to accept null keys too.
   // eslint-disable-next-line no-var
@@ -91,58 +84,19 @@ declare global {
   var startDate: Date;
   // eslint-disable-next-line no-var
   var endDate: Date;
-  // Same null-key reasoning as tasksExpandedPhaseIds above.
-  // eslint-disable-next-line no-var
-  var collapsedPhaseIds: Set<string | null>;
-  // eslint-disable-next-line no-var
-  var ganttViewMode: string;
   // eslint-disable-next-line no-var
   var ganttFirstRender: boolean;
-  // How far back the chart always leaves room to scroll (src/core/constants.ts).
-  const ARCHIVE_CUTOFF_DAYS: number;
-  function editJob(jobId: string, phaseId?: string | null, subPhaseId?: string | null): void;
-  function jumpToLinkedJobReference(job: Job): void;
-  function isTaskFinished(job: Job, task: GanttTask): boolean;
 }
 
 // Gantt row/bar sizing — threaded through renderGantt(), the drag/resize
 // handlers, and the SVG connector lines between split job-span segments.
-// Real module-owned values now (used only in this file — no other src/
-// file or test ever reads or reassigns them), moved out of index.html's
-// inline script where they used to live as ambient `window` globals for
-// no reason beyond history. The matching CSS (.task-row, .task-bar,
+// The matching CSS (.task-row, .task-bar,
 // .row-bg, .job-span-*) is hand-kept in sync with these since plain CSS
 // can't reference JS constants — search for GANTT_ROW_H/GANTT_BAR_H in a
 // comment there if these ever change again.
 export const GANTT_ROW_H = 40;
 export const GANTT_BAR_H = 26;
 export const GANTT_BAR_PAD = (GANTT_ROW_H - GANTT_BAR_H) / 2;
-
-// Which phase rows are folded into one condensed bar in the Jobs/Leads
-// view (see togglePhaseCollapse()). A phase's own id can be null (an
-// unphased job's synthetic default phase), so this has to accept null
-// keys too. Real module-owned value now, same reasoning as
-// GANTT_ROW_H/etc. above — only ever read/mutated (via .add()/.delete(),
-// never wholesale-reassigned) from within this file or a test exercising
-// it in place.
-export const collapsedPhaseIds = new Set<string | null>(safeJsonParse(localStorage.getItem('gantt_collapsed_phases_v1') || '[]', []));
-
-// Deliberately loose local type (mirrors src/views/calendar.ts's own
-// CalTask): `task` here can be a REAL task from a sub-unit's own
-// tasks[], a due-date marker synthesized by getJobDueMarkerTask(), or a
-// throwaway synthetic {name, start, finish} pseudo-task spanning a
-// collapsed phase/sub-phase's whole date range (buildPhaseCollapsedRow/
-// buildSubPhaseRow below) or — for a job-span drag — a whole sub-unit
-// (startBarMove() above).
-interface GanttTask {
-  id?: string;
-  name: string;
-  start?: string;
-  finish?: string;
-  order?: number;
-  columnId?: string;
-  [key: string]: unknown;
-}
 
 interface BarResizeState {
   side: 'left' | 'right';
@@ -151,11 +105,11 @@ interface BarResizeState {
   task: GanttTask;
   bar: HTMLElement;
   startX: number;
-  startDateObj?: Date;
-  finishDateObj?: Date;
+  startDateObj: Date;
+  finishDateObj: Date;
   initialDuration: number;
   currentDuration: number;
-  origLeftPx?: number;
+  origLeftPx: number;
 }
 
 interface TickResizeState {
@@ -191,148 +145,62 @@ interface BarMoveState {
   preview: { left: string; width: string; dimmed: HTMLElement[] } | null;
 }
 
-// Keeps the rest of a job's schedule in line after one task's dates change.
-// Moving (or extending) a task LATER slides every later task in the same
-// sub-unit (by `order`) along by the same delta, so overlaps between stages
-// are kept exactly as they were. Moving (or shortening) a task EARLIER
-// leaves the later tasks where they are — they were already scheduled and
-// shouldn't be dragged back just because an earlier stage freed up.
-// Either way, stage order is then enforced: a later stage never starts
-// before an earlier one. Any later stage the change pushed past gets pushed
-// along with it, and any earlier stage the task was dragged back past gets
-// pulled back with it (each by only as much as needed, duration kept).
-// The same order rule then runs further up, between the phase's
-// sub-phases and then between the job's phases (see keepSubPhasesInOrder()/
-// keepPhasesInOrder()).
-function cascadeShiftLaterTasks(jobId: string, taskId: string, deltaDays: number): void {
-  const found = findJob(jobId);
-  if (!found) return;
-  let unit: SubPhase | null = null;
-  let unitPhase: Phase | null = null;
-  const phases = getJobPhases(found.job);
-  outer: for (let p = 0; p < phases.length; p++) {
-    const units = getPhaseSubUnits(phases[p]);
-    for (let u = 0; u < units.length; u++) {
-      if ((units[u].tasks || []).some((t) => t.id === taskId)) { unit = units[u]; unitPhase = phases[p]; break outer; }
-    }
-  }
-  if (!unit || !unitPhase) return;
-  const sorted = (unit.tasks || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
-  const idx = sorted.findIndex((t) => t.id === taskId);
-  if (idx === -1) return;
-  if (deltaDays > 0) {
-    for (let i = idx + 1; i < sorted.length; i++) shiftTaskDays(sorted[i], deltaDays);
-  }
-  // Only tasks with real dates take part — an unscheduled "Invoiced" task
-  // (say) neither blocks nor gets moved.
-  const dated = sorted.filter((t) => parseTaskStart(t) !== null);
-  const at = dated.findIndex((t) => t.id === taskId);
-  if (at !== -1) {
-    for (let i = at + 1; i < dated.length; i++) {
-      const gap = getDaysDiff(parseTaskStart(dated[i])!, parseTaskStart(dated[i - 1])!);
-      if (gap > 0) shiftTaskDays(dated[i], gap);
-    }
-    for (let i = at - 1; i >= 0; i--) {
-      const gap = getDaysDiff(parseTaskStart(dated[i + 1])!, parseTaskStart(dated[i])!);
-      if (gap > 0) shiftTaskDays(dated[i], -gap);
-    }
-  }
-  // A task move only changes where its sub-phase starts, it doesn't move
-  // the sub-phase as a block — so only the order rule applies (delta 0).
-  keepSubPhasesInOrder(unitPhase, unit);
-  keepPhasesInOrder(found.job, unitPhase);
-}
+// ===== The three schedule drags (a bar's edge, a condensed bar's divider, a
+// whole bar) share the pieces below; each keeps its own state and feedback. =====
 
-// Sub-phase version, for a phase split into sub-phases (in the phase's own
-// sub-phase order) — ONLY the order rule, same as keepPhasesInOrder():
-// a later sub-phase never starts before an earlier one. Moving a sub-phase
-// later does NOT push the later ones along by the same amount; another
-// sub-phase only moves once this one's start actually passes it (pushed,
-// or pulled back when dragging earlier), and then only by as much as
-// needed, keeping its own schedule intact. A sub-phase's start is its
-// earliest scheduled task (same rule as the Gantt bar drawn for it).
-function keepSubPhasesInOrder(phase: Phase, anchor: SubPhase): void {
-  const units = getPhaseSubUnits(phase);
-  if (units.length < 2) return;
-  const hidden = getHiddenTaskOrders();
-  const startOf = (u: SubPhase) => { const seg = buildSegment(u, hidden); return seg ? seg.start : null; };
-  const dated = units.filter((u) => startOf(u) !== null);
-  const at = dated.indexOf(anchor);
-  if (at === -1) return;
-  for (let i = at + 1; i < dated.length; i++) {
-    const gap = getDaysDiff(startOf(dated[i])!, startOf(dated[i - 1])!);
-    if (gap > 0) shiftSubUnitDays(dated[i], gap);
-  }
-  for (let i = at - 1; i >= 0; i--) {
-    const gap = getDaysDiff(startOf(dated[i + 1])!, startOf(dated[i])!);
-    if (gap > 0) shiftSubUnitDays(dated[i], -gap);
-  }
-}
-
-// Phase version, one level further up (in the job's own phase order) —
-// but ONLY the order rule: a later phase never starts before an earlier
-// one. Unlike stages/sub-phases, moving a phase later does NOT push the
-// job's later phases along by the same amount; another phase only moves
-// once this one's start actually passes it (pushed, or pulled back when
-// dragging earlier), and then only by as much as needed. A phase's start
-// is its earliest scheduled task across all its sub-phases (same as its
-// collapsed Gantt bar).
-function keepPhasesInOrder(job: Job, anchor: Phase): void {
-  const phases = getJobPhases(job);
-  if (phases.length < 2) return;
-  const shiftPhase = (ph: Phase, days: number) => getPhaseSubUnits(ph).forEach((u) => shiftSubUnitDays(u, days));
-  const hidden = getHiddenTaskOrders();
-  const startOf = (ph: Phase) => {
-    let min: Date | null = null;
-    getPhaseSegments(ph, hidden).forEach((seg) => { if (!min || seg.start < min) min = seg.start; });
-    return min as Date | null;
+// Runs a drag's update once per animation frame instead of on every raw
+// mousemove: each update writes the tooltip and then measures it, which
+// forces a layout. flush() runs an update still waiting for its frame, since
+// a fast drop can beat the last one.
+function oncePerFrame(apply: (e: MouseEvent) => void): { onMove: (e: MouseEvent) => void; flush: () => void } {
+  let pending = false;
+  let latest: MouseEvent | null = null;
+  return {
+    onMove(e) {
+      latest = e;
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(function () { pending = false; if (latest) apply(latest); });
+    },
+    flush() { if (pending && latest) apply(latest); },
   };
-  const dated = phases.filter((ph) => startOf(ph) !== null);
-  const at = dated.indexOf(anchor);
-  if (at === -1) return;
-  for (let i = at + 1; i < dated.length; i++) {
-    const gap = getDaysDiff(startOf(dated[i])!, startOf(dated[i - 1])!);
-    if (gap > 0) shiftPhase(dated[i], gap);
-  }
-  for (let i = at - 1; i >= 0; i--) {
-    const gap = getDaysDiff(startOf(dated[i + 1])!, startOf(dated[i])!);
-    if (gap > 0) shiftPhase(dated[i], -gap);
-  }
+}
+// The apply functions do nothing once their drag is over (state null).
+const barResizeFrames = oncePerFrame(applyBarResizeMove);
+const tickResizeFrames = oncePerFrame(applyTickResizeMove);
+const barMoveFrames = oncePerFrame(applyBarMoveMove);
+
+function showDragTooltip(e: MouseEvent, title: string, rows: [string, string][]): void {
+  const tt = document.getElementById('tooltip')!;
+  tt.innerHTML = '<div class="tt-title">' + escapeHtml(title) + '</div>' + rows.map(([label, value]) =>
+    '<div class="tt-row"><span class="tt-label">' + label + ':</span><span class="tt-value">' + value + '</span></div>').join('');
+  tt.classList.add('show');
+  moveTooltip(e);
+}
+const dragDay = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const dragDays = (n: number) => n + ' day' + (n > 1 ? 's' : '');
+
+// The end of a resize that changed the task's length by `delta` days.
+function finishTaskResize(jobId: string, taskId: string, side: 'left' | 'right', delta: number): void {
+  const task = applyTaskDrag(jobId, taskId, side, side === 'right' ? delta : -delta);
+  if (!task) { renderGantt(); return; }
+  cascadeShiftLaterTasks(jobId, taskId, side === 'right' ? delta : 0);
+  renderGantt();
+  // Deferred past the render above — see onBarMoveEnd()'s own comment on
+  // why saving/logging/the job list/the toast shouldn't share the same
+  // synchronous burst as the reorder the user is actually watching.
+  setTimeout(function () {
+    saveJobs();
+    logActivity('rescheduled task "' + task.name + '"');
+    renderJobList();
+    refreshJobFormIfOpen(jobId);
+    showToast(side === 'right' ? 'Finish date updated' : 'Start date updated', 'success');
+  }, 0);
 }
 
-// The sub-unit(s) a condensed bar stands for. A collapsed phase row has a
-// null subPhaseId meaning "every sub-phase at once" — but an unsplit
-// phase's single default sub-unit ALSO has a null id, so which one it
-// means depends on whether the phase is actually split.
-function getSpanSubUnits(phase: Phase, subPhaseId: string | null): SubPhase[] {
-  const units = getPhaseSubUnits(phase);
-  if (!subPhaseId && phase.subPhases && phase.subPhases.length) return units;
-  return units.filter((s) => (s.id || null) === (subPhaseId || null));
-}
-
-function shiftSubUnitDays(unit: SubPhase, days: number): void {
-  (unit.tasks || []).forEach((t) => shiftTaskDays(t, days));
-}
-
-function parseTaskStart(t: GanttTask): Date | null {
-  if (!t.start || !t.finish) return null;
-  const d = new Date(t.start + 'T00:00:00');
-  const f = new Date(t.finish + 'T00:00:00');
-  return isNaN(d.getTime()) || isNaN(f.getTime()) ? null : d;
-}
-
-function shiftTaskDays(t: GanttTask, days: number): void {
-  // Not every task necessarily has dates set yet — nothing to shift there.
-  if (!days || parseTaskStart(t) === null) return;
-  const newStart = new Date(t.start + 'T00:00:00');
-  const newFinish = new Date(t.finish + 'T00:00:00');
-  newStart.setDate(newStart.getDate() + days);
-  newFinish.setDate(newFinish.getDate() + days);
-  t.start = toIsoDate(newStart);
-  t.finish = toIsoDate(newFinish);
-}
-
-function startBarResizeRight(e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void {
+// --- Bar edge: drag the right one to change the finish date, the left one
+// to change the start date ---
+function startBarResize(side: 'left' | 'right', e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void {
   e.preventDefault();
   e.stopPropagation();
   if (!hasMinTier('editor')) return;
@@ -344,61 +212,23 @@ function startBarResizeRight(e: MouseEvent, jobId: string, taskId: string, bar: 
   const initialDuration = getDaysDiff(s, f) + 1;
 
   barResizeState = {
-    side: 'right', jobId, taskId, task, bar, startX: e.clientX,
-    startDateObj: s, initialDuration, currentDuration: initialDuration,
-  };
-
-  bar.classList.remove('milestone');
-  bar.classList.add('resizing');
-  document.addEventListener('mousemove', onBarResizeMove);
-  document.addEventListener('mouseup', onBarResizeEnd);
-}
-
-// --- Left edge: drag to change start date ---
-function startBarResizeLeft(e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void {
-  e.preventDefault();
-  e.stopPropagation();
-  if (!hasMinTier('editor')) return;
-  const found = findTask(jobId, taskId);
-  if (!found) return;
-  const task = found.task;
-  const s = new Date(task.start + 'T00:00:00');
-  const f = new Date(task.finish + 'T00:00:00');
-  const initialDuration = getDaysDiff(s, f) + 1;
-
-  barResizeState = {
-    side: 'left', jobId, taskId, task, bar, startX: e.clientX,
-    finishDateObj: f, initialDuration, currentDuration: initialDuration,
+    side, jobId, taskId, task, bar, startX: e.clientX,
+    startDateObj: s, finishDateObj: f, initialDuration, currentDuration: initialDuration,
     origLeftPx: parseFloat(bar.style.left),
   };
 
   bar.classList.remove('milestone');
   bar.classList.add('resizing');
-  document.addEventListener('mousemove', onBarResizeMove);
+  document.addEventListener('mousemove', barResizeFrames.onMove);
   document.addEventListener('mouseup', onBarResizeEnd);
 }
-
-// rAF-coalesced for the same reason as onBarMoveMove()/applyBarMoveMove()
-// just below — one tooltip innerHTML-write-then-offsetWidth-read forced
-// layout flush per animation frame instead of per raw mousemove event.
-let barResizeRafPending = false;
-let barResizeLatestEvent: MouseEvent | null = null;
-function onBarResizeMove(e: MouseEvent): void {
-  if (!barResizeState) return;
-  barResizeLatestEvent = e;
-  if (barResizeRafPending) return;
-  barResizeRafPending = true;
-  requestAnimationFrame(function () {
-    barResizeRafPending = false;
-    if (barResizeState && barResizeLatestEvent) applyBarResizeMove(barResizeLatestEvent);
-  });
-}
+function startBarResizeRight(e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void { startBarResize('right', e, jobId, taskId, bar); }
+function startBarResizeLeft(e: MouseEvent, jobId: string, taskId: string, bar: HTMLElement): void { startBarResize('left', e, jobId, taskId, bar); }
 
 function applyBarResizeMove(e: MouseEvent): void {
   if (!barResizeState) return;
   const deltaX = e.clientX - barResizeState.startX;
   const rawDeltaDays = Math.round(deltaX / dayWidth);
-  const tt = document.getElementById('tooltip')!;
   const task = barResizeState.task;
 
   if (barResizeState.side === 'right') {
@@ -406,72 +236,42 @@ function applyBarResizeMove(e: MouseEvent): void {
     barResizeState.currentDuration = newDuration;
     barResizeState.bar.style.width = (newDuration * dayWidth) + 'px';
 
-    const newFinish = new Date(barResizeState.startDateObj!);
+    const newFinish = new Date(barResizeState.startDateObj);
     newFinish.setDate(newFinish.getDate() + newDuration - 1);
 
-    tt.innerHTML = '<div class="tt-title">' + escapeHtml(task.name) + '</div>' +
-      '<div class="tt-row"><span class="tt-label">Finish:</span><span class="tt-value">' +
-      newFinish.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>' +
-      '<div class="tt-row"><span class="tt-label">Duration:</span><span class="tt-value">' +
-      newDuration + ' day' + (newDuration > 1 ? 's' : '') + '</span></div>';
+    showDragTooltip(e, task.name, [['Finish', dragDay(newFinish)], ['Duration', dragDays(newDuration)]]);
   } else {
     const newDuration = Math.max(1, barResizeState.initialDuration - rawDeltaDays);
     const clampedDeltaDays = barResizeState.initialDuration - newDuration;
     barResizeState.currentDuration = newDuration;
-    barResizeState.bar.style.left = (barResizeState.origLeftPx! + clampedDeltaDays * dayWidth) + 'px';
+    barResizeState.bar.style.left = (barResizeState.origLeftPx + clampedDeltaDays * dayWidth) + 'px';
     barResizeState.bar.style.width = (newDuration * dayWidth) + 'px';
 
-    const newStart = new Date(barResizeState.finishDateObj!);
+    const newStart = new Date(barResizeState.finishDateObj);
     newStart.setDate(newStart.getDate() - (newDuration - 1));
 
-    tt.innerHTML = '<div class="tt-title">' + escapeHtml(task.name) + '</div>' +
-      '<div class="tt-row"><span class="tt-label">Start:</span><span class="tt-value">' +
-      newStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>' +
-      '<div class="tt-row"><span class="tt-label">Duration:</span><span class="tt-value">' +
-      newDuration + ' day' + (newDuration > 1 ? 's' : '') + '</span></div>';
+    showDragTooltip(e, task.name, [['Start', dragDay(newStart)], ['Duration', dragDays(newDuration)]]);
   }
-
-  tt.classList.add('show');
-  moveTooltip(e);
 }
 
 function onBarResizeEnd(e: MouseEvent): void {
   if (!barResizeState) return;
-  if (barResizeRafPending && barResizeLatestEvent) applyBarResizeMove(barResizeLatestEvent); // a fast drop can beat the last frame
+  barResizeFrames.flush();
   const { side, jobId, taskId, currentDuration, initialDuration, bar } = barResizeState;
-  document.removeEventListener('mousemove', onBarResizeMove);
+  document.removeEventListener('mousemove', barResizeFrames.onMove);
   document.removeEventListener('mouseup', onBarResizeEnd);
   bar.classList.remove('resizing');
   hideTooltip();
 
-  if (currentDuration !== initialDuration) {
-    const delta = currentDuration - initialDuration;
-    const task = applyTaskDrag(jobId, taskId, side, side === 'right' ? delta : -delta);
-    barResizeState = null;
-    if (!task) { renderGantt(); return; }
-    cascadeShiftLaterTasks(jobId, taskId, side === 'right' ? delta : 0);
-    renderGantt();
-    // Deferred past the render above — see onBarMoveEnd()'s own comment on
-    // why saving/logging/the job list/the toast shouldn't share the same
-    // synchronous burst as the reorder the user is actually watching.
-    setTimeout(function () {
-      saveJobs();
-      logActivity('rescheduled task "' + task.name + '"');
-      renderJobList();
-      refreshJobFormIfOpen(jobId);
-      showToast(side === 'right' ? 'Finish date updated' : 'Start date updated', 'success');
-    }, 0);
-    return;
-  }
-
   barResizeState = null;
-  renderGantt();
+  if (currentDuration !== initialDuration) finishTaskResize(jobId, taskId, side, currentDuration - initialDuration);
+  else renderGantt();
 }
 
-// --- Condensed Jobs/Leads bar: drag a phase-boundary tick to resize the
+// --- Condensed bar: drag a phase-boundary tick to resize the
 // task ending there (see the isJobSpan day-sweep in renderGantt(), which
 // wires this up on each tick's mousedown). The tick equivalent of
-// startBarResizeRight() above — same "drag right to extend, left to
+// a bar's right edge (startBarResize() above) — same "drag right to extend, left to
 // shorten" semantics and the same cascadeShiftLaterTasks() call to keep
 // later tasks in the job at their own duration/gaps — just moving the
 // tick element itself for live feedback instead of a bar's width, since
@@ -494,26 +294,8 @@ function startTickResize(e: MouseEvent, jobId: string, taskId: string, tick: HTM
   };
 
   tick.classList.add('resizing');
-  document.addEventListener('mousemove', onTickResizeMove);
+  document.addEventListener('mousemove', tickResizeFrames.onMove);
   document.addEventListener('mouseup', onTickResizeEnd);
-}
-
-// Same rAF-coalescing as onBarResizeMove()/onBarMoveMove() above — this
-// wasn't named in the original review pass, but it's the identical
-// tooltip write-then-forced-layout-read pattern on every raw mousemove,
-// just for the condensed Jobs/Leads view's tick-resize drag instead of a
-// normal task bar's.
-let tickResizeRafPending = false;
-let tickResizeLatestEvent: MouseEvent | null = null;
-function onTickResizeMove(e: MouseEvent): void {
-  if (!tickResizeState) return;
-  tickResizeLatestEvent = e;
-  if (tickResizeRafPending) return;
-  tickResizeRafPending = true;
-  requestAnimationFrame(function () {
-    tickResizeRafPending = false;
-    if (tickResizeState && tickResizeLatestEvent) applyTickResizeMove(tickResizeLatestEvent);
-  });
 }
 
 function applyTickResizeMove(e: MouseEvent): void {
@@ -528,44 +310,20 @@ function applyTickResizeMove(e: MouseEvent): void {
   const newFinish = new Date(tickResizeState.startDateObj);
   newFinish.setDate(newFinish.getDate() + newDuration - 1);
 
-  const tt = document.getElementById('tooltip')!;
-  tt.innerHTML = '<div class="tt-title">' + escapeHtml(tickResizeState.task.name) + '</div>' +
-    '<div class="tt-row"><span class="tt-label">Finish:</span><span class="tt-value">' +
-    newFinish.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>' +
-    '<div class="tt-row"><span class="tt-label">Duration:</span><span class="tt-value">' +
-    newDuration + ' day' + (newDuration > 1 ? 's' : '') + '</span></div>';
-  tt.classList.add('show');
-  moveTooltip(e);
+  showDragTooltip(e, tickResizeState.task.name, [['Finish', dragDay(newFinish)], ['Duration', dragDays(newDuration)]]);
 }
 
 function onTickResizeEnd(e: MouseEvent): void {
   if (!tickResizeState) return;
-  if (tickResizeRafPending && tickResizeLatestEvent) applyTickResizeMove(tickResizeLatestEvent);
+  tickResizeFrames.flush();
   const { jobId, taskId, currentDuration, initialDuration } = tickResizeState;
-  document.removeEventListener('mousemove', onTickResizeMove);
+  document.removeEventListener('mousemove', tickResizeFrames.onMove);
   document.removeEventListener('mouseup', onTickResizeEnd);
   hideTooltip();
 
-  if (currentDuration !== initialDuration) {
-    const delta = currentDuration - initialDuration;
-    const task = applyTaskDrag(jobId, taskId, 'right', delta);
-    tickResizeState = null;
-    if (!task) { renderGantt(); return; }
-    cascadeShiftLaterTasks(jobId, taskId, delta);
-    renderGantt();
-    // Deferred past the render above — see onBarMoveEnd()'s own comment.
-    setTimeout(function () {
-      saveJobs();
-      logActivity('rescheduled task "' + task.name + '"');
-      renderJobList();
-      refreshJobFormIfOpen(jobId);
-      showToast('Finish date updated', 'success');
-    }, 0);
-    return;
-  }
-
   tickResizeState = null;
-  renderGantt();
+  if (currentDuration !== initialDuration) finishTaskResize(jobId, taskId, 'right', currentDuration - initialDuration);
+  else renderGantt();
 }
 
 // --- Bar body: drag to move the whole task (both dates shift together) ---
@@ -583,9 +341,7 @@ function startBarMove(e: MouseEvent, jobId: string, taskId: string, bar: HTMLEle
     if (!phase) return;
     const spanUnits = getSpanSubUnits(phase, subPhaseId ?? null);
     if (!spanUnits.length) return;
-    const hiddenOrders = new Set(
-      BOARD_COLUMNS.map((c, i) => (c.hideFromSchedule ? i : null)).filter((i) => i !== null)
-    );
+    const hiddenOrders = getHiddenTaskOrders();
     let minStart: Date | null = null;
     let maxFinish: Date | null = null;
     spanUnits.flatMap((u) => u.tasks || []).forEach((t) => {
@@ -677,28 +433,8 @@ function startBarMove(e: MouseEvent, jobId: string, taskId: string, bar: HTMLEle
       .map((tk) => ({ el: tk, origLeft: parseFloat(tk.dataset.origLeft || '0') })) : null,
   };
 
-  document.addEventListener('mousemove', onBarMoveMove);
+  document.addEventListener('mousemove', barMoveFrames.onMove);
   document.addEventListener('mouseup', onBarMoveEnd);
-}
-
-// rAF-coalesced the same way requestGanttZoom() below is — a raw
-// mousemove can fire far more often than this can usefully repaint, and
-// every tick was doing a
-// tooltip innerHTML write immediately followed by an offsetWidth/
-// offsetHeight read (see moveTooltip()), which forces a synchronous layout
-// flush of whatever DOM writes are still pending (the bar's own style.left/
-// width, here) on every single event instead of once per frame.
-let barMoveRafPending = false;
-let barMoveLatestEvent: MouseEvent | null = null;
-function onBarMoveMove(e: MouseEvent): void {
-  if (!barMoveState) return;
-  barMoveLatestEvent = e;
-  if (barMoveRafPending) return;
-  barMoveRafPending = true;
-  requestAnimationFrame(function () {
-    barMoveRafPending = false;
-    if (barMoveState && barMoveLatestEvent) applyBarMoveMove(barMoveLatestEvent);
-  });
 }
 
 function applyBarMoveMove(e: MouseEvent): void {
@@ -737,14 +473,7 @@ function applyBarMoveMove(e: MouseEvent): void {
   const newFinish = new Date(newStart);
   newFinish.setDate(newFinish.getDate() + barMoveState.duration - 1);
 
-  const tt = document.getElementById('tooltip')!;
-  tt.innerHTML = '<div class="tt-title">' + escapeHtml(barMoveState.task.name) + '</div>' +
-    '<div class="tt-row"><span class="tt-label">Start:</span><span class="tt-value">' +
-    newStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>' +
-    '<div class="tt-row"><span class="tt-label">Finish:</span><span class="tt-value">' +
-    newFinish.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '</span></div>';
-  tt.classList.add('show');
-  moveTooltip(e);
+  showDragTooltip(e, barMoveState.task.name, [['Start', dragDay(newStart)], ['Finish', dragDay(newFinish)]]);
 }
 
 // By the time the reorder animation is done, someone may be typing in the job
@@ -758,9 +487,9 @@ function refreshAfterReorder(jobId: string, board?: boolean): void {
 
 function onBarMoveEnd(e: MouseEvent): void {
   if (!barMoveState) return;
-  if (barMoveRafPending && barMoveLatestEvent) applyBarMoveMove(barMoveLatestEvent);
+  barMoveFrames.flush();
   const { taskId, deltaDays, moved, bar, jobId, isJobSpan, phaseId, subPhaseId } = barMoveState;
-  document.removeEventListener('mousemove', onBarMoveMove);
+  document.removeEventListener('mousemove', barMoveFrames.onMove);
   document.removeEventListener('mouseup', onBarMoveEnd);
   bar.classList.remove('moving');
   hideTooltip();
@@ -892,16 +621,6 @@ function onBarMoveEnd(e: MouseEvent): void {
 }
 
 // ===== GANTT: VIEW-STATE TOGGLES (collapse/expand, job focus) =====
-// A phase split into sub-phases normally gets one bar per sub-phase.
-// Collapsing that phase folds its sub-phase bars back into one phase-wide
-// bar with one solid segment per sub-phase, all in the job's own color.
-// Purely a local view preference — not synced to other users.
-function togglePhaseCollapse(phaseId: string | null): void {
-  if (collapsedPhaseIds.has(phaseId)) collapsedPhaseIds.delete(phaseId); else collapsedPhaseIds.add(phaseId);
-  localStorage.setItem('gantt_collapsed_phases_v1', JSON.stringify(Array.from(collapsedPhaseIds)));
-  renderGantt();
-}
-
 // Sub-phases are keyed by a job+phase+sub-unit composite rather than just
 // the sub-unit's own id, because both an unphased job's synthetic default
 // phase AND an unsplit phase's synthetic default sub-unit share id:null
@@ -1057,10 +776,6 @@ function clearGanttTaskFocus(): void {
 function syncGanttFocusBanner(): void {
   const el = document.getElementById('ganttJobFocusBanner');
   if (!el) return;
-  if (ganttViewMode !== 'tasks') {
-    renderFocusBannerInto(el, false, null, null, clearGanttJobFocus);
-    return;
-  }
   // The focused job/column could vanish out from under the filter
   // (deleted, no longer a Member, a project switch already cleared
   // ganttFocusedJobId, or it's not in the member currently being
@@ -1136,9 +851,7 @@ function buildPhaseSubTagsData(job: Job, phaseId: string | null, phaseName: stri
 
 // ===== GANTT: DATE RANGE, DATE POPOVER, TASK TOOLTIP =====
 function computeDateRange(): void {
-  const hiddenOrders = new Set(
-    BOARD_COLUMNS.map(function(c, i) { return c.hideFromSchedule ? i : null; }).filter(function(i) { return i !== null; })
-  ) as Set<number>;
+  const hiddenOrders = getHiddenTaskOrders();
   let datedTasks: GanttTask[] = [];
   getVisibleJobs().concat(getLinkedReferenceJobs()).forEach(function(job) {
     getJobPhases(job).forEach(function(phase) {
@@ -1256,13 +969,6 @@ function showTooltip(e: MouseEvent, job: Job, task: GanttTask): void {
 // buildVisibleTaskRows();`), confirmed by grepping renderGantt()'s whole
 // body before moving anything.
 
-interface GanttSegment {
-  subPhaseId: string | null;
-  subPhaseName: string | null;
-  start: Date;
-  finish: Date;
-}
-
 interface GanttRow {
   job: Job;
   task: GanttTask;
@@ -1290,32 +996,26 @@ function byStartDate(a: GanttTask, b: GanttTask): number {
   return (a.order || 0) - (b.order || 0);
 }
 
-// Gathers one segment per dated sub-unit of a phase — the sub-unit's own
-// min-start/max-finish across its tasks. Shared by both row builders
-// below and by a single sub-phase's own condensed row.
-function getPhaseSegments(phase: Phase, hiddenOrders: Set<number>): GanttSegment[] {
-  const segments: GanttSegment[] = [];
-  getPhaseSubUnits(phase).forEach((subUnit) => {
-    const seg = buildSegment(subUnit, hiddenOrders);
-    if (seg) segments.push(seg);
+// Splits a run of days (firstIdx, for `days` days) into stretches with the
+// same set of tasks covering every day, an empty set included. from/to count
+// from firstIdx. Used by a condensed Gantt bar and by the Calendar's bars.
+interface DaySpan { t: GanttTask; sIdx: number; eIdx: number }
+function groupDaysByCoverage<S extends DaySpan>(spans: S[], firstIdx: number, days: number): { from: number; to: number; covering: S[] }[] {
+  const byDay: S[][] = [];
+  for (let i = 0; i < days; i++) byDay.push([]);
+  spans.forEach((span) => {
+    for (let d = Math.max(span.sIdx, firstIdx); d <= Math.min(span.eIdx, firstIdx + days - 1); d++) byDay[d - firstIdx].push(span);
   });
-  return segments;
-}
-
-function buildSegment(subUnit: SubPhase, hiddenOrders: Set<number>): GanttSegment | null {
-  let minStart: Date | null = null;
-  let maxFinish: Date | null = null;
-  (subUnit.tasks || []).forEach((task) => {
-    if (hiddenOrders.has(task.order)) return;
-    if (!task.start || !task.finish) return;
-    const s = new Date(task.start + 'T00:00:00');
-    const f = new Date(task.finish + 'T00:00:00');
-    if (isNaN(s.getTime()) || isNaN(f.getTime())) return;
-    if (!minStart || s < minStart) minStart = s;
-    if (!maxFinish || f > maxFinish) maxFinish = f;
-  });
-  if (!minStart || !maxFinish) return null;
-  return { subPhaseId: subUnit.id, subPhaseName: subUnit.isDefault ? null : subUnit.name, start: minStart!, finish: maxFinish! };
+  const keyOf = (covering: S[]) => covering.map((span) => span.t.id).sort().join('|');
+  const runs: { from: number; to: number; covering: S[] }[] = [];
+  for (let from = 0; from < days;) {
+    const key = keyOf(byDay[from]);
+    let to = from;
+    while (to + 1 < days && keyOf(byDay[to + 1]) === key) to++;
+    runs.push({ from, to, covering: byDay[from] });
+    from = to + 1;
+  }
+  return runs;
 }
 
 // One row for a WHOLE phase — every one of its sub-units' tasks folded
@@ -1344,8 +1044,7 @@ function buildPhaseCollapsedRow(job: Job, phase: Phase, segments: GanttSegment[]
 }
 
 // One row for a SINGLE sub-unit — its own tasks folded into a single
-// span. Used both for every sub-unit of an un-folded phase in Jobs/Leads
-// view, and for a still-collapsed (i.e. not yet individually expanded)
+// span. Used both for every sub-unit of an un-folded phase, and for a still-collapsed (i.e. not yet individually expanded)
 // sub-phase in Tasks view (see tasksExpandedSubPhaseIds).
 function buildSubPhaseRow(job: Job, phase: Phase, seg: GanttSegment): GanttRow {
   const namePart = (phase.isDefault ? '' : ' — ' + phase.name) + (seg.subPhaseName ? ' — ' + seg.subPhaseName : '');
@@ -1693,12 +1392,12 @@ function formatMergedDateRange(startIso: string | undefined, finishIso: string |
 function findCurrentTask(tasks: Task[]): Task | null {
   const dated = tasks.filter((t) => t.start && t.finish && !isNaN(new Date(t.start + 'T00:00:00').getTime()) && !isNaN(new Date(t.finish + 'T00:00:00').getTime()));
   if (!dated.length) return null;
-  const todayIso = toIsoDate(new Date());
-  const covering = dated.filter((t) => t.start! <= todayIso && todayIso <= t.finish!);
+  const today = todayIso();
+  const covering = dated.filter((t) => t.start! <= today && today <= t.finish!);
   if (covering.length) return covering.slice().sort((a, b) => (a.order || 0) - (b.order || 0))[0];
-  const upcoming = dated.filter((t) => t.start! > todayIso).sort((a, b) => (a.start! < b.start! ? -1 : a.start! > b.start! ? 1 : 0));
+  const upcoming = dated.filter((t) => t.start! > today).sort((a, b) => (a.start! < b.start! ? -1 : a.start! > b.start! ? 1 : 0));
   if (upcoming.length) return upcoming[0];
-  const past = dated.filter((t) => t.finish! < todayIso).sort((a, b) => (a.finish! > b.finish! ? -1 : a.finish! < b.finish! ? 1 : 0));
+  const past = dated.filter((t) => t.finish! < today).sort((a, b) => (a.finish! > b.finish! ? -1 : a.finish! < b.finish! ? 1 : 0));
   if (past.length) return past[0];
   return dated[0];
 }
@@ -1770,19 +1469,18 @@ function renderLeftPanelRows(visibleRows: GanttRow[], rowBgLayer: HTMLElement, g
     // start date, not grouped by job/phase). Clicking it isolates the
     // Gantt to just this job (see ganttFocusedJobId/toggleGanttJobFocus()
     // above) — same feature the old separate job pill used to carry.
-    const isTasksMode = ganttViewMode === 'tasks';
     const linkGlyph = job.isLinkedReference ? '🔗 ' : '';
     const mainLabel = linkGlyph + job.name + (job.isLinkedReference ? ' (' + (job.linkedFromProjectName || '') + ')' : '');
     const mainLabelColors = rowLabelColors(job.color || '#999');
 
-    const isFocusedJob = isTasksMode && ganttFocusedJobId === job.id;
+    const isFocusedJob = ganttFocusedJobId === job.id;
 
     // Clicking a real (non-job-span, non-due-marker) task's own name
     // isolates the Gantt to just that BOARD_COLUMNS stage across every
     // job — see ganttFocusedTaskColumnId/toggleGanttTaskFocus() above. A
     // job-span/due-marker task never carries a columnId (see GanttTask's
     // own comment), so this only ever lights up on a real leaf task row.
-    const isFocusableTask = isTasksMode && !task.isJobSpan && !task.isDueMarker && !!task.columnId;
+    const isFocusableTask = !task.isJobSpan && !task.isDueMarker && !!task.columnId;
     const isTaskFocused = isFocusableTask && ganttFocusedTaskColumnId === task.columnId;
 
     const pills: TaskRowPillProps[] = [];
@@ -1790,110 +1488,95 @@ function renderLeftPanelRows(visibleRows: GanttRow[], rowBgLayer: HTMLElement, g
     // The thin line under the Task tag (app/progress.ts): how far the stage in the tag is.
     let taskPct: number | null = null;
 
-    if (isTasksMode) {
-      const jobColor = job.color || '#999';
-      const jobLabelColors = mainLabelColors;
-      // The Task column, between Date and Job: a pill for a real leaf
-      // row's own task (clickable — same board-column-focus feature as
-      // above). On a folded/merged row there's no single task anymore, so
-      // it points at whichever one is "current" right now instead — see
-      // findCurrentTask()'s own comment for the priority order — still
-      // clickable, isolating by THAT task's own board-column stage.
-      // Colored by the task's OWN color (softened, same treatment a
-      // regular task bar's fill already gets — see the 'plain' entries
-      // push below), falling back to the job's color only when the task
-      // has none of its own — unlike every other pill here, which is
-      // always the job's color, since this one identifies a task, not a
-      // fold level.
-      if (!task.isJobSpan) {
-        const focusTitle = isFocusableTask ? (isTaskFocused ? 'Click to show every task again' : 'Click to show only ' + task.name + '\'s column — every job') : task.name;
-        taskPill = {
-          label: (task.isDueMarker ? '🚩 ' : '') + task.name,
-          title: focusTitle,
-          ...taskPillColors(task, jobColor),
-          focused: isTaskFocused,
-          onClick: isFocusableTask ? (e) => { e.stopPropagation(); toggleGanttTaskFocus(task.columnId as string); } : undefined,
-        };
-        // a stage's own row: its number, until it is done and its dates are behind it
-        const own = task.isDueMarker || job.isLinkedReference ? null : taskProgress(task.id);
-        taskPct = own !== null && own >= 100 && !!task.finish && task.finish < toIsoDate(new Date()) ? null : own;
-      } else {
-        const wholePhase = !!(task.isJobSpan && entry.collapsedSegments);
-        const mergedTasks = getTasksForMergedRow(job, phaseId, subPhaseId, wholePhase);
-        const current = findTaskForCardColumn(job, phaseId, mergedTasks) || findCurrentTask(mergedTasks);
-        // a job's row: the number of the stage it is in now (Cut or Panel), nothing once it has moved on
-        if (current && !job.isLinkedReference) {
-          taskPct = stagePct(cardProgress(job.id, phaseId, wholePhase ? null : subPhaseId), current.name);
-          // Design: the share of its checklist that is ticked, while the job's card sits in Design
-          if (taskPct === null) taskPct = designPct(getPhaseCard(job, phaseId), BOARD_COLUMNS.find((c) => c.id === current.columnId));
-        }
-        if (current && current.columnId) {
-          const currentFocused = isTasksMode && ganttFocusedTaskColumnId === current.columnId;
-          // A task whose board is hidden from the schedule never gets a
-          // Gantt row, so isolating by it would just empty the chart —
-          // still shown as the current task, just not clickable.
-          const currentHidden = BOARD_COLUMNS.some((c) => c.id === current.columnId && c.hideFromSchedule);
-          taskPill = {
-            label: current.name,
-            title: currentHidden
-              ? current.name + ' — currently in progress (hidden from the schedule)'
-              : (currentFocused ? 'Click to show every task again' : 'Click to show only ' + current.name + '\'s column — every job') + ' — currently in progress',
-            ...taskPillColors(current, jobColor),
-            focused: currentFocused,
-            onClick: currentHidden ? undefined : (e) => { e.stopPropagation(); toggleGanttTaskFocus(current.columnId as string); },
-          };
-        } else if (current) {
-          // A real task, but not tied to any BOARD_COLUMNS stage — show
-          // it, just not clickable (nothing for toggleGanttTaskFocus() to
-          // isolate by).
-          taskPill = { label: current.name, title: current.name, ...taskPillColors(current, jobColor) };
-        }
-      }
-      // Only offered when the phase actually has 2+ real sub-phases —
-      // folds/unfolds just THIS phase (tasksExpandedPhaseIds), independent
-      // of the sub-phase pill below. phaseName !== null (rather than just
-      // truthy) so an unnamed-but-real phase still gets this pill; null
-      // specifically means "no real phase here at all" (the synthetic
-      // default from getJobPhases()).
-      if (entry.collapsible && phaseName !== null) {
-        const phaseFolded = !tasksExpandedPhaseIds.has(phaseId || '');
-        pills.push({
-          chevron: phaseFolded ? '▸' : '▾',
-          label: phaseName || '',
-          title: phaseFolded ? 'Click to expand sub-phases' : 'Click to collapse sub-phases into one bar',
-          colorLight: jobLabelColors.light,
-          colorDark: jobLabelColors.dark,
-          onClick: (e) => { e.stopPropagation(); if (e.altKey) bulkFoldFromRow(phaseFolded); else toggleTasksPhaseExpanded(phaseId); },
-        });
-      }
-      // Not shown on a whole-phase-collapsed row (task.isJobSpan with
-      // collapsedSegments) — that row already stands for every sub-phase
-      // at once, so there's no single sub-phase context left to fold.
-      if (!(task.isJobSpan && entry.collapsedSegments)) {
-        const subKey = getSubUnitKey(job, phaseId, subPhaseId);
-        const subFolded = !tasksExpandedSubPhaseIds.has(subKey);
-        const subLabel = subPhaseName || (entry.collapsible ? '' : phaseName) || '';
-        pills.push({
-          chevron: subFolded ? '▸' : '▾',
-          label: subLabel,
-          title: (subFolded ? 'Click to expand into individual tasks' : 'Click to collapse into a single bar') + (subLabel ? ' — ' + subLabel : ''),
-          colorLight: jobLabelColors.light,
-          colorDark: jobLabelColors.dark,
-          onClick: (e) => { e.stopPropagation(); if (e.altKey) bulkFoldFromRow(subFolded); else toggleTasksSubPhaseExpanded(subKey); },
-        });
-      }
+    const jobColor = job.color || '#999';
+    const jobLabelColors = mainLabelColors;
+    // The Task column, between Date and Job: a pill for a real leaf
+    // row's own task (clickable — same board-column-focus feature as
+    // above). On a folded/merged row there's no single task anymore, so
+    // it points at whichever one is "current" right now instead — see
+    // findCurrentTask()'s own comment for the priority order — still
+    // clickable, isolating by THAT task's own board-column stage.
+    // Colored by the task's OWN color (softened, same treatment a
+    // regular task bar's fill already gets — see the 'plain' entries
+    // push below), falling back to the job's color only when the task
+    // has none of its own — unlike every other pill here, which is
+    // always the job's color, since this one identifies a task, not a
+    // fold level.
+    if (!task.isJobSpan) {
+      const focusTitle = isFocusableTask ? (isTaskFocused ? 'Click to show every task again' : 'Click to show only ' + task.name + '\'s column — every job') : task.name;
+      taskPill = {
+        label: (task.isDueMarker ? '🚩 ' : '') + task.name,
+        title: focusTitle,
+        ...taskPillColors(task, jobColor),
+        focused: isTaskFocused,
+        onClick: isFocusableTask ? (e) => { e.stopPropagation(); toggleGanttTaskFocus(task.columnId as string); } : undefined,
+      };
+      // a stage's own row: its number, until it is done and its dates are behind it
+      const own = task.isDueMarker || job.isLinkedReference ? null : taskProgress(task.id);
+      taskPct = own !== null && own >= 100 && !!task.finish && task.finish < todayIso() ? null : own;
     } else {
-      // Jobs/Leads view: unreachable today (ganttViewMode is a constant
-      // 'tasks' — see its own comment above) but kept working rather than
-      // deleted, same reasoning as that comment's. Mapped onto the same
-      // `pills` array Tasks view now uses (still just the one pill here).
-      const collapseGlyph = entry.collapsible ? (collapsedPhaseIds.has(phaseId || '') ? '▸ ' : '▾ ') : '';
+      const wholePhase = !!(task.isJobSpan && entry.collapsedSegments);
+      const mergedTasks = getTasksForMergedRow(job, phaseId, subPhaseId, wholePhase);
+      const current = findTaskForCardColumn(job, phaseId, mergedTasks) || findCurrentTask(mergedTasks);
+      // a job's row: the number of the stage it is in now (Cut or Panel), nothing once it has moved on
+      if (current && !job.isLinkedReference) {
+        taskPct = stagePct(cardProgress(job.id, phaseId, wholePhase ? null : subPhaseId), current.name);
+        // Design: the share of its checklist that is ticked, while the job's card sits in Design
+        if (taskPct === null) taskPct = designPct(getPhaseCard(job, phaseId), BOARD_COLUMNS.find((c) => c.id === current.columnId));
+      }
+      if (current && current.columnId) {
+        const currentFocused = ganttFocusedTaskColumnId === current.columnId;
+        // A task whose board is hidden from the schedule never gets a
+        // Gantt row, so isolating by it would just empty the chart —
+        // still shown as the current task, just not clickable.
+        const currentHidden = BOARD_COLUMNS.some((c) => c.id === current.columnId && c.hideFromSchedule);
+        taskPill = {
+          label: current.name,
+          title: currentHidden
+            ? current.name + ' — currently in progress (hidden from the schedule)'
+            : (currentFocused ? 'Click to show every task again' : 'Click to show only ' + current.name + '\'s column — every job') + ' — currently in progress',
+          ...taskPillColors(current, jobColor),
+          focused: currentFocused,
+          onClick: currentHidden ? undefined : (e) => { e.stopPropagation(); toggleGanttTaskFocus(current.columnId as string); },
+        };
+      } else if (current) {
+        // A real task, but not tied to any BOARD_COLUMNS stage — show
+        // it, just not clickable (nothing for toggleGanttTaskFocus() to
+        // isolate by).
+        taskPill = { label: current.name, title: current.name, ...taskPillColors(current, jobColor) };
+      }
+    }
+    // Only offered when the phase actually has 2+ real sub-phases —
+    // folds/unfolds just THIS phase (tasksExpandedPhaseIds), independent
+    // of the sub-phase pill below. phaseName !== null (rather than just
+    // truthy) so an unnamed-but-real phase still gets this pill; null
+    // specifically means "no real phase here at all" (the synthetic
+    // default from getJobPhases()).
+    if (entry.collapsible && phaseName !== null) {
+      const phaseFolded = !tasksExpandedPhaseIds.has(phaseId || '');
       pills.push({
-        label: collapseGlyph + job.name + (job.isLinkedReference ? ' (' + (job.linkedFromProjectName || '') + ')' : ''),
-        title: entry.collapsible ? (collapsedPhaseIds.has(phaseId || '') ? 'Click to expand sub-phases' : 'Click to collapse sub-phases into one bar') : '',
-        background: job.color || '#999',
-        color: '#fff',
-        onClick: entry.collapsible ? (e) => { e.stopPropagation(); togglePhaseCollapse(phaseId); } : undefined,
+        chevron: phaseFolded ? '▸' : '▾',
+        label: phaseName || '',
+        title: phaseFolded ? 'Click to expand sub-phases' : 'Click to collapse sub-phases into one bar',
+        colorLight: jobLabelColors.light,
+        colorDark: jobLabelColors.dark,
+        onClick: (e) => { e.stopPropagation(); if (e.altKey) bulkFoldFromRow(phaseFolded); else toggleTasksPhaseExpanded(phaseId); },
+      });
+    }
+    // Not shown on a whole-phase-collapsed row (task.isJobSpan with
+    // collapsedSegments) — that row already stands for every sub-phase
+    // at once, so there's no single sub-phase context left to fold.
+    if (!(task.isJobSpan && entry.collapsedSegments)) {
+      const subKey = getSubUnitKey(job, phaseId, subPhaseId);
+      const subFolded = !tasksExpandedSubPhaseIds.has(subKey);
+      const subLabel = subPhaseName || (entry.collapsible ? '' : phaseName) || '';
+      pills.push({
+        chevron: subFolded ? '▸' : '▾',
+        label: subLabel,
+        title: (subFolded ? 'Click to expand into individual tasks' : 'Click to collapse into a single bar') + (subLabel ? ' — ' + subLabel : ''),
+        colorLight: jobLabelColors.light,
+        colorDark: jobLabelColors.dark,
+        onClick: (e) => { e.stopPropagation(); if (e.altKey) bulkFoldFromRow(subFolded); else toggleTasksSubPhaseExpanded(subKey); },
       });
     }
 
@@ -1915,9 +1598,9 @@ function renderLeftPanelRows(visibleRows: GanttRow[], rowBgLayer: HTMLElement, g
       taskPct,
       mainLabelColorLight: mainLabelColors.light,
       mainLabelColorDark: mainLabelColors.dark,
-      mainLabelClickable: isTasksMode,
+      mainLabelClickable: true,
       mainLabelFocused: isFocusedJob,
-      onMainLabelClick: isTasksMode ? () => toggleGanttJobFocus(job.id) : undefined,
+      onMainLabelClick: () => toggleGanttJobFocus(job.id),
       hasNote: !!task.notes,
       pills,
       onOpen: openRow,
@@ -2041,31 +1724,27 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
       };
 
       if (task.isJobSpan) {
-        // Tasks view shows the phase/sub-phase fold toggles as their own
+        // The phase/sub-phase fold toggles are their own
         // separate tags (see buildPhaseSubTagsData() below) instead of
         // folding them into this job tag, so the job tag itself is a pure
         // label there — matches the left-panel pill split (see
         // renderGantt()'s sidebar loop above).
-        const isTasksMode = ganttViewMode === 'tasks';
-        const isFocusedJob = isTasksMode && ganttFocusedJobId === job.id;
-        const barCollapseGlyph = !isTasksMode && entry.collapsible ? (collapsedPhaseIds.has(phaseId || '') ? '▸ ' : '▾ ') : '';
-        // The on-bar name tag gets the same click-to-focus (Tasks view) or
-        // collapse toggle (Jobs/Leads view) as the left-panel pill — its
+        const isFocusedJob = ganttFocusedJobId === job.id;
+        // The on-bar name tag gets the same click-to-focus as the left-panel
+        // name — its
         // onClick (see BarTag in gantt-task-bar.tsx) wires the
         // stopPropagation + 'collapsible' class together so it toggles
         // instead of also starting a whole-bar drag or falling through to
         // editJob.
         const jobTag: BarTagData = {
-          label: (job.isLinkedReference ? '🔗 ' : '') + barCollapseGlyph + job.name + (!isTasksMode && phaseLabel ? ' — ' + phaseLabel : ''),
-          title: (isTasksMode ? (isFocusedJob ? 'Click to show every job again — ' : 'Click to show only this job — ') : (entry.collapsible ? (collapsedPhaseIds.has(phaseId || '') ? 'Click to expand sub-phases — ' : 'Click to collapse sub-phases into one bar — ') : '')) +
+          label: (job.isLinkedReference ? '🔗 ' : '') + job.name,
+          title: (isFocusedJob ? 'Click to show every job again — ' : 'Click to show only this job — ') +
             job.name + (phaseName ? ' — ' + phaseName : '') + (subPhaseName ? ' — ' + subPhaseName : ''),
           color: barTagTextColor(job.color || '#999'),
           focused: isFocusedJob,
-          onClick: isTasksMode ? (() => toggleGanttJobFocus(job.id)) : (entry.collapsible ? (() => togglePhaseCollapse(phaseId)) : undefined),
+          onClick: () => toggleGanttJobFocus(job.id),
         };
-        const subTags: BarTagData[] = isTasksMode
-          ? buildPhaseSubTagsData(job, phaseId, phaseName, subPhaseId, subPhaseName, entry.collapsible, !!entry.collapsedSegments)
-          : [];
+        const subTags: BarTagData[] = buildPhaseSubTagsData(job, phaseId, phaseName, subPhaseId, subPhaseName, entry.collapsible, !!entry.collapsedSegments);
 
         // Due date marker: its own little flagged circle (same look as a
         // Tasks-view due-marker bar), connected back to the condensed span
@@ -2136,7 +1815,7 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
           };
         }
 
-        // Jobs/Leads view: the condensed bar is one solid span, but the
+        // The condensed bar is one solid span, but the
         // real tasks inside it usually run back-to-back rather than as a
         // single block. Walk it day by day and group consecutive days that
         // have the exact same set of covering tasks into one segment: a
@@ -2158,7 +1837,7 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
         const ticks: JobSpanTickData[] = [];
         const segments: JobSpanSegmentData[] = [];
         if (!job.isLinkedReference) {
-          // A collapsed row (see collapsedPhaseIds/buildPhaseCollapsedRow)
+          // A collapsed row (see buildPhaseCollapsedRow)
           // still belongs to one specific phase — phaseId stays the row's
           // real phase either way — it just has no single sub-unit to read
           // tasks from (it spans every sub-phase of that phase). Build one
@@ -2219,22 +1898,9 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
           // tasks never get merged into one segment — each solid segment
           // needs to map to exactly one real task to be individually
           // draggable.
-          const dayTasks: { t: GanttTask; sIdx: number; eIdx: number }[][] = [];
-          for (let i = 0; i < duration; i++) dayTasks.push([]);
-          datedTasks.forEach(function (dt) {
-            for (let d = Math.max(dt.sIdx, startIdx); d <= Math.min(dt.eIdx, jobEndIdx); d++) {
-              dayTasks[d - startIdx].push(dt);
-            }
-          });
-
-          let di = 0;
-          while (di < duration) {
-            const covering = dayTasks[di];
-            const key = covering.map(function (dt) { return dt.t.id; }).sort().join('|');
-            let dj = di;
-            while (dj + 1 < duration && dayTasks[dj + 1].map(function (dt) { return dt.t.id; }).sort().join('|') === key) dj++;
-            const segLeft = (startIdx + di) * dayWidth;
-            const segWidth = (dj - di + 1) * dayWidth;
+          groupDaysByCoverage(datedTasks, startIdx, duration).forEach(function ({ from, to, covering }) {
+            const segLeft = (startIdx + from) * dayWidth;
+            const segWidth = (to - from + 1) * dayWidth;
 
             if (covering.length === 0) {
               segments.push({
@@ -2301,8 +1967,7 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
                 title, background,
               });
             }
-            di = dj + 1;
-          }
+          });
         }
 
         entries.push({
@@ -2340,29 +2005,28 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
           ticks, segments,
         });
       } else {
-        // Same job-color outline as a condensed Jobs/Leads bar, so which
+        // Same job-color outline as a condensed bar, so which
         // job a task belongs to is visible at a glance without needing the
         // job-name tag below. Due markers keep their own white/red ring
         // instead — that's a distinct "this is a due date" signal, not a
         // job identity one. Left at full saturation (unsoftened) so it
         // still reads as a crisp edge against the softened fill.
-        const isTasksMode = ganttViewMode === 'tasks';
-        const isFocusedJob = isTasksMode && ganttFocusedJobId === job.id;
+        const isFocusedJob = ganttFocusedJobId === job.id;
         let jobTag: BarTagData | undefined;
         let subTags: BarTagData[] | undefined;
         if (duration !== 1) {
-          // Tasks view: clicking it isolates the Gantt to just this job
-          // (see ganttFocusedJobId/toggleGanttJobFocus()) — Jobs/Leads
-          // view's phase/sub-phase fold toggles are separate tags appended
-          // below instead, matching the left-panel pill split.
+          // Clicking it isolates the Gantt to just this job (see
+          // ganttFocusedJobId/toggleGanttJobFocus()) — the phase/sub-phase
+          // fold toggles are separate tags appended below, matching the
+          // left-panel pill split.
           jobTag = {
-            label: (job.isLinkedReference ? '🔗 ' : '') + job.name + (!isTasksMode && phaseLabel ? ' — ' + phaseLabel : ''),
-            title: (isTasksMode ? (isFocusedJob ? 'Click to show every job again — ' : 'Click to show only this job — ') : '') + job.name + (phaseName ? ' — ' + phaseName : '') + (subPhaseName ? ' — ' + subPhaseName : ''),
+            label: (job.isLinkedReference ? '🔗 ' : '') + job.name,
+            title: (isFocusedJob ? 'Click to show every job again — ' : 'Click to show only this job — ') + job.name + (phaseName ? ' — ' + phaseName : '') + (subPhaseName ? ' — ' + subPhaseName : ''),
             color: barTagTextColor(job.color || '#999'),
             focused: isFocusedJob,
-            onClick: isTasksMode ? (() => toggleGanttJobFocus(job.id)) : undefined,
+            onClick: () => toggleGanttJobFocus(job.id),
           };
-          if (isTasksMode) subTags = buildPhaseSubTagsData(job, phaseId, phaseName, subPhaseId, subPhaseName, entry.collapsible, false);
+          subTags = buildPhaseSubTagsData(job, phaseId, phaseName, subPhaseId, subPhaseName, entry.collapsible, false);
         }
 
         // Read-only: a linked reference job's bar is never draggable/
@@ -2569,8 +2233,12 @@ function redrawConnectorLinesLive(jobBarMap: Record<string, JobBarMapEntry[]>, l
   });
 }
 
+// Only the newest of several quick redraws restores the position. Otherwise the
+// first one jumps to today and the next puts back the 0 it read before that.
+let scrollRestore = 0;
 function restoreScrollPosition(savedScrollTop: number, savedScrollLeft: number): void {
-  requestAnimationFrame(() => {
+  cancelAnimationFrame(scrollRestore);
+  scrollRestore = requestAnimationFrame(() => {
     const tb = document.getElementById('timelineBody');
     // renderAll() calls renderGantt() unconditionally on load/refresh even
     // when Home (or any other tab) is what's actually showing — Gantt's
@@ -3229,7 +2897,7 @@ function fitToView(): void {
 // it can run ITS OWN drag (move/resize/fold-toggle) instead — see
 // GANTT_PAN_BLOCK_SELECTOR. A .job-span-bar's own invisible hit-target div
 // already covers its whole condensed row for the move-drag above, so on a
-// Jobs/Leads row this naturally only engages outside that job's own date
+// condensed row this naturally only engages outside that job's own date
 // range; on a Tasks-view row it's the day-gaps between individual task bars.
 interface GanttPanState {
   startX: number;
@@ -3379,7 +3047,7 @@ function setupScrollSync(): void {
 // ===== GANTT: RESIZABLE JOB COLUMN =====
 // The left panel's right edge (#ganttColResize) drags to widen or narrow
 // it, so long job names fit. Width lives in the --gantt-left-w custom
-// property on <html> (index.html's .left-panel/.gantt-view-toggle-row read
+// property on <html> (index.html's .left-panel reads
 // it, defaulting to 400px) and is remembered per browser. Desktop only —
 // the ≤1100px breakpoint pins its own fixed width and hides the handle.
 const GANTT_LEFT_W_KEY = 'gantt_left_panel_width_v1';
@@ -3471,11 +3139,9 @@ function setupGanttColumnResize(): void {
 }
 
 // ===== Row builders shared with Calendar (src/views/calendar.ts consumes
-// flattenJobs()/buildCalendarJobRows()/isCalendarJobSpanTaskId() as
-// ambient globals — its own comment explains why: they're really this
-// file's own task-clustering logic reused there, not Calendar-specific,
-// so this is their real home despite Calendar being the only render
-// surface for some of them) =====
+// flattenJobs()/buildCalendarJobRows()/isCalendarJobSpanTaskId() — they're
+// really this file's own task-clustering logic reused there, not
+// Calendar-specific) =====
 
 // A job's due date (card.due) isn't a task — it doesn't live in job.tasks
 // and Job Manager never shows it as one — but it still needs to appear on
@@ -3485,8 +3151,8 @@ function setupGanttColumnResize(): void {
 // Calendar drag handlers special-case by id instead of writing through
 // findTask()/job.tasks.
 const DUE_MARKER_TASK_ID = '__due__';
-function getJobDueMarkerTask(job: Job, phaseId: string | null): GanttTask | null {
-  const card = getPhaseCard(job, phaseId);
+function getJobDueMarkerTask(job: { id: string; color?: string }, phaseId: string | null): GanttTask | null {
+  const card = getPhaseCard(job as Job, phaseId);
   if (!card || !card.due) return null;
   if (isNaN(new Date(card.due + 'T00:00:00').getTime())) return null;
   return { id: DUE_MARKER_TASK_ID, name: 'Due Date', start: card.due, finish: card.due, notes: '', color: job.color, order: -1, isDueMarker: true };
@@ -3499,7 +3165,7 @@ function getJobDueMarkerTask(job: Job, phaseId: string | null): GanttTask | null
 // multi-phase job loses each phase as its card gets there. A linked
 // reference's cards live in its own project, so it never matches here.
 export function isPhaseFinishedOnBoard(job: Job, phaseId: string | null): boolean {
-  if ((job as any).isLinkedReference) return false;
+  if (job.isLinkedReference) return false;
   const card = getPhaseCard(job, phaseId);
   return !!(card && card.column && isFinishedColumnId(card.column));
 }
@@ -3520,8 +3186,7 @@ export function isPhaseFinishedOnBoard(job: Job, phaseId: string | null): boolea
 //
 // buildVisibleTaskRows() (this file's own collapse-aware nested helper,
 // inside renderGantt()) is deliberately NOT built on this — it's tightly
-// coupled to Gantt-only collapse state (collapsedPhaseIds/
-// tasksExpandedPhaseIds/tasksExpandedSubPhaseIds/ganttFocusedJobId) and
+// coupled to Gantt-only collapse state (tasksExpandedPhaseIds/tasksExpandedSubPhaseIds/ganttFocusedJobId) and
 // produces a genuinely different row shape (collapse-aware synthetic
 // phase/sub-phase rows). Forcing it through this walker would mean
 // threading Gantt-specific collapse logic into code the other two
@@ -3529,11 +3194,11 @@ export function isPhaseFinishedOnBoard(job: Job, phaseId: string | null): boolea
 // split, not better.
 function forEachVisibleSubUnit(
   jobsArr: Job[],
-  subUnitCallback: (job: any, jobIdx: number, phase: Phase, phaseName: string | null, subUnit: SubPhase, subIdx: number, subPhaseName: string | null) => void,
-  dueRowBuilder: (job: any, jobIdx: number, phase: Phase, phaseName: string | null, subUnit: SubPhase, subPhaseName: string | null, dueTask: GanttTask) => void
+  subUnitCallback: (job: Job, jobIdx: number, phase: Phase, phaseName: string | null, subUnit: SubPhase, subIdx: number, subPhaseName: string | null) => void,
+  dueRowBuilder: (job: Job, jobIdx: number, phase: Phase, phaseName: string | null, subUnit: SubPhase, subPhaseName: string | null, dueTask: GanttTask) => void
 ): void {
   const combined = (jobsArr || []).concat(getLinkedReferenceJobs() as Job[]);
-  combined.forEach(function (job: any, jobIdx: number) {
+  combined.forEach(function (job, jobIdx) {
     if (job.archived) return;
     getJobPhases(job).forEach(function (phase) {
       if (isPhaseFinishedOnBoard(job, phase.id)) return;
@@ -3566,30 +3231,6 @@ function flattenJobs(jobsArr: Job[]): any[] {
 }
 
 // ===== CALENDAR: COLLAPSED JOB ROWS =====
-// Calendar's own version of flattenJobs() — a job's sub-units start
-// CONDENSED into one bar each (spanning that sub-unit's own min-start/
-// max-finish) instead of one bar per task, using the exact same
-// tasksExpandedSubPhaseIds Set the Gantt's Tasks view already maintains
-// (see toggleTasksSubPhaseExpanded()) — expanding a sub-phase in either
-// view shows it expanded in both, since it's the same shared state, not
-// a separate Calendar-only copy.
-//
-// Deliberately simpler than the Gantt's two-level collapse (a whole
-// phase folds into one bar across all its sub-phases, and each
-// sub-phase separately folds into one bar across its own tasks): here,
-// a real sub-phase always gets its own bar rather than also being
-// foldable together with its siblings into one bar — a calendar shows
-// literal dates on a grid, and merging unrelated sub-phases' date
-// ranges into a single bar read as more confusing than useful for that,
-// unlike the Gantt's zoomable timeline where it's a genuine space-saver.
-// A phase-less/sub-phase-less job (the common case) still gets exactly
-// one collapsible bar per phase, via getPhaseSubUnits()'s synthetic
-// single-entry wrap — same as flattenJobs().
-function getHiddenTaskOrders(): Set<number> {
-  const hidden = new Set<number>();
-  BOARD_COLUMNS.forEach(function (c, i) { if (c.hideFromSchedule) hidden.add(i); });
-  return hidden;
-}
 // Groups a collapsed sub-phase's tasks into "clusters" — a cluster is a
 // maximal run of days with no missing day anywhere inside it (tasks
 // touching or overlapping stay one cluster; an actual scheduling gap
@@ -3598,13 +3239,13 @@ function getHiddenTaskOrders(): Set<number> {
 // Tasks view's own collapsed-sub-phase day-sweep, renderGantt()'s
 // job-span drawing pass) so an overlap still reads as a hatch and a
 // hand-off between two tasks still reads as two different colors — but
-// that's rendered as ONE bordered bar per cluster (buildCalBarHtml's
+// that's rendered as ONE bordered bar per cluster (buildCalBarProps's
 // nested inner blocks), not a separate bar for the overlap itself. A
 // real gap gets no bar at all over those days. Per the user: don't
 // connect a bar across an unscheduled day, but don't fragment a
 // genuinely-connected (touching/overlapping) run into multiple bars
 // either.
-function buildSubUnitClusters(job: any, subUnit: SubPhase, hiddenOrders: Set<number>): any[] {
+function buildSubUnitClusters(job: Job, subUnit: SubPhase, hiddenOrders: Set<number>): any[] {
   const dated = (subUnit.tasks || []).filter(function (task) {
     if (hiddenOrders.has(task.order as number)) return false;
     if (!task.start || !task.finish) return false;
@@ -3620,38 +3261,25 @@ function buildSubUnitClusters(job: any, subUnit: SubPhase, hiddenOrders: Set<num
     if (dt.finish > maxFinish) maxFinish = dt.finish;
   });
   const totalDays = getDaysDiff(minStart, maxFinish) + 1;
-  const dayTasks: GanttTask[][] = [];
-  for (let i = 0; i < totalDays; i++) dayTasks.push([]);
-  dated.forEach(function (dt) {
-    const sIdx = getDaysDiff(minStart, dt.start), eIdx = getDaysDiff(minStart, dt.finish);
-    for (let d = Math.max(0, sIdx); d <= Math.min(totalDays - 1, eIdx); d++) dayTasks[d].push(dt.task);
+  const spans = dated.map(function (dt) {
+    return { t: dt.task, sIdx: getDaysDiff(minStart, dt.start), eIdx: getDaysDiff(minStart, dt.finish) };
   });
   const fineSegments: any[] = [];
-  let di = 0;
-  while (di < totalDays) {
-    const covering = dayTasks[di];
-    const key = covering.map(function (t) { return t.id; }).sort().join('|');
-    let dj = di;
-    while (dj + 1 < totalDays && dayTasks[dj + 1].map(function (t) { return t.id; }).sort().join('|') === key) dj++;
+  groupDaysByCoverage(spans, 0, totalDays).forEach(function (run) {
+    const covering = run.covering;
     if (covering.length > 0) {
       fineSegments.push({
-        startOffset: di, endOffset: dj,
+        startOffset: run.from, endOffset: run.to,
         // taskCount is the real "is this an overlap" signal — colors is
         // deduped, so two overlapping tasks that both happen to be
         // job-colored (the common case — see normalizeTasksToColumns())
         // would otherwise collapse to a single color and look identical
         // to a plain one-task segment, silently losing the overlap.
         taskCount: covering.length,
-        colors: Array.from(new Set(covering.map(function (t) { return t.color || job.color || '#3949ab'; }))),
-        // One task alone on these days: which one, and its own whole run (it can be longer than
-        // this stretch when part of it overlaps a neighbour) — for its loading bar (app/progress.ts).
-        taskId: covering.length === 1 ? covering[0].id : undefined,
-        taskStart: covering.length === 1 ? getDaysDiff(minStart, new Date(covering[0].start + 'T00:00:00')) : 0,
-        taskDays: covering.length === 1 ? getDaysDiff(new Date(covering[0].start + 'T00:00:00'), new Date(covering[0].finish + 'T00:00:00')) + 1 : 0,
+        colors: Array.from(new Set(covering.map(function (dt) { return dt.t.color || job.color || '#3949ab'; }))),
       });
     }
-    di = dj + 1;
-  }
+  });
   // Merge fine segments into clusters wherever there's no day-gap between
   // them (adjacent fine segments always represent a hand-off between
   // different covering-task-sets, but that alone isn't a gap — only a
@@ -3672,10 +3300,10 @@ function buildSubUnitClusters(job: any, subUnit: SubPhase, hiddenOrders: Set<num
     return {
       start: start, finish: finish,
       // Re-based to the CLUSTER's own start (not the whole sub-phase's) —
-      // buildCalBarHtml positions these relative to the bar it's building,
+      // buildCalBarProps positions these relative to the bar it's building,
       // which is now exactly this cluster.
       segments: c.segs.map(function (s: any) {
-        return { startOffset: s.startOffset - c.startOffset, endOffset: s.endOffset - c.startOffset, taskCount: s.taskCount, colors: s.colors, taskId: s.taskId, taskOffset: s.taskStart - c.startOffset, taskDays: s.taskDays };
+        return { startOffset: s.startOffset - c.startOffset, endOffset: s.endOffset - c.startOffset, taskCount: s.taskCount, colors: s.colors };
       }),
     };
   });
@@ -3691,6 +3319,26 @@ function isCalendarJobSpanTaskId(taskId: unknown): boolean {
 // collapsed-row look, a real scheduling gap between two of a sub-phase's
 // tasks gets no bar at all instead of one continuous bar painted
 // straight through it.
+//
+// Calendar's own version of flattenJobs() — a job's sub-units start
+// CONDENSED into one bar each (spanning that sub-unit's own min-start/
+// max-finish) instead of one bar per task, using the exact same
+// tasksExpandedSubPhaseIds Set the Gantt's Tasks view already maintains
+// (see toggleTasksSubPhaseExpanded()) — expanding a sub-phase in either
+// view shows it expanded in both, since it's the same shared state, not
+// a separate Calendar-only copy.
+//
+// Deliberately simpler than the Gantt's two-level collapse (a whole
+// phase folds into one bar across all its sub-phases, and each
+// sub-phase separately folds into one bar across its own tasks): here,
+// a real sub-phase always gets its own bar rather than also being
+// foldable together with its siblings into one bar — a calendar shows
+// literal dates on a grid, and merging unrelated sub-phases' date
+// ranges into a single bar read as more confusing than useful for that,
+// unlike the Gantt's zoomable timeline where it's a genuine space-saver.
+// A phase-less/sub-phase-less job (the common case) still gets exactly
+// one collapsible bar per phase, via getPhaseSubUnits()'s synthetic
+// single-entry wrap — same as flattenJobs().
 //
 // Calendar tab options: onlyColumnId keeps just that stage's tasks (every
 // other stage is treated like a hideFromSchedule one); perJob replaces
@@ -3744,18 +3392,14 @@ function buildCalendarJobRows(jobsArr: Job[], opts?: { onlyColumnId?: string; pe
 }
 
 export {
-  cascadeShiftLaterTasks,
   startBarResizeRight,
   startBarResizeLeft,
-  onBarResizeMove,
   applyBarResizeMove,
   onBarResizeEnd,
   startTickResize,
-  onTickResizeMove,
   applyTickResizeMove,
   onTickResizeEnd,
   startBarMove,
-  onBarMoveMove,
   applyBarMoveMove,
   onBarMoveEnd,
   buildVisibleTaskRows,
@@ -3775,7 +3419,6 @@ export {
   fitToView,
   setHeaderScroll,
   setupScrollSync,
-  togglePhaseCollapse,
   getSubUnitKey,
   toggleTasksPhaseExpanded,
   toggleTasksSubPhaseExpanded,
@@ -3795,7 +3438,6 @@ export {
   getJobDueMarkerTask,
   forEachVisibleSubUnit,
   flattenJobs,
-  getHiddenTaskOrders,
   buildSubUnitClusters,
   isCalendarJobSpanTaskId,
   buildCalendarJobRows,
