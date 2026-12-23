@@ -10,8 +10,8 @@ import { getDaysDiff, toIsoDate } from '../utils/date';
 // tasks[], a due-date marker synthesized by getJobDueMarkerTask(), or a
 // throwaway synthetic {name, start, finish} pseudo-task spanning a
 // collapsed phase/sub-phase's whole date range (buildPhaseCollapsedRow/
-// buildSubPhaseRow below) or — for a job-span drag — a whole sub-unit
-// (startBarMove() above).
+// buildSubPhaseRow in views/gantt.ts) or — for a job-span drag — a whole sub-unit
+// (startBarMove() there).
 export interface GanttTask {
   id?: string;
   name: string;
@@ -163,25 +163,7 @@ function shiftTaskDays(t: GanttTask, days: number): void {
   t.finish = toIsoDate(newFinish);
 }
 
-// Calendar's own version of flattenJobs() — a job's sub-units start
-// CONDENSED into one bar each (spanning that sub-unit's own min-start/
-// max-finish) instead of one bar per task, using the exact same
-// tasksExpandedSubPhaseIds Set the Gantt's Tasks view already maintains
-// (see toggleTasksSubPhaseExpanded()) — expanding a sub-phase in either
-// view shows it expanded in both, since it's the same shared state, not
-// a separate Calendar-only copy.
-//
-// Deliberately simpler than the Gantt's two-level collapse (a whole
-// phase folds into one bar across all its sub-phases, and each
-// sub-phase separately folds into one bar across its own tasks): here,
-// a real sub-phase always gets its own bar rather than also being
-// foldable together with its siblings into one bar — a calendar shows
-// literal dates on a grid, and merging unrelated sub-phases' date
-// ranges into a single bar read as more confusing than useful for that,
-// unlike the Gantt's zoomable timeline where it's a genuine space-saver.
-// A phase-less/sub-phase-less job (the common case) still gets exactly
-// one collapsible bar per phase, via getPhaseSubUnits()'s synthetic
-// single-entry wrap — same as flattenJobs().
+// Positions of the stages the schedule leaves out (a column's "hide from schedule").
 export function getHiddenTaskOrders(): Set<number> {
   const hidden = new Set<number>();
   BOARD_COLUMNS.forEach(function (c, i) { if (c.hideFromSchedule) hidden.add(i); });
@@ -196,8 +178,8 @@ export interface GanttSegment {
 }
 
 // Gathers one segment per dated sub-unit of a phase — the sub-unit's own
-// min-start/max-finish across its tasks. Shared by both row builders
-// below and by a single sub-phase's own condensed row.
+// min-start/max-finish across its tasks. Shared by gantt.ts's row
+// builders and by a single sub-phase's own condensed row.
 export function getPhaseSegments(phase: Phase, hiddenOrders: Set<number>): GanttSegment[] {
   const segments: GanttSegment[] = [];
   getPhaseSubUnits(phase).forEach((subUnit) => {

@@ -48,9 +48,9 @@ export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
 export const TEAM_FIELD_KEYS = ['pm', 'foreman', 'members'];
 
 // One shared per-field renderer for both grids (Team + Custom Fields) and
-// both surfaces (card modal here + Job Manager's own renderJobCustomFieldsGrid()/
+// both surfaces (card modal in board.ts + Job Manager's own renderJobCustomFieldsGrid()/
 // renderJobTeamFieldsGrid() in
-// src/views/job-form.ts, which mirror this file's own two below, reading/
+// src/views/job-form.ts, which mirror board.ts's own two, reading/
 // writing the same card.customFields).
 // `onNeedsRoster` is called when the team list the user-select/multiselect
 // branches need has loaded; each caller passes its own "draw me again"

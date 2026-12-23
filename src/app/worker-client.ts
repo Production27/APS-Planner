@@ -6,7 +6,7 @@ import { setStoredSessionToken } from '../auth/session';
 import { API_BASE_URL } from '../core/constants';
 
 // Shared by downloadBackupFile() (src/app/backups.ts), postUsersEndpoint()
-// (below), and uploadAttachmentFile() (src/views/board.ts) — the "fetch,
+// (below), and uploadAttachmentFile() (src/views/attachments.ts) — the "fetch,
 // if 401 clear the stored token + force a fresh login + refetch" cycle
 // every authenticated request needs. downloadBackupFile() uses this
 // (rather than a plain navigation) because auth here is POST+JSON-body,

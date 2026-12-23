@@ -3315,6 +3315,26 @@ function isCalendarJobSpanTaskId(taskId: unknown): boolean {
 // tasks gets no bar at all instead of one continuous bar painted
 // straight through it.
 //
+// Calendar's own version of flattenJobs() — a job's sub-units start
+// CONDENSED into one bar each (spanning that sub-unit's own min-start/
+// max-finish) instead of one bar per task, using the exact same
+// tasksExpandedSubPhaseIds Set the Gantt's Tasks view already maintains
+// (see toggleTasksSubPhaseExpanded()) — expanding a sub-phase in either
+// view shows it expanded in both, since it's the same shared state, not
+// a separate Calendar-only copy.
+//
+// Deliberately simpler than the Gantt's two-level collapse (a whole
+// phase folds into one bar across all its sub-phases, and each
+// sub-phase separately folds into one bar across its own tasks): here,
+// a real sub-phase always gets its own bar rather than also being
+// foldable together with its siblings into one bar — a calendar shows
+// literal dates on a grid, and merging unrelated sub-phases' date
+// ranges into a single bar read as more confusing than useful for that,
+// unlike the Gantt's zoomable timeline where it's a genuine space-saver.
+// A phase-less/sub-phase-less job (the common case) still gets exactly
+// one collapsible bar per phase, via getPhaseSubUnits()'s synthetic
+// single-entry wrap — same as flattenJobs().
+//
 // Calendar tab options: onlyColumnId keeps just that stage's tasks (every
 // other stage is treated like a hideFromSchedule one); perJob replaces
 // all of a job's bars with one plain bar in the job's color from its
