@@ -140,17 +140,26 @@ test('making a private event, taking yourself off a job, and an event for others
   assert.deepEqual([one(others).status, one(others).hidden, Object.keys(others.state.projects.p1.calendarEvents).includes('o')], ['saved', true, true]);
 });
 
-test('activity: only project admins and admins get it, and a line about a private event is for who sees the event', async () => {
+test('activity: only project admins and admins get it, and a line that names an event only while the event is open to all', async () => {
   const { r, sockets: [boss, ed, ad, pa], send } = connected(who('boss'), who('ed'), who('ad', 'admin'), who('pa', 'projectAdmin'));
   await send(boss, { type: 'logActivity', projectId: 'p1', msgId: 'a', what: 'updated calendar event "SECRET priv"', eventId: 'priv' });
   await send(boss, { type: 'logActivity', projectId: 'p1', msgId: 'b', what: 'renamed a job' });
   await send(boss, { type: 'deleteFromMap', projectId: 'p1', mapKey: 'calendarEvents', id: 'priv', msgId: 'c' });
   const lines = (ws) => { const d = ws._sent.filter((m) => m.type === 'delta' && m.projects.p1.activityLog).pop(); return d ? d.projects.p1.activityLog.map((e) => Object.keys(e).sort().join() + ' ' + e.what) : null; };
   assert.deepEqual(lines(ad), ['what,when,who renamed a job']);
-  assert.deepEqual(lines(pa), ['what,when,who updated calendar event "SECRET priv"', 'what,when,who renamed a job']);
+  assert.deepEqual(lines(pa), ['what,when,who renamed a job']);
   assert.deepEqual([lines(ed), lines(boss)], [null, null]);
   assert.doesNotMatch(JSON.stringify(ad._sent.concat(ed._sent)), /SECRET/);
-  assert.equal(r.roomState.projects.p1.activityLog.length, 2);
+  // One everybody can see: named, also after it is deleted, but not once it is private.
+  const named = async (id, what) => { await send(boss, { type: 'logActivity', projectId: 'p1', msgId: what, what: what + ' calendar event "SECRET ' + id + '"', eventId: id }); return lines(ad); };
+  assert.equal((await named('open', 'updated')).length, 2);
+  await send(boss, save({ calendarEvents: [event('open', 'private')] }, { calendarEvents: { open: 10 } }));
+  assert.deepEqual([lines(ad).length, lines(pa).length], [1, 1]);
+  await send(boss, save({ calendarEvents: [event('open', 'all')] }, { calendarEvents: { open: r.roomState.projects.p1.calendarEvents.open.updatedAt } }));
+  await send(boss, { type: 'deleteFromMap', projectId: 'p1', mapKey: 'calendarEvents', id: 'open', msgId: 'z' });
+  assert.equal(lines(ad).length, 2);
+  await send(boss, { type: 'logActivity', projectId: 'p1', msgId: 'y', what: 'renamed a board' });
+  assert.equal(lines(ad).length, 3);
 });
 
 test('the Built page lists only the assigned project of a restricted account', async () => {

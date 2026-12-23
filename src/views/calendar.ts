@@ -457,6 +457,21 @@ function buildCalendarEventColorPresets(): void {
   });
 }
 
+// The activity line for a change to an event. One that not everyone may see is
+// never named: the line goes out before the change itself does.
+function logEvent(did: string, evt: CalendarEvent): void {
+  if ((evt.visibility || 'all') === 'all') logActivity(did + ' calendar event "' + evt.title + '"', String(evt.id));
+  else logActivity(did + ' a private calendar event');
+}
+
+// An event went away because it isn't shared with this person any more. True if
+// it was open in the event window, which is closed.
+export function closeLostCalendarEvent(eventId: string): boolean {
+  if (String(editingCalendarEventId) !== eventId) return false;
+  closeCalendarEventModal();
+  return true;
+}
+
 function saveCalendarEventFromModal(): void {
   const form = readCalendarEventForm();
   const title = form.title;
@@ -474,16 +489,16 @@ function saveCalendarEventFromModal(): void {
       // else) keeps whoever actually made it; never overwritten by a later
       // editor just saving other changes.
       if (!evt.createdBy) evt.createdBy = getStoredUsername();
-      logActivity('updated calendar event "' + evt.title + '"', evt.id);
+      logEvent('updated', evt);
     }
   } else {
-    const id = genId();
-    calendarEvents.push({
-      id: id, title: title, start: form.start, time: form.time, duration: form.duration,
+    const evt: CalendarEvent = {
+      id: genId(), title: title, start: form.start, time: form.time, duration: form.duration,
       repeat: form.repeat, repeatUntil: form.repeatUntil || null, color: form.color, exceptions: {},
       visibility: form.visibility, visibleMembers: form.visibility === 'members' ? collectCalendarEventVisibilityMembers() : [], createdBy: getStoredUsername(),
-    });
-    logActivity('added calendar event "' + title + '"', id);
+    };
+    calendarEvents.push(evt);
+    logEvent('added', evt);
   }
   saveCalendarEvents();
   // Re-renders whichever mode is currently active (month/week/day) — if
@@ -502,7 +517,8 @@ function deleteCalendarEventFromModal(): void {
   if (!hasMinTier('editor')) return;
   if (!editingCalendarEventId) return;
   const evt = calendarEvents.find((e) => e.id === editingCalendarEventId);
-  if (evt) logActivity('deleted calendar event "' + evt.title + '"', evt.id);
+  if (!evt) { closeCalendarEventModal(); return; }   // gone already: nothing to delete
+  logEvent('deleted', evt);
   const eventId = editingCalendarEventId;
   calendarEvents = calendarEvents.filter((e) => e.id !== editingCalendarEventId);
   saveCalendarEvents();
@@ -1580,7 +1596,7 @@ function handleCalBarMouseUp(e: MouseEvent): void {
       const evt = applyEventDrag(calDragState, deltaDays);
       if (evt) {
         saveCalendarEvents();
-        logActivity((dragType === 'move' ? 'rescheduled' : 'resized') + ' calendar event "' + evt.title + '"', evt.id);
+        logEvent(dragType === 'move' ? 'rescheduled' : 'resized', evt);
         showToast('Event updated', 'success');
       }
     }

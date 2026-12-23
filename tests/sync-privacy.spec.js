@@ -131,3 +131,73 @@ test('an admin can still view the app as a teammate', async ({ browser }) => {
   expect(await seen()).toEqual({ jobs: 'job1,job2,job3', events: 'ev1,priv' });
   expect(wrote(boss)).toEqual([]);
 });
+
+// ── Review fixes ──
+
+test('an event renamed and made private in one save never sends its new title to anyone who may not see it', async ({ browser }) => {
+  await start();
+  await room.send({ type: 'upsertProjectBatch', projectId: PROJECT, msgId: 'ev', jobs: [], boardCards: [], calendarEvents: [{ id: 'meet', title: 'Meeting', start: '2035-03-08', time: '', duration: 1, repeat: 'none', color: '#7e57c2', exceptions: {}, visibility: 'all', visibleMembers: [], createdBy: 'boss' }], base: { jobs: {}, boardCards: {}, calendarEvents: { meet: null } } });
+  const boss = await room.join(browser, { username: 'boss' });
+  const ann = await room.join(browser, { username: 'ann' });
+  await boss.page.evaluate(() => {
+    openEditCalendarEvent('meet');
+    document.getElementById('ce_title').value = 'Interview elsewhere';
+    document.getElementById('ce_visibility').value = 'private';
+    saveCalendarEventFromModal();
+  });
+  await boss.settled();
+  await expect.poll(async () => (await has(ann)).events).toBe('ev1');
+  await expect.poll(() => ann.page.evaluate(() => projects[activeProjectId].activityLog.map((e) => e.what))).toEqual(['updated a private calendar event']);
+  expect(JSON.stringify(ann.received)).not.toContain('Interview');
+  expect(JSON.stringify(boss.sent.filter((m) => m.type === 'logActivity'))).not.toContain('Interview');
+  // One that everybody sees is still named.
+  await boss.page.evaluate(() => { openEditCalendarEvent('ev1'); document.getElementById('ce_title').value = 'Safety talk'; saveCalendarEventFromModal(); });
+  await expect.poll(() => ann.page.evaluate(() => projects[activeProjectId].activityLog.map((e) => e.what))).toContain('updated calendar event "Safety talk"');
+});
+
+test('taken off a job with unsent card changes, or while typing in its form: one notice for the job', async ({ browser }) => {
+  await start();
+  const boss = await room.join(browser, { username: 'boss' });
+  const ed = await room.join(browser, { username: 'ed', role: 'editor' });
+  const lost = (name) => '“' + name + '” isn’t shared with you any more, so your last change to it was not saved.';
+  ed.drop();
+  await ed.page.evaluate(() => { const c = boardCards.find((x) => x.id === 'card-job1'); c.due = '2035-04-01'; c.customFields = Object.assign({}, c.customFields, { location: 'Barn road' }); saveBoardCards(); });
+  await setMembers(boss, 'card-job1', []);
+  await boss.settled();
+  await ed.restore();
+  await expect.poll(async () => (await has(ed)).jobs).toBe('job3');
+  await expect.poll(() => ed.notices()).toEqual([lost('Smith Garage')]);
+
+  // Barn's form is open with something typed that hasn't been saved.
+  await ed.page.evaluate(() => { document.querySelectorAll('.sync-notice').forEach((n) => n.remove()); editJob('job3'); });
+  await ed.page.evaluate(() => { cancelPendingJobAutosave(); const el = document.getElementById('f_job'); el.focus(); el.value = 'Barn 2'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await boss.page.evaluate(() => { boardCards.find((x) => x.id === 'card-job3').customFields = { members: [] }; saveBoardCards(); flushPendingRoomPush(); });
+  await expect.poll(async () => (await has(ed)).jobs).toBe('');
+  await expect.poll(() => ed.notices()).toEqual([lost('Barn')]);
+  await expect(ed.page.locator('#jobForm')).toBeHidden();
+  await ed.page.waitForTimeout(700);   // past the form's own save delay
+  expect(await has(ed)).toEqual({ jobs: '', cards: '', events: 'ev1' });
+  expect(await ed.notices()).toHaveLength(1);
+  const p = await stored();
+  expect([p.jobs.job3.name, p.boardCards['card-job1'].due, p.deletedIds]).toEqual(['Barn', '', {}]);
+});
+
+test('an event open in the calendar window that stops being shared: the window closes, nothing is deleted, and it can come back', async ({ browser }) => {
+  await start();
+  const boss = await room.join(browser, { username: 'boss' });
+  const ann = await room.join(browser, { username: 'ann' });
+  const share = (visibility) => boss.page.evaluate((v) => { const e = calendarEvents.find((x) => x.id === 'priv'); e.visibility = v; saveCalendarEvents(); flushPendingRoomPush(); }, visibility);
+  await share('all');
+  await expect.poll(async () => (await has(ann)).events).toBe('ev1,priv');
+  await ann.page.evaluate(() => { openEditCalendarEvent('priv'); document.getElementById('ce_title').value = 'Changed by Ann'; });
+  await share('private');
+  await expect.poll(async () => (await has(ann)).events).toBe('ev1');
+  await ann.page.evaluate(() => deleteCalendarEventFromModal());
+  await expect(ann.page.locator('#calendarEventModal')).not.toHaveClass(/show/);
+  expect(await ann.notices()).toEqual(['“Salary talk” isn’t shared with you any more, so it was closed.']);
+  expect(await ann.page.evaluate(() => Object.keys(projects[activeProjectId].deletedIds || {}))).toEqual([]);
+  expect(wrote(ann)).toEqual([]);
+  await share('all');
+  await expect.poll(async () => (await has(ann)).events).toBe('ev1,priv');
+  expect((await stored()).calendarEvents.priv.title).toBe('Salary talk');
+});

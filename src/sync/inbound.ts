@@ -28,7 +28,8 @@ import { SYNC_KINDS, FIELD_NAMES } from '../../worker/src/sync-wire';
 import type { SyncKind, FieldName, WireProject, WireProjectDelta, AckMessage, ErrorMessage, ItemResult } from '../../worker/src/sync-wire';
 import { renderGantt, isGanttReorderAnimating, GANTT_REORDER_MS } from '../views/gantt';
 import { renderBoard } from '../views/board';
-import { renderCalendar, ensureCalendarEventIds } from '../views/calendar';
+import { renderCalendar, ensureCalendarEventIds, closeLostCalendarEvent } from '../views/calendar';
+import { hasUnsavedJobEdits, refreshJobFormIfOpen } from '../views/job-form';
 import { DEFAULT_THEME_COLOR, applyProjectBgVisual } from '../app/theme';
 import { ensureCardIds, ensureJobAndTaskIds } from '../core/jobs';
 import { Job } from '../core/types';
@@ -197,6 +198,12 @@ function receiveRemoval(projectId: string, kind: SyncKind, id: string, hidden = 
   forgetTidying(projectId, kind, id);
   const held = heldDelete(projectId, kind, id);
   if (held) { heldDelete(projectId, kind, id, true); return false; }
+  // Its cards go right after it: what was changed on them, or in the open job
+  // form, counts as changes to the job, so there is one notice.
+  const cardOrFormEdits = hidden && kind === 'jobs' && (hasUnsavedJobEdits(id) || localList(proj, 'boardCards').some(function (c) {
+    const was = c && String(c.jobId) === id && copy.items.boardCards.get(String(c.id));
+    return !!was && visibleChanges(projectId, 'boardCards', c, differences('boardCards', c, was)).length > 0;
+  }));
   // Cards the app made here for this job (src/sync/tidy.ts) go with it.
   if (kind === 'jobs') localList(proj, 'boardCards').slice().forEach(function (c) {
     if (!c || String(c.jobId) !== id || !copy.localOnly.delete(itemKey('boardCards', c.id))) return;
@@ -208,9 +215,13 @@ function receiveRemoval(projectId: string, kind: SyncKind, id: string, hidden = 
   const mine = list[at];
   list.splice(at, 1);
   // Not worth a word for a card: it goes when its job or phase goes.
-  if (kind !== 'boardCards' && visibleChanges(projectId, kind, mine, known ? differences(kind, mine, known) : [{ path: ['name'], mine: '', theirs: '' }]).length) {
+  const lost = cardOrFormEdits || (kind !== 'boardCards' && visibleChanges(projectId, kind, mine, known ? differences(kind, mine, known) : [{ path: ['name'], mine: '', theirs: '' }]).length > 0);
+  const windowClosed = hidden && kind === 'calendarEvents' && closeLostCalendarEvent(id);
+  if (lost) {
     notify(itemName(projectId, kind, mine) + (hidden ? ' isn’t shared with you any more' : ' was deleted by someone else') + ', so your last change to it was not saved.');
-  }
+  } else if (windowClosed) notify(itemName(projectId, kind, mine) + ' isn’t shared with you any more, so it was closed.');
+  // At once, also while typing: nothing typed from here on could be saved.
+  if (hidden && kind === 'jobs') refreshJobFormIfOpen(id, lost);
   return true;
 }
 

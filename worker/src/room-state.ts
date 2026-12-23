@@ -5,7 +5,7 @@ import type { RoomState, Project, Job, BoardCard, CalendarEvent, Attachment, Roo
 import { SYNC_KINDS, TOMBSTONE_TTL_MS } from './sync-wire.ts';
 import type { ItemResult, SyncKind, WireItem, AckMessage, DeletedWith } from './sync-wire.ts';
 
-import { projectFor, projectDeltaFor, isHiddenFrom, maySee, keepLogReaders } from './visibility.ts';
+import { projectFor, projectDeltaFor, isHiddenFrom, maySee, keepOpenLines } from './visibility.ts';
 import type { StoredLogEntry } from './visibility.ts';
 
 export { TOMBSTONE_TTL_MS };
@@ -720,7 +720,6 @@ export function handleLogActivity(project: Project, msg: { who?: string; what?: 
   const next = copyProjectForWrite(project);
   const who = (attachment && attachment.displayName) || msg.who || 'Someone';
   const entry: StoredLogEntry = { who: who, what: msg.what || '', when: Date.now() };
-  if (attachment && attachment.username) entry.by = attachment.username;
   if (isSafeIdValue(msg.eventId)) entry.eventId = String(msg.eventId);
   next.activityLog.push(entry);
   while (next.activityLog.length > ACTIVITY_LOG_CAP) next.activityLog.shift();
@@ -902,7 +901,7 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
     };
   }
 
-  if (msg.type === 'deleteFromMap') result.project = keepLogReaders(project, result.project);
+  if (msg.type === 'deleteFromMap') result.project = keepOpenLines(project, result.project);
   if (runOnce && typeof msg.msgId === 'string') {
     result.project.recentMsgIds = (project.recentMsgIds || []).concat(rememberedAs(msg.msgId, Date.now())).slice(-RECENT_MSG_IDS_CAP);
   }

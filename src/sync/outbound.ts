@@ -580,7 +580,8 @@ function pushFieldOptionsToShared(projectId: string): void { pushFieldToShared(p
 function pushWorkflowItemsToShared(projectId: string): void { pushFieldToShared(projectId, 'workflowItems'); }
 function pushHeaderToShared(projectId: string): void { pushFieldToShared(projectId, 'header'); }
 
-// `eventId`: the calendar event it is about (a private one isn't for everybody).
+// `eventId`: the calendar event it names (one that isn't open to everyone is
+// never named: logEvent() in src/views/calendar.ts).
 function logActivity(actionText: string, eventId?: string): void {
   const p = getActiveProject();
   if (!p) return;

@@ -21,9 +21,8 @@ export interface Viewer { username: string; role: string; seesAll?: unknown }
 
 // Stored with an activity line, never sent to anyone.
 export interface StoredLogEntry extends ActivityLogEntry {
-  by?: string;            // username of who did it
-  eventId?: string;       // the calendar event it is about
-  to?: string[] | '*';    // who could see that event when it was deleted
+  eventId?: string;       // the calendar event it names
+  wasOpen?: boolean;      // that event was deleted, and everyone could see it
 }
 
 const own = (map: AnyObj | undefined, id: unknown): any => (map && Object.prototype.hasOwnProperty.call(map, String(id)) ? map[String(id)] : undefined);
@@ -88,30 +87,31 @@ export function isHiddenFrom(p: Project, kind: SyncKind, id: unknown, v: Viewer 
 
 // ---- Activity lines ----
 // Only project admins and admins have the activity log (src/app/activity-log.ts).
-// A line about a calendar event is for the people who see that event. New lines
-// say which event; those of older apps are matched by the title they quote, and
-// one whose event is gone is only for project admins.
-function maySeeLine(p: Project, e: StoredLogEntry, v: Viewer): boolean {
-  if (seesAllEvents(v) || (e.by && e.by === v.username)) return true;
-  if (e.to) return e.to === '*' || e.to.indexOf(v.username) !== -1;
-  const about = / calendar event "(.*)"$/.exec(String(e.what || ''));
-  if (!e.eventId && !about) return true;
-  const events = (e.eventId ? [own(p.calendarEvents, e.eventId)] : Object.values(p.calendarEvents || {}).filter((x) => x && x.title === about![1])).filter(Boolean);
-  return events.length > 0 && events.every((x) => isEventVisibleTo(x, v));
+// A line that names a calendar event is only passed on while that event is open
+// to everyone (the app doesn't name the others). New lines say which event;
+// those of older apps are matched by the title they quote.
+function eventsNamed(p: Project, e: StoredLogEntry): AnyObj[] | null {
+  const title = / calendar event "(.*)"$/.exec(String(e.what || ''));
+  if (!e.eventId && !title) return null;
+  return (e.eventId ? [own(p.calendarEvents, e.eventId)] : Object.values(p.calendarEvents || {}).filter((x) => x && x.title === title![1])).filter(Boolean);
+}
+const allOpen = (events: AnyObj[]) => events.length > 0 && !events.some((x) => x.visibility === 'private' || x.visibility === 'members');
+function mayPassOn(p: Project, e: StoredLogEntry): boolean {
+  const events = eventsNamed(p, e);
+  return !events || !!e.wasOpen || allOpen(events);
 }
 export function activityFor(p: Project, v: Viewer | null | undefined): ActivityLogEntry[] {
   if (v && !seesAllJobs(v)) return [];
   const log = (p.activityLog || []) as StoredLogEntry[];
-  return (v ? log.filter((e) => e && maySeeLine(p, e, v)) : log).map((e) => ({ who: e.who, what: e.what, when: e.when }));
+  return (v ? log.filter((e) => e && mayPassOn(p, e)) : log).map((e) => ({ who: e.who, what: e.what, when: e.when }));
 }
-// An event is being deleted: the lines about it stay with who could see it.
-export function keepLogReaders(before: Project, after: Project): Project {
+// An event is being deleted: the lines naming it stay if everyone could see it.
+export function keepOpenLines(before: Project, after: Project): Project {
   let any = false;
   const activityLog = ((after.activityLog || []) as StoredLogEntry[]).map((e) => {
-    const evt = e && e.eventId && !e.to && !own(after.calendarEvents, e.eventId) ? own(before.calendarEvents, e.eventId) : undefined;
-    if (!evt) return e;
+    if (!e || e.wasOpen || !allOpen(eventsNamed(before, e) || []) || (eventsNamed(after, e) || []).length) return e;
     any = true;
-    return { ...e, to: (evt.visibility === 'private' ? [evt.createdBy] : evt.visibility === 'members' ? evt.visibleMembers || [] : '*') as string[] | '*' };
+    return { ...e, wasOpen: true };
   });
   return any ? { ...after, activityLog } : after;
 }

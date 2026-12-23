@@ -81,7 +81,7 @@ export interface DeleteItemMessage extends Deleting { type: 'deleteFromMap'; map
 // A phase that was taken out of job `jobId`; `base` is that job's version.
 export interface RecordTombstoneMessage extends Deleting { type: 'recordTombstone'; jobId?: string }
 export interface LogActivityMessage extends Outgoing { type: 'logActivity'; who: string; what: string; when: number;
-  eventId?: string } // the calendar event the line is about: only for people who can see that one
+  eventId?: string } // the calendar event the line names: passed on only while everyone can see that one
 export interface RenameProjectMessage extends Outgoing { type: 'renameProject'; name: string }
 export interface RemoveProjectMessage extends Outgoing { type: 'removeProject' }
 export type ClientMessage =

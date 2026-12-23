@@ -893,7 +893,8 @@ export function editJob(jobId: string, phaseId?: string | null, subPhaseId?: str
 // job form itself (Gantt/Calendar drags, or the Board's quick-edit card
 // popup — saveCard()) needs to call this, or the open form keeps showing
 // whatever was there when it was first opened.
-export function refreshJobFormIfOpen(jobId: string): void {
+// `told`: the person has already been told why the job is gone.
+export function refreshJobFormIfOpen(jobId: string, told = false): void {
   if (editingJobId !== jobId) return;
   const found = findJob(jobId);
   if (!found) {
@@ -909,7 +910,7 @@ export function refreshJobFormIfOpen(jobId: string): void {
     (document.getElementById('jobForm') as HTMLElement).style.display = 'none';
     (document.getElementById('jobCommentsPanel') as HTMLElement).style.display = 'none';
     renderJobList();
-    showToast('This job is no longer available to you', 'info');
+    if (!told) showToast('This job is no longer available to you', 'info');
     return;
   }
   const job = found.job;
@@ -983,6 +984,9 @@ interface JobEdits {
   due?: { value: string; cardId: string | null };
   fields: ReturnType<typeof newFieldEdits>;
   tasks: Record<string, TaskEdit>; // by task id
+}
+export function hasUnsavedJobEdits(jobId: string): boolean {
+  return editingJobId === jobId && JSON.stringify(jobEdits) !== JSON.stringify(newJobEdits());
 }
 function newJobEdits(): JobEdits { return { fields: newFieldEdits(), tasks: {} }; }
 let jobEdits: JobEdits = newJobEdits();
