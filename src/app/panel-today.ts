@@ -5,8 +5,9 @@
 // without them (not loaded, or no shop pages) the jobs and their checklists still show.
 // The feet per day, all jobs, are at the bottom of the Built page (built.ts).
 import { postUsersEndpoint } from './worker-client';
+import { dayName, todayIso } from '../utils/date';
 import { countDone } from '../core/checklist';
-import { stage, dayName as cardDay, todayIso, itemsOf, pctText, cardsIn, tasksIn, firstStart, lastEnd, pctFor, cardForRow, redrawIfShown, shopPagesOn } from './stage-today';
+import { stage, itemsOf, pctText, cardsIn, tasksIn, firstStart, lastEnd, pctFor, cardForRow, redrawIfShown, shopPagesOn } from './stage-today';
 import { stepHomeHtml, wireStepPage, type JobRow, type ComingRow } from './step-home';
 
 interface Row { projectId: string; jobId: string; name: string; unit: string; pct: number | null; start: string; finish: string; deliver: string; cut: number | null }
@@ -17,12 +18,6 @@ let data: Today | null = null;
 let problem = '';
 
 const feet = (n: number) => Math.round(n).toLocaleString('en-US');
-function dayName(iso: string, today: string): string {
-  if (!iso) return '';
-  if (iso === today) return 'today';
-  const d = new Date(iso + 'T12:00:00');
-  return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
-}
 
 // One ask at a time.
 let loading: Promise<void> | null = null;
@@ -58,7 +53,7 @@ function drawToday(): void {
     const p = pctFor(info, d ? d.now : [], 'built');
     return {
       info, items, due, start,
-      percent: p.pct, meta: [{ text: due ? (due < today ? 'was due ' : 'due ') + cardDay(due) : '', late: !all && !!due && due < today }, { text: delivers ? 'delivers ' + cardDay(delivers) : '' },
+      percent: p.pct, meta: [{ text: due ? (due < today ? 'was due ' : 'due ') + dayName(due) : '', late: !all && !!due && due < today }, { text: delivers ? 'delivers ' + dayName(delivers) : '' },
         { text: p.pct !== null ? p.pct + '% built' : p.hint }],
     };
   }).sort((a, b) => (a.due || a.start || '9').localeCompare(b.due || b.start || '9') || a.info.label.localeCompare(b.info.label, undefined, { numeric: true }));
@@ -72,7 +67,7 @@ function drawToday(): void {
     const items = cut ? itemsOf(info.card, cut) : [];
     return {
       info, name: info.label, pct: pctText(items),
-      sub: [start ? 'panel starts ' + cardDay(start) : '', delivers ? 'delivers ' + cardDay(delivers) : ''].filter(Boolean).join(' · '),
+      sub: [start ? 'panel starts ' + dayName(start) : '', delivers ? 'delivers ' + dayName(delivers) : ''].filter(Boolean).join(' · '),
     };
   });
   body.innerHTML = stepHomeHtml({ tab: 'ptoday', col: panel, status, rows, coming: { title: 'Coming from ' + (cut ? cut.label : 'Cut'), rows: next } });

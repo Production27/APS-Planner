@@ -39,3 +39,6 @@ export const DEFAULT_STALLED_AFTER_DAYS = 14;
 // is scheduled that early (src/views/gantt.ts's date-range clamp). Jobs are
 // only ever archived by hand now; there is no automatic archiving.
 export const ARCHIVE_CUTOFF_DAYS = 90;
+
+// What each role is called on screen.
+export const ROLE_LABELS: Record<string, string> = { admin: 'Admin', projectAdmin: 'Project Admin', editor: 'Editor', commenter: 'Commenter', viewer: 'Viewer' };

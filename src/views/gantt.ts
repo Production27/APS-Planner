@@ -31,7 +31,7 @@
 // next call's arguments — see each function's own signature for exactly
 // what it depends on and produces, rather than reading a shared closure.
 import type { Job, Phase, SubPhase, Task } from '../core/types';
-import { toIsoDate, getDaysDiff, formatDate } from '../utils/date';
+import { toIsoDate, todayIso, getDaysDiff, formatDate } from '../utils/date';
 import { escapeHtml } from '../utils/html';
 import { tintedTextColor, ganttPastel, ganttPastelHex, softChip, boardColumnColors, JOB_NAME_CONTRAST } from '../utils/color';
 import { applyTaskDrag, applyDueDrag } from './task-drag';
@@ -550,9 +550,7 @@ function startBarMove(e: MouseEvent, jobId: string, taskId: string, bar: HTMLEle
     if (!phase) return;
     const spanUnits = getSpanSubUnits(phase, subPhaseId ?? null);
     if (!spanUnits.length) return;
-    const hiddenOrders = new Set(
-      BOARD_COLUMNS.map((c, i) => (c.hideFromSchedule ? i : null)).filter((i) => i !== null)
-    );
+    const hiddenOrders = getHiddenTaskOrders();
     let minStart: Date | null = null;
     let maxFinish: Date | null = null;
     spanUnits.flatMap((u) => u.tasks || []).forEach((t) => {
@@ -1089,9 +1087,7 @@ function buildPhaseSubTagsData(job: Job, phaseId: string | null, phaseName: stri
 
 // ===== GANTT: DATE RANGE, DATE POPOVER, TASK TOOLTIP =====
 function computeDateRange(): void {
-  const hiddenOrders = new Set(
-    BOARD_COLUMNS.map(function(c, i) { return c.hideFromSchedule ? i : null; }).filter(function(i) { return i !== null; })
-  ) as Set<number>;
+  const hiddenOrders = getHiddenTaskOrders();
   let datedTasks: GanttTask[] = [];
   getVisibleJobs().concat(getLinkedReferenceJobs()).forEach(function(job) {
     getJobPhases(job).forEach(function(phase) {
@@ -1253,6 +1249,28 @@ function getPhaseSegments(phase: Phase, hiddenOrders: Set<number>): GanttSegment
     if (seg) segments.push(seg);
   });
   return segments;
+}
+
+// Splits a run of days (firstIdx, for `days` days) into stretches with the
+// same set of tasks covering every day, an empty set included. from/to count
+// from firstIdx. Used by a condensed Gantt bar and by the Calendar's bars.
+interface DaySpan { t: GanttTask; sIdx: number; eIdx: number }
+function groupDaysByCoverage<S extends DaySpan>(spans: S[], firstIdx: number, days: number): { from: number; to: number; covering: S[] }[] {
+  const byDay: S[][] = [];
+  for (let i = 0; i < days; i++) byDay.push([]);
+  spans.forEach((span) => {
+    for (let d = Math.max(span.sIdx, firstIdx); d <= Math.min(span.eIdx, firstIdx + days - 1); d++) byDay[d - firstIdx].push(span);
+  });
+  const keyOf = (covering: S[]) => covering.map((span) => span.t.id).sort().join('|');
+  const runs: { from: number; to: number; covering: S[] }[] = [];
+  for (let from = 0; from < days;) {
+    const key = keyOf(byDay[from]);
+    let to = from;
+    while (to + 1 < days && keyOf(byDay[to + 1]) === key) to++;
+    runs.push({ from, to, covering: byDay[from] });
+    from = to + 1;
+  }
+  return runs;
 }
 
 function buildSegment(subUnit: SubPhase, hiddenOrders: Set<number>): GanttSegment | null {
@@ -1645,12 +1663,12 @@ function formatMergedDateRange(startIso: string | undefined, finishIso: string |
 function findCurrentTask(tasks: Task[]): Task | null {
   const dated = tasks.filter((t) => t.start && t.finish && !isNaN(new Date(t.start + 'T00:00:00').getTime()) && !isNaN(new Date(t.finish + 'T00:00:00').getTime()));
   if (!dated.length) return null;
-  const todayIso = toIsoDate(new Date());
-  const covering = dated.filter((t) => t.start! <= todayIso && todayIso <= t.finish!);
+  const today = todayIso();
+  const covering = dated.filter((t) => t.start! <= today && today <= t.finish!);
   if (covering.length) return covering.slice().sort((a, b) => (a.order || 0) - (b.order || 0))[0];
-  const upcoming = dated.filter((t) => t.start! > todayIso).sort((a, b) => (a.start! < b.start! ? -1 : a.start! > b.start! ? 1 : 0));
+  const upcoming = dated.filter((t) => t.start! > today).sort((a, b) => (a.start! < b.start! ? -1 : a.start! > b.start! ? 1 : 0));
   if (upcoming.length) return upcoming[0];
-  const past = dated.filter((t) => t.finish! < todayIso).sort((a, b) => (a.finish! > b.finish! ? -1 : a.finish! < b.finish! ? 1 : 0));
+  const past = dated.filter((t) => t.finish! < today).sort((a, b) => (a.finish! > b.finish! ? -1 : a.finish! < b.finish! ? 1 : 0));
   if (past.length) return past[0];
   return dated[0];
 }
@@ -1766,7 +1784,7 @@ function renderLeftPanelRows(visibleRows: GanttRow[], rowBgLayer: HTMLElement, g
       };
       // a stage's own row: its number, until it is done and its dates are behind it
       const own = task.isDueMarker || job.isLinkedReference ? null : taskProgress(task.id);
-      taskPct = own !== null && own >= 100 && !!task.finish && task.finish < toIsoDate(new Date()) ? null : own;
+      taskPct = own !== null && own >= 100 && !!task.finish && task.finish < todayIso() ? null : own;
     } else {
       const wholePhase = !!(task.isJobSpan && entry.collapsedSegments);
       const mergedTasks = getTasksForMergedRow(job, phaseId, subPhaseId, wholePhase);
@@ -2151,22 +2169,9 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
           // tasks never get merged into one segment — each solid segment
           // needs to map to exactly one real task to be individually
           // draggable.
-          const dayTasks: { t: GanttTask; sIdx: number; eIdx: number }[][] = [];
-          for (let i = 0; i < duration; i++) dayTasks.push([]);
-          datedTasks.forEach(function (dt) {
-            for (let d = Math.max(dt.sIdx, startIdx); d <= Math.min(dt.eIdx, jobEndIdx); d++) {
-              dayTasks[d - startIdx].push(dt);
-            }
-          });
-
-          let di = 0;
-          while (di < duration) {
-            const covering = dayTasks[di];
-            const key = covering.map(function (dt) { return dt.t.id; }).sort().join('|');
-            let dj = di;
-            while (dj + 1 < duration && dayTasks[dj + 1].map(function (dt) { return dt.t.id; }).sort().join('|') === key) dj++;
-            const segLeft = (startIdx + di) * dayWidth;
-            const segWidth = (dj - di + 1) * dayWidth;
+          groupDaysByCoverage(datedTasks, startIdx, duration).forEach(function ({ from, to, covering }) {
+            const segLeft = (startIdx + from) * dayWidth;
+            const segWidth = (to - from + 1) * dayWidth;
 
             if (covering.length === 0) {
               segments.push({
@@ -2233,8 +2238,7 @@ function renderTimelineBars(visibleRows: GanttRow[], barsLayer: HTMLElement, job
                 title, background,
               });
             }
-            di = dj + 1;
-          }
+          });
         }
 
         entries.push({
@@ -3548,33 +3552,25 @@ function buildSubUnitClusters(job: any, subUnit: SubPhase, hiddenOrders: Set<num
     if (dt.finish > maxFinish) maxFinish = dt.finish;
   });
   const totalDays = getDaysDiff(minStart, maxFinish) + 1;
-  const dayTasks: GanttTask[][] = [];
-  for (let i = 0; i < totalDays; i++) dayTasks.push([]);
-  dated.forEach(function (dt) {
-    const sIdx = getDaysDiff(minStart, dt.start), eIdx = getDaysDiff(minStart, dt.finish);
-    for (let d = Math.max(0, sIdx); d <= Math.min(totalDays - 1, eIdx); d++) dayTasks[d].push(dt.task);
+  const spans = dated.map(function (dt) {
+    return { t: dt.task, sIdx: getDaysDiff(minStart, dt.start), eIdx: getDaysDiff(minStart, dt.finish) };
   });
   const fineSegments: any[] = [];
-  let di = 0;
-  while (di < totalDays) {
-    const covering = dayTasks[di];
-    const key = covering.map(function (t) { return t.id; }).sort().join('|');
-    let dj = di;
-    while (dj + 1 < totalDays && dayTasks[dj + 1].map(function (t) { return t.id; }).sort().join('|') === key) dj++;
+  groupDaysByCoverage(spans, 0, totalDays).forEach(function (run) {
+    const covering = run.covering;
     if (covering.length > 0) {
       fineSegments.push({
-        startOffset: di, endOffset: dj,
+        startOffset: run.from, endOffset: run.to,
         // taskCount is the real "is this an overlap" signal — colors is
         // deduped, so two overlapping tasks that both happen to be
         // job-colored (the common case — see normalizeTasksToColumns())
         // would otherwise collapse to a single color and look identical
         // to a plain one-task segment, silently losing the overlap.
         taskCount: covering.length,
-        colors: Array.from(new Set(covering.map(function (t) { return t.color || job.color || '#3949ab'; }))),
+        colors: Array.from(new Set(covering.map(function (dt) { return dt.t.color || job.color || '#3949ab'; }))),
       });
     }
-    di = dj + 1;
-  }
+  });
   // Merge fine segments into clusters wherever there's no day-gap between
   // them (adjacent fine segments always represent a hand-off between
   // different covering-task-sets, but that alone isn't a gap — only a

@@ -16,16 +16,6 @@ import { isJobVisibleToMe } from '../core/jobs';
 
 export const stage = (re: RegExp): BoardColumn | undefined => BOARD_COLUMNS.find((c) => re.test(String(c.label || '').trim().toLowerCase()));
 export const day10 = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : '');
-export function todayIso(): string {
-  const d = new Date();
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-}
-export function dayName(iso: string): string {
-  if (!iso) return '';
-  if (iso === todayIso()) return 'today';
-  const d = new Date(iso + 'T12:00:00');
-  return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
-}
 
 // A card's checklist for one stage (the rule is in src/core/checklist.ts).
 export const itemsOf = (card: BoardCard, col: BoardColumn): ChecklistItem[] => stageItems(card, col.id, col);

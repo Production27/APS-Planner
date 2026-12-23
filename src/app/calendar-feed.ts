@@ -7,14 +7,10 @@
 // swaps it for a new one (old links stop working), "Turn off" removes it.
 // Besides the full link, each Board stage on the schedule has its own link
 // (…/<stageId>.ics) so people can color stages in their calendar app.
-import { openModal, closeModal, showToast } from '../utils/ui';
+import { el, openModal, closeModal, showToast } from '../utils/ui';
 import { postUsersEndpoint } from './worker-client';
 import { getActiveProject } from './project';
 import { API_BASE_URL } from '../core/constants';
-
-function el<T extends HTMLElement = HTMLElement>(id: string): T {
-  return document.getElementById(id) as T;
-}
 
 function feedUrl(feedToken: string, stageId?: string): string {
   return API_BASE_URL + 'cal/' + feedToken + '/' + encodeURIComponent(activeProjectId || '') + (stageId ? '/' + encodeURIComponent(stageId) : '') + '.ics';

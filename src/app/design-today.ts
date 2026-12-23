@@ -2,8 +2,9 @@
 // The jobs in the Design stage, soonest Cut first, each with when Cut starts and its next move; under
 // them the jobs still in Sold (what Design waits on).
 import type { BoardColumn } from '../core/types';
+import { dayName, todayIso } from '../utils/date';
 import { countDone } from '../core/checklist';
-import { stage, dayName, todayIso, itemsOf, pctText, cardsIn, tasksIn, firstStart, type Info } from './stage-today';
+import { stage, itemsOf, pctText, cardsIn, tasksIn, firstStart, type Info } from './stage-today';
 import { stepHomeHtml, wireStepPage, type JobRow, type ComingRow } from './step-home';
 
 interface Row { info: Info; items: ReturnType<typeof itemsOf>; next: string; cut: string }

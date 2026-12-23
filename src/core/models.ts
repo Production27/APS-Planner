@@ -155,3 +155,9 @@ export function getPrimaryPhaseCard(job: Job): BoardCard | undefined {
   const phases = getJobPhases(job);
   return getPhaseCard(job, phases[0] ? phases[0].id : null);
 }
+
+// The name of the Board stage a card is in ('' for none, or a stage that is gone).
+export function stageLabel(card: BoardCard | undefined): string {
+  const col = card && card.column ? BOARD_COLUMNS.find((c) => c.id === card.column) : undefined;
+  return col ? col.label : '';
+}

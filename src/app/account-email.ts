@@ -3,13 +3,9 @@
 // on) confirm it with "Connect Google account". Server side:
 // worker/src/account.ts and worker/src/sso.ts; the confirmed/unconfirmed
 // rules are explained in worker/src/users.ts.
-import { openModal, closeModal, showToast } from '../utils/ui';
+import { el, openModal, closeModal, showToast } from '../utils/ui';
 import { postUsersEndpoint } from './worker-client';
 import { API_BASE_URL } from '../core/constants';
-
-function el<T extends HTMLElement = HTMLElement>(id: string): T {
-  return document.getElementById(id) as T;
-}
 
 function renderStatus(email: string, confirmed: boolean): void {
   const status = el('myEmailStatus');

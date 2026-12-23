@@ -7,16 +7,13 @@
 // Nothing new is stored: these are the Board's cards, their stage checklists and the schedule's
 // Panel and Deliver tasks, read from the open project.
 import type { ChecklistItem } from '../core/types';
+import { addDays, dayName, parseDay, todayIso, toIsoDate } from '../utils/date';
 import { countDone } from '../core/checklist';
-import { stage, itemsOf, day10, todayIso, dayName, infoOf, tasksIn, redrawIfShown, type Info } from './stage-today';
+import { stage, itemsOf, day10, infoOf, tasksIn, redrawIfShown, type Info } from './stage-today';
 import { stepHomeHtml, wireStepPage, type JobRow, type Group } from './step-home';
 import { postUsersEndpoint } from './worker-client';
 
-const plusDays = (iso: string, n: number) => {
-  const d = new Date(iso + 'T12:00:00');
-  d.setDate(d.getDate() + n);
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-};
+const plusDays = (iso: string, n: number) => toIsoDate(addDays(parseDay(iso), n));
 
 export interface DRow { info: Info; items: ChecklistItem[]; panelItems: ChecklistItem[]; parts: { part: string; date: string }[]; date: string }
 

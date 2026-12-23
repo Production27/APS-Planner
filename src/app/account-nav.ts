@@ -5,8 +5,7 @@
 // + role in the menu.
 import { getStoredDisplayName, getStoredUsername } from '../auth/session';
 import { presenceInitials } from '../sync/presence';
-
-const ROLE_LABELS: Record<string, string> = { admin: 'Admin', projectAdmin: 'Project Admin', editor: 'Editor', commenter: 'Commenter', viewer: 'Viewer' };
+import { ROLE_LABELS } from '../core/constants';
 
 export function updateAccountButton(): void {
   const username = getStoredUsername();

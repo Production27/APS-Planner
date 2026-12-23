@@ -8,7 +8,7 @@
 // A project's logo and archived flag live in its header (header.logo,
 // header.archived), which the server checks (isSafeHeader() in
 // worker/src/room-state.ts) and keeps when an older app leaves them out.
-import { openModal, closeModal, showToast } from '../utils/ui';
+import { el, openModal, closeModal, showToast } from '../utils/ui';
 import { escapeHtml } from '../utils/html';
 import { genId } from '../utils/id';
 import {
@@ -30,7 +30,6 @@ let adding = false;
 let query = '';
 
 function isAdmin(): boolean { return currentUserRole === 'admin'; }
-function el<T extends HTMLElement = HTMLElement>(id: string): T { return document.getElementById(id) as T; }
 function clone<T>(v: T): T { return JSON.parse(JSON.stringify(v)); }
 
 function jobCount(p: any): number {

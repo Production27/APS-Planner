@@ -9,6 +9,7 @@
 // prompt"): at APS, Claude does the office legwork when Karl asks it in a chat on the office computer.
 // TeamSync starts nothing and stores nothing here: it builds the exact words to paste, with a Copy button.
 import type { BoardColumn, ChecklistItem } from '../core/types';
+import { dayName, todayIso } from '../utils/date';
 import { escapeHtml } from '../utils/html';
 import { hasMinTier } from '../auth/permissions';
 import { safeFolderLink, FOLDER_FIELD } from '../views/job-folder';
@@ -16,7 +17,7 @@ import { goTab, phoneJobsShown, syncAreaToTab } from './areas';
 import { pickBuiltJob, hasBuiltJob } from './built';
 import { stepsNow, stepOf, linesOf, moveOf, ownerOf, firstName, needNames, type Line, type Move } from './steps';
 import { countDone } from '../core/checklist';
-import { cardsIn, itemsOf, pctText, tasksIn, firstStart, lastEnd, dayName, todayIso, registerPage, redrawIfShown, isOpened, type Info } from './stage-today';
+import { cardsIn, itemsOf, pctText, tasksIn, firstStart, lastEnd, registerPage, redrawIfShown, isOpened, type Info } from './stage-today';
 
 const COPY_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V5a2 2 0 00-2-2H6a2 2 0 00-2 2v10a2 2 0 002 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 const attr = (s: string) => escapeHtml(s);

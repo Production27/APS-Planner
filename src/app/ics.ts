@@ -11,12 +11,12 @@
 // UIDs are stable per task/occurrence, so importing a newer file updates
 // the existing entries instead of duplicating them in most calendar apps.
 import type { Job } from '../core/types';
-import { getJobPhases, getPhaseSubUnits, getPhaseCard, getPrimaryPhaseCard } from '../core/models';
+import { getJobPhases, getPhaseSubUnits, getPhaseCard, getPrimaryPhaseCard, stageLabel } from '../core/models';
 import { jobsToExport, realTasks, validDate, downloadTextFile } from './export';
 import { getActiveProject } from './project';
 import { getCalendarEventOccurrences, isCalendarEventVisibleToMe } from '../views/calendar';
 import { showToast } from '../utils/ui';
-import { toIsoDate } from '../utils/date';
+import { todayIso, toIsoDate } from '../utils/date';
 
 function icsEscape(s: string): string {
   return s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
@@ -51,10 +51,6 @@ function pad(n: number): string { return (n < 10 ? '0' : '') + n; }
 function utcStamp(d: Date): string {
   return d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + 'T' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()) + 'Z';
 }
-function stageLabel(column: string | undefined): string {
-  const col = column ? BOARD_COLUMNS.find((c) => c.id === column) : undefined;
-  return col ? col.label : '';
-}
 
 export function buildIcs(): { text: string; count: number } {
   const project = getActiveProject();
@@ -78,7 +74,7 @@ export function buildIcs(): { text: string; count: number } {
         const details = [
           phaseName ? 'Phase: ' + phaseName : '',
           !sub.isDefault && sub.name ? 'Sub-phase: ' + sub.name : '',
-          card && card.column ? 'Stage: ' + stageLabel(card.column) : '',
+          card && card.column ? 'Stage: ' + stageLabel(card) : '',
           card && card.customFields && card.customFields.customer ? 'Customer: ' + String(card.customFields.customer) : '',
           typeof t.notes === 'string' && t.notes ? '\n' + t.notes : '',
         ].filter(Boolean).join('\n');
@@ -125,6 +121,6 @@ export function downloadIcs(): void {
   const projectName = project && project.name ? String(project.name).replace(/[\\/:*?"<>|]+/g, '').trim() : 'TeamSync';
   // No BOM for .ics: some calendar importers reject a file that doesn't
   // start exactly with BEGIN:VCALENDAR.
-  downloadTextFile(projectName + ' - Schedule - ' + toIsoDate(new Date()) + '.ics', text, 'text/calendar;charset=utf-8', false);
+  downloadTextFile(projectName + ' - Schedule - ' + todayIso() + '.ics', text, 'text/calendar;charset=utf-8', false);
   showToast('Calendar file downloaded (' + count + ' entries). Open it to add them to Outlook or Google Calendar.', 'success');
 }

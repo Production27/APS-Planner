@@ -36,7 +36,7 @@ import { toggleHelp } from '../views/help';
 import { initAreas, goTab } from './areas';
 import { initJobChat } from '../views/job-chat';
 import { toIsoDate } from '../utils/date';
-import { toggleMsDropdown, msSetAll } from '../utils/ui';
+import { PHONE_QUERY, toggleMsDropdown, msSetAll } from '../utils/ui';
 import { toggleMaintenancePanel } from './maintenance';
 import { openBackupsModal, closeBackupsModal, triggerBackupNow, loadBackupsList } from './backups';
 import { openErrorsModal, closeErrorsModal, loadErrorsList } from './errors';
@@ -69,7 +69,7 @@ export function initStaticEventListeners(): void {
   // Navbar: one set of view tabs for both layouts. Phones (and landscape
   // phones) show one view full-screen at a time (setMobileView()); wider
   // screens switch panels beside the job rail (switchTabMorphed()).
-  const phoneLayout = window.matchMedia('(max-width: 480px), (max-height: 480px)');
+  const phoneLayout = window.matchMedia(PHONE_QUERY);
   document.querySelectorAll<HTMLElement>('#appNav .nav-tab[data-tab]').forEach((el) => {
     el.addEventListener('click', () => {
       if (phoneLayout.matches) setMobileView(el.dataset.tab as string);

@@ -26,7 +26,7 @@ import { escapeHtml } from '../utils/html';
 import { darkenColor, ganttPastel, ganttPastelHex, softChip } from '../utils/color';
 import { applyDueDrag, dragDates } from './task-drag';
 import { findJob } from '../core/models';
-import { openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownLabelText, onPanelResize, isPanelActive } from '../utils/ui';
+import { PHONE_QUERY, openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownLabelText, onPanelResize, isPanelActive } from '../utils/ui';
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
 import { whenUserRosterLoads } from '../app/user-roster';
@@ -1392,7 +1392,7 @@ function handleCalBarKeyDown(e: KeyboardEvent): void {
 }
 
 // rAF-coalesced the same way the Gantt drag handlers are (see
-// onBarMoveMove()/applyBarMoveMove()) — a raw mousemove can fire far more
+// oncePerFrame()/applyBarMoveMove()) — a raw mousemove can fire far more
 // often than this can usefully repaint, and every tick was doing a
 // tooltip innerHTML write immediately followed by an offsetWidth/
 // offsetHeight read (see moveTooltip()), forcing a synchronous layout
@@ -1524,7 +1524,7 @@ function handleCalBarMouseUp(e: MouseEvent): void {
   bar.style.width = calDragState.origWidth + 'px';
   hideTooltip();
 
-  const isMobile = window.matchMedia('(max-width: 480px), (max-height: 480px)').matches;
+  const isMobile = window.matchMedia(PHONE_QUERY).matches;
 
   // A real swipe (see handleCalSwipeEnd below) already ran
   // on this same gesture's touchend, which always fires before the

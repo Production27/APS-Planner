@@ -1,6 +1,19 @@
 // Small, generic UI helpers with no shared-app-state reads/writes of
 // their own — used across every view.
 
+// An element index.html is known to have.
+export function el<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
+// The same, where it may be missing.
+export function findEl<T extends HTMLElement = HTMLElement>(id: string): T | null {
+  return document.getElementById(id) as T | null;
+}
+
+// Phones, and phones held sideways: the layout index.html's own
+// "@media (max-width: 480px), (max-height: 480px)" rules draw.
+export const PHONE_QUERY = '(max-width: 480px), (max-height: 480px)';
+
 // Whether a given main tab (gantt/calendar/board — anything with a
 // #panel-<tab> element) is the one currently on screen, on both desktop
 // (switchTab()'s .active class on #panel-<tab>) and mobile (setMobileView()

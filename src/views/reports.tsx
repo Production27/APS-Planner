@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { createPortal } from 'preact/compat';
 import { pageControlsInHeader, onPageControlsPlacementChange } from '../app/page-controls';
 import { useState } from 'preact/hooks';
-import { formatDate } from '../utils/date';
+import { addDays, formatDate, parseDay, startOfWeek } from '../utils/date';
 import type { BoardCard, Job } from '../core/types';
 import { getJobPhases, getPhaseSubUnits, getPrimaryPhaseCard } from '../core/models';
 import { getVisibleJobs, syncCardColumns } from '../core/jobs';
@@ -32,9 +32,6 @@ const LOOKAHEAD_WEEKS = 12;
 const STATE_KEY = 'teamsync_reports_v2';
 
 function today0(): Date { return new Date(new Date().toDateString()); }
-function monday(d: Date): Date { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
-function parseDay(s: string): Date { return new Date(s + 'T00:00:00'); }
-function addDays(d: Date, n: number): Date { const x = new Date(d.getTime()); x.setDate(x.getDate() + n); return x; }
 function shortDate(d: Date): string { return formatDate(d, { month: 'short', day: 'numeric' }, undefined); }
 function plural(n: number, one: string, many?: string): string { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
 function pct(n: number): string { return Math.round(n) + '%'; }
@@ -424,7 +421,7 @@ function ReportsView() {
   })();
 
   // Coming up: jobs with work scheduled each week.
-  const wStart = monday(t0);
+  const wStart = startOfWeek(t0);
   const weekJobs: { f: JobFacts; stages: string[] }[][] = Array.from({ length: LOOKAHEAD_WEEKS }, () => []);
   open.forEach((f) => {
     const perWeek: Set<string>[] = Array.from({ length: LOOKAHEAD_WEEKS }, () => new Set<string>());
