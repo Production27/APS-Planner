@@ -409,6 +409,21 @@ test('removing an attachment keeps one a teammate just added', async ({ page }) 
   expect((await card(page, 'ca')).attachments).toEqual([]);
 });
 
+test('changing a finish date keeps a start date a teammate changed meanwhile, and changing it back works', async ({ page }) => {
+  const srv = await open(page);
+  await page.evaluate(() => editJob('a'));
+  await page.locator('#jmCustomFieldsGrid [data-field="location"]').focus();
+  const mate = await job(page, 'a');
+  mate.tasks[0].start = '2031-01-06';
+  srv.delta({ jobs: { a: mate } });
+  await page.waitForFunction(() => jobs.find((j) => j.id === 'a').tasks[0].start === '2031-01-06');
+  for (const day of ['2031-01-20', '2031-01-07']) {
+    await setHidden(row(page, 0).locator('.task-fixed-finish'), day);
+    await page.evaluate(() => flushAutoSaveJobForm());
+    expect((await job(page, 'a')).tasks[0]).toMatchObject({ start: '2031-01-06', finish: day });
+  }
+});
+
 test('team list: a failure is one request and one message, tried again after a wait, and the open form then fills in', async ({ page }) => {
   await page.clock.install();
   const srv = { calls: 0, ok: false };
