@@ -193,9 +193,9 @@ test('undoing a job delete brings back the job as it is now, and says so if some
 
 test('a second tab doesn’t finish a delete the first one can still undo', async ({ browser }) => {
   await start();
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   await alice.page.evaluate(() => { promptDeleteJob('job1'); executeDelete(); });
-  const second = await room.join(browser, { username: 'alice', context: alice.context });
+  const second = await room.join(browser, { username: 'alice', context: alice.context, web: true });
   expect(await second.page.evaluate(() => !!findJob('job1'))).toBe(false);
   await second.page.waitForTimeout(500);
   expect(await storedJob('job1')).toBeTruthy();
