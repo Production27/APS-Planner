@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <!-- Content-Security-Policy: the page may only run its own scripts, load
-     its own files plus Google Fonts, and talk to the TeamSync server. An
+     its own files, and talk to the TeamSync server. An
      injected <script src> or a request to any other site is blocked.
      'unsafe-inline' is still needed for scripts: the page uses inline
      <script> blocks and onclick= attributes throughout. GitHub Pages can't
      send headers, so this is a <meta> tag; frame-ancestors (clickjacking
      protection) only works as a header and can't be set here. Frames: only the
      TeamSync server's own pages (the Bunk Organizer tab). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://aps-planner-staging.production-db3.workers.dev; connect-src 'self' https://aps-planner-staging.production-db3.workers.dev wss://aps-planner-staging.production-db3.workers.dev; media-src 'self' blob: https://aps-planner-staging.production-db3.workers.dev; frame-src https://aps-planner-staging.production-db3.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://aps-planner-staging.production-db3.workers.dev; connect-src 'self' https://aps-planner-staging.production-db3.workers.dev wss://aps-planner-staging.production-db3.workers.dev; media-src 'self' blob: https://aps-planner-staging.production-db3.workers.dev; frame-src https://aps-planner-staging.production-db3.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
 <!-- user-scalable=no — without it, iOS Safari/Android Chrome treat a
      2-finger touch as the page's OWN native pinch-zoom gesture first,
      which either consumes it outright or fights with the Gantt's custom
@@ -36,9 +36,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="TeamSync">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@500;600&display=swap">
 <style>
+  @font-face { font-family: "Public Sans"; font-weight: 400 800; font-display: swap; src: url("assets/fonts/public-sans-latin-wght-normal.woff2") format("woff2"); }
+  @font-face { font-family: "IBM Plex Mono"; font-weight: 500; font-display: swap; src: url("assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); }
   :root {
     --primary: #1a237e; --primary-light: #3949ab; --accent: #e53935;
     --bg: #f5f5f5; --card: #ffffff; --border: #e0e0e0;
