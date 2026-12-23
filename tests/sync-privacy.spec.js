@@ -92,7 +92,7 @@ test('an editor with part of the jobs can look around, rearrange and work withou
 
 test('what an older visit left in this browser goes quietly once the server no longer sends it', async ({ browser }) => {
   await start();
-  const ed = await room.join(browser, { username: 'ed', role: 'projectAdmin' });
+  const ed = await room.join(browser, { username: 'ed', role: 'projectAdmin', web: true });
   expect((await has(ed)).jobs).toBe('job1,job2,job3');
   await ed.settled();
   await ed.closeTab();
