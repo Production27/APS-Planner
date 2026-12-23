@@ -909,7 +909,7 @@ export function refreshJobFormIfOpen(jobId: string): void {
     (document.getElementById('jobForm') as HTMLElement).style.display = 'none';
     (document.getElementById('jobCommentsPanel') as HTMLElement).style.display = 'none';
     renderJobList();
-    showToast('This job is no longer available — it may have been deleted', 'info');
+    showToast('This job is no longer available to you', 'info');
     return;
   }
   const job = found.job;

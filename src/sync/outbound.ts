@@ -579,7 +579,8 @@ function pushFieldOptionsToShared(projectId: string): void { pushFieldToShared(p
 function pushWorkflowItemsToShared(projectId: string): void { pushFieldToShared(projectId, 'workflowItems'); }
 function pushHeaderToShared(projectId: string): void { pushFieldToShared(projectId, 'header'); }
 
-function logActivity(actionText: string): void {
+// `eventId`: the calendar event it is about (a private one isn't for everybody).
+function logActivity(actionText: string, eventId?: string): void {
   const p = getActiveProject();
   if (!p) return;
   const name = getStoredDisplayName() || 'Someone';
@@ -589,7 +590,7 @@ function logActivity(actionText: string): void {
   localActivityLog.push(entry);
   while (localActivityLog.length > 50) localActivityLog.shift();
 
-  sendRoomMessage({ type: 'logActivity', projectId: p.id, who: name, what: actionText, when: entry.when });
+  sendRoomMessage({ type: 'logActivity', projectId: p.id, who: name, what: actionText, when: entry.when, eventId: eventId });
 
   const sidebar = document.getElementById('activitySidebar');
   if (sidebar && !sidebar.classList.contains('collapsed')) {

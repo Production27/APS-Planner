@@ -272,6 +272,6 @@ function undoneElsewhere(p: PendingJobDelete): void {
   };
   back('jobs', p.jobId);
   p.cardIds.forEach(function (id) { back('boardCards', id); });
-  proj.jobs.sort(function (a: any, b: any) { return (a.order || 0) - (b.order || 0); });
+  proj.jobs!.sort(function (a: any, b: any) { return (a.order || 0) - (b.order || 0); });
   afterChanges(p.projectId, true);
 }

@@ -188,8 +188,9 @@ function receiveItem(projectId: string, kind: SyncKind, incoming: any, at?: Map<
   return changed && !held;
 }
 
-// The server no longer has this item.
-function receiveRemoval(projectId: string, kind: SyncKind, id: string): boolean {
+// The server no longer has this item, or (`hidden`) it isn't for this person
+// any more: it goes from here, and nothing is sent about it.
+function receiveRemoval(projectId: string, kind: SyncKind, id: string, hidden = false): boolean {
   const proj = projects[projectId];
   const copy = serverCopy(projectId);
   const known = copy.items[kind].get(id);
@@ -199,6 +200,11 @@ function receiveRemoval(projectId: string, kind: SyncKind, id: string): boolean 
   forgetTidying(projectId, kind, id);
   const held = heldDelete(projectId, kind, id);
   if (held) { heldDelete(projectId, kind, id, true); return false; }
+  // Cards the app made here for this job (src/sync/tidy.ts) go with it.
+  if (kind === 'jobs') localList(proj, 'boardCards').slice().forEach(function (c) {
+    if (!c || String(c.jobId) !== id || !copy.localOnly.delete(itemKey('boardCards', c.id))) return;
+    proj.boardCards!.splice(proj.boardCards!.indexOf(c), 1);
+  });
   const list = localList(proj, kind);
   const at = list.findIndex(function (x) { return x && String(x.id) === id; });
   if (at === -1) return false;
@@ -206,7 +212,7 @@ function receiveRemoval(projectId: string, kind: SyncKind, id: string): boolean 
   list.splice(at, 1);
   // Not worth a word for a card: it goes when its job or phase goes.
   if (kind !== 'boardCards' && visibleChanges(projectId, kind, mine, known ? differences(kind, mine, known) : [{ path: ['name'], mine: '', theirs: '' }]).length) {
-    notify(itemName(projectId, kind, mine) + ' was deleted by someone else, so your last change to it was not saved.');
+    notify(itemName(projectId, kind, mine) + (hidden ? ' isn’t shared with you any more' : ' was deleted by someone else') + ', so your last change to it was not saved.');
   }
   return true;
 }
@@ -326,6 +332,10 @@ function settleDelete(projectId: string, op: Record<string, unknown>, items: Ite
   const all = deletes(op).slice();
   if (!isPhase) all.push({ kind: op.mapKey as SyncKind, id: String(op.id), base: null });
   if (!items.some(function (r) { return r.status === 'conflict'; })) {
+    if (items.some(function (r) { return r.reason === 'hidden'; })) {
+      if (proj.deletedIds) all.forEach(function (a) { delete proj.deletedIds![a.id]; });
+      notify('That was not deleted, because it isn’t shared with you any more.');
+    }
     all.forEach(function (a) { copy.items[a.kind].delete(a.id); copy.unanswered.delete(itemKey(a.kind, a.id)); forgetTidying(projectId, a.kind, a.id); });
     return;
   }
@@ -375,13 +385,14 @@ function settleItem(projectId: string, it: SentItem, result: ItemResult | undefi
       copy.items[it.kind].set(it.id, it.content);
       forgetTidying(projectId, it.kind, it.id);
       ownSaveArrived(projectId, it.kind, it.id, result.version || 0);
-      return false;
+      return result.hidden ? receiveRemoval(projectId, it.kind, it.id, true) : false;
     case 'conflict':
     case 'stale':
       return result.item ? receiveItem(projectId, it.kind, result.item) : false;
     case 'deleted':
       return receiveRemoval(projectId, it.kind, it.id);
     case 'refused':
+      if (result.reason === 'hidden' && !result.item) return receiveRemoval(projectId, it.kind, it.id, true);
       return settleRefused(projectId, it, result, mine);
   }
   return false;
@@ -677,7 +688,7 @@ function receiveProject(projectId: string, remote: WireProject): { changed: bool
         if (here !== -1 && proj.deletedIds[id]) { list.splice(here, 1); changed = true; }
         return;
       }
-      if (copy.items[kind].has(id) || proj.deletedIds[id]) { if (receiveRemoval(projectId, kind, id)) changed = true; }
+      if (copy.items[kind].has(id) || proj.deletedIds![id]) { if (receiveRemoval(projectId, kind, id, !proj.deletedIds![id])) changed = true; }
     });
     if (kind !== 'jobs') {
       const rank = function (x: any): number { const p = place.get(String(x.id)); return p === undefined ? Infinity : p; };
@@ -786,7 +797,8 @@ function applyRoomDelta(deltaProjects: Record<string, WireProjectDelta>): void {
     SYNC_KINDS.forEach(function (kind) {
       const gone = new Set<string>(((d.removedIds && d.removedIds[kind]) || []).map(String));
       Object.keys(d.deletedIds || {}).forEach(function (id) { if (serverCopy(projectId).items[kind].has(id)) gone.add(id); });
-      gone.forEach(function (id) { if (receiveRemoval(projectId, kind, id)) changed = true; });
+      const hidden = (d.hidden && d.hidden[kind]) || [];
+      gone.forEach(function (id) { if (receiveRemoval(projectId, kind, id, hidden.indexOf(id) !== -1)) changed = true; });
       const incoming = d[kind];
       if (!incoming || typeof incoming !== 'object') return;
       Object.values(incoming).forEach(function (item) {

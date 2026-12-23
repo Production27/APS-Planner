@@ -474,15 +474,16 @@ function saveCalendarEventFromModal(): void {
       // else) keeps whoever actually made it; never overwritten by a later
       // editor just saving other changes.
       if (!evt.createdBy) evt.createdBy = getStoredUsername();
-      logActivity('updated calendar event "' + evt.title + '"');
+      logActivity('updated calendar event "' + evt.title + '"', evt.id);
     }
   } else {
+    const id = genId();
     calendarEvents.push({
-      id: genId(), title: title, start: form.start, time: form.time, duration: form.duration,
+      id: id, title: title, start: form.start, time: form.time, duration: form.duration,
       repeat: form.repeat, repeatUntil: form.repeatUntil || null, color: form.color, exceptions: {},
       visibility: form.visibility, visibleMembers: form.visibility === 'members' ? collectCalendarEventVisibilityMembers() : [], createdBy: getStoredUsername(),
     });
-    logActivity('added calendar event "' + title + '"');
+    logActivity('added calendar event "' + title + '"', id);
   }
   saveCalendarEvents();
   // Re-renders whichever mode is currently active (month/week/day) — if
@@ -501,7 +502,7 @@ function deleteCalendarEventFromModal(): void {
   if (!hasMinTier('editor')) return;
   if (!editingCalendarEventId) return;
   const evt = calendarEvents.find((e) => e.id === editingCalendarEventId);
-  if (evt) logActivity('deleted calendar event "' + evt.title + '"');
+  if (evt) logActivity('deleted calendar event "' + evt.title + '"', evt.id);
   const eventId = editingCalendarEventId;
   calendarEvents = calendarEvents.filter((e) => e.id !== editingCalendarEventId);
   saveCalendarEvents();
@@ -1579,7 +1580,7 @@ function handleCalBarMouseUp(e: MouseEvent): void {
       const evt = applyEventDrag(calDragState, deltaDays);
       if (evt) {
         saveCalendarEvents();
-        logActivity((dragType === 'move' ? 'rescheduled' : 'resized') + ' calendar event "' + evt.title + '"');
+        logActivity((dragType === 'move' ? 'rescheduled' : 'resized') + ' calendar event "' + evt.title + '"', evt.id);
         showToast('Event updated', 'success');
       }
     }
