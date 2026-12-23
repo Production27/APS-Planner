@@ -50,18 +50,36 @@ the permission model, tools and setup.
 
 ```
 npm install
-npm run build          # bundles src/ into dist/app.bundle.js
+npm run build          # builds dist/ and stages the complete Pages site in _site/
 ```
 
-Then open `index.html` in a browser (or serve the repo root with any
-static file server).
+Open index.html directly for development. Serve _site/ on localhost to exercise
+offline startup. The published HTML embeds the exact main bundle, minifies
+the readable source CSS and carries the same date.commit stamp as version.txt
+in CI. A local build uses the checked-in version.txt. After the first successful
+service worker installation, a complete page is available offline. A slow or
+incomplete update leaves that copy usable. Schedule storage stays in IndexedDB.
+The version banner lets each open tab choose when to reload.
+
+Public Sans (variable) and IBM Plex Mono (500) are Latin WOFF2 files from
+Fontsource with their OFL licences under assets/fonts/. The two 2048px WebP
+backgrounds replace the original JPEGs from f3db2fa. Keep the staging allowlist
+in src/stage.cjs in sync with asset changes.
+
+Full APS Boards show 3D Home on computers. Phones, data savers and touch
+tablets with limited or unknown resources start with the station map.
+The 3D Home checkbox in Settings remembers an override in local storage.
+The optional model script has its own content hash. Recheck all seven views
+after a model refresh with tests/home3d.spec.js and tests/manual/compare.cjs
+(see its header for the original build layout).
 
 ## Tests
 
 ```
 npm run typecheck         # type-check src/
 npm run typecheck:worker  # type-check worker/src/
-npm test                  # Playwright suite against index.html
+npm test -- --workers=3   # Playwright after npm run build
+node --test .github/status/check.test.mjs
 npm run test:worker       # worker unit tests (node:test)
 ```
 
@@ -70,9 +88,9 @@ npm run test:worker       # worker unit tests (node:test)
 Frontend and backend deploy separately.
 
 - **Frontend**: GitHub Actions (`.github/workflows/deploy.yml`) builds
-  and deploys `index.html`, `dist/`, `assets/`, and `version.txt` to
-  GitHub Pages automatically on every push to `main`, after the test job
-  passes.
+  once, runs the browser suite with TEAMSYNC_SITE=_site and publishes that
+  same artifact after tests pass. The status job verifies the embedded script
+  digest and syntax. It requires the existing status-data history to load.
 - **Backend**: the Cloudflare Worker in `worker/` is deployed manually
   with `npx wrangler deploy` from inside `worker/` — a separate step,
   not run by CI.
