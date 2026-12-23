@@ -1464,7 +1464,7 @@ function buildCardEl(card: BoardCard, stalledFloors?: Record<string, number>): H
 
   const attachments = card.attachments || [];
   const folderHref = safeFolderLink(cf.jobFolder);
-  if (folderHref) badges.push('<a class="mini-badge board-card-folder" href="' + escapeHtml(folderHref).replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" draggable="false" title="Open the job folder" onclick="event.stopPropagation()"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px" xmlns="http://www.w3.org/2000/svg"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f5c04a" stroke="#d49a1f" stroke-width="1.2"/></svg></a>');
+  if (folderHref) badges.push('<a class="mini-badge board-card-folder" href="' + escapeHtml(folderHref) + '" target="_blank" rel="noopener noreferrer" draggable="false" title="Open the job folder" onclick="event.stopPropagation()"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px" xmlns="http://www.w3.org/2000/svg"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f5c04a" stroke="#d49a1f" stroke-width="1.2"/></svg></a>');
   if (attachments.length) badges.push('<span class="mini-badge"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M8 12.5V7a4 4 0 018 0v9a2.5 2.5 0 01-5 0V8.5" stroke="#78909c" stroke-width="2" fill="none" stroke-linecap="round"/></svg> ' + attachments.length + '</span>');
 
   el.innerHTML = overrideBadge +
@@ -1951,7 +1951,7 @@ function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: ()
     // a link button sets it, both next to Duplicate (job-folder.ts). The value rides along in this hidden
     // input so saving the job or card keeps it.
     const v = typeof val === 'string' ? val.trim() : '';
-    return '<input type="hidden" data-field="' + def.key + '" value="' + escapeHtml(v).replace(/"/g, '&quot;') + '">';
+    return '<input type="hidden" data-field="' + def.key + '" value="' + escapeHtml(v) + '">';
   }
   return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><input type="text" data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '" value="' + escapeHtml(val as string) + '" placeholder="Add ' + escapeHtml(def.label) + '..."></div>';
 }
@@ -2188,12 +2188,18 @@ function renderManageFieldsBody(): void {
   const selectDefs = CUSTOM_FIELD_DEFS.filter((d) => d.type === 'select');
   const groups = selectDefs.map((def) => buildManageFieldGroup(def.key, def.label));
   container.innerHTML = groups.join('');
+  // The option's text rides in a data attribute rather than inside an inline
+  // onclick, where a quote in it (6" wall) broke the button.
+  container.onclick = function (e) {
+    const btn = (e.target as HTMLElement).closest('.manage-field-remove') as HTMLElement | null;
+    if (btn) removeFieldOption(btn.dataset.fieldKey!, btn.dataset.option!);
+  };
 }
 
 function buildManageFieldGroup(key: string, label: string): string {
   const opts = fieldOptions[key] || [];
   const chips = opts.map((o) => '<span class="manage-field-chip">' + escapeHtml(o) +
-    '<button onclick="removeFieldOption(\'' + key + '\', \'' + o.replace(/'/g, "\\'") + '\')">×</button></span>').join('');
+    '<button type="button" class="manage-field-remove" data-field-key="' + escapeHtml(key) + '" data-option="' + escapeHtml(o) + '" aria-label="Remove ' + escapeHtml(o) + '">×</button></span>').join('');
   return '<div class="manage-field-group">' +
     '<h5>' + escapeHtml(label) + '</h5>' +
     '<div class="manage-field-chips">' + (chips || '<span style="font-size: var(--t-xs);color:var(--text-light);">No options yet</span>') + '</div>' +

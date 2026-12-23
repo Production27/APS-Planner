@@ -103,7 +103,7 @@ function renderList(): void {
   }
   list.innerHTML = rows.slice(0, 60).map((r) => {
     const on = r.f.link === current;
-    return '<button type="button" class="folder-link-row' + (on ? ' is-current' : '') + (r.score && !search.length ? ' is-suggested' : '') + '" data-link="' + escapeHtml(r.f.link).replace(/"/g, '&quot;') + '">' +
+    return '<button type="button" class="folder-link-row' + (on ? ' is-current' : '') + (r.score && !search.length ? ' is-suggested' : '') + '" data-link="' + escapeHtml(r.f.link) + '">' +
       '<span class="folder-link-name">' + escapeHtml(r.f.name) + '</span>' +
       '<span class="folder-link-sub">' + escapeHtml(r.f.customer) + ' · ' + r.f.year + (on ? ' · linked now' : '') + '</span></button>';
   }).join('');
