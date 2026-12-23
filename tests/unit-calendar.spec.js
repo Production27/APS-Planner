@@ -27,19 +27,13 @@ test('getCalendarEventOccurrences: weekly repeat expands within range and stops 
   expect(result).toEqual(['2026-09-01', '2026-09-08', '2026-09-15', '2026-09-22']);
 });
 
-test('getCalendarEventOccurrences: monthly repeat clamps at short months, and stays clamped (reuses addMonths)', async ({ page }) => {
+test('6 monthly repeats return to the 31st after a short month', async ({ page }) => {
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
     const evt = { id: 'e3', title: 'Monthly on the 31st', start: '2026-08-31', repeat: 'monthly', repeatUntil: '2026-10-31', duration: 1 };
     return getCalendarEventOccurrences(evt, null, null).map((o) => toIsoDate(o.start));
   });
-  // Aug 31 -> Sep 30 (clamped, Sep has 30 days) -> Oct 30, NOT Oct 31: each
-  // step's own addMonths() call uses the PREVIOUS (already-clamped) date as
-  // its anchor, so once the series clamps down to the 30th it stays there
-  // for every later month, even one (October) that itself has 31 days —
-  // real, verified behavior of the iterative cursor = addMonths(cursor, 1)
-  // pattern below, not a bug.
-  expect(result).toEqual(['2026-08-31', '2026-09-30', '2026-10-30']);
+  expect(result).toEqual(['2026-08-31', '2026-09-30', '2026-10-31']);
 });
 
 test('getCalendarEventOccurrences: a per-occurrence exception can skip, move, or resize one instance without affecting the series', async ({ page }) => {

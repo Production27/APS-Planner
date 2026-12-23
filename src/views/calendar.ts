@@ -204,14 +204,21 @@ function getCalendarEventOccurrences(evt: CalendarEvent, rangeStart: Date | null
   } else {
     const until = evt.repeatUntil ? new Date(evt.repeatUntil + 'T00:00:00') : defaultRepeatUntil(anchor);
     let cursor = new Date(anchor);
+    // Older tabs keyed exceptions by repeatedly adding one month to the
+    // previous result. Keep those edits readable after a short month.
+    let legacy = anchor;
     let guard = 0;
     while (cursor <= until && guard < 500) {
       const dateStr = toIsoDate(cursor);
-      theoretical.push({ sourceDate: dateStr, start: dateStr, time: evt.time || '', duration: evt.duration || 1 });
+      const oldKey = toIsoDate(legacy);
+      const sourceDate = evt.repeat === 'monthly' && !evt.exceptions?.[dateStr] && evt.exceptions?.[oldKey] ? oldKey : dateStr;
+      theoretical.push({ sourceDate, start: dateStr, time: evt.time || '', duration: evt.duration || 1 });
       if (evt.repeat === 'daily') cursor.setDate(cursor.getDate() + 1);
       else if (evt.repeat === 'weekly') cursor.setDate(cursor.getDate() + 7);
-      else if (evt.repeat === 'monthly') cursor = addMonths(cursor, 1);
-      else break; // unrecognized repeat value — treat as non-repeating
+      else if (evt.repeat === 'monthly') {
+        legacy = addMonths(legacy, 1);
+        cursor = addMonths(anchor, guard + 1);
+      } else break; // unrecognized repeat value — treat as non-repeating
       guard++;
     }
   }
