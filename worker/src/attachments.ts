@@ -18,6 +18,9 @@
 import { jsonResponse } from './http.ts';
 import { resolveIdentityFromToken, resolveCaller } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
+import { requireAdmin } from './users-admin.ts';
+import { recordAudit, clientIp } from './audit.ts';
+import { removeAttachment, openAttachment, listTrash, restoreFromTrash, CLEANUP_STATUS_KEY } from './attachment-files.ts';
 
 // Matches the client's MAX_ATTACHMENT_SIZE (src/views/board.ts).
 export const MAX_ATTACHMENT_SIZE_BYTES = 25 * 1024 * 1024;
@@ -73,7 +76,7 @@ export async function handleAttachmentDownload(request: Request, env: Env, corsH
   const key = url.searchParams.get("key") || "";
   if (!key.startsWith("attachments/")) return new Response("Bad request", { status: 400, headers: corsHeaders });
 
-  const obj = await env.BACKUP_BUCKET.get(key);
+  const obj = await openAttachment(env, key);
   if (!obj) return new Response("Not found", { status: 404, headers: corsHeaders });
 
   const storedType = (obj.httpMetadata && obj.httpMetadata.contentType) || "application/octet-stream";
@@ -102,6 +105,23 @@ export async function handleAttachmentDelete(request: Request, env: Env, corsHea
   const key = body.key || "";
   if (!key.startsWith("attachments/")) return jsonResponse({ error: "Bad key" }, 400, corsHeaders);
 
-  await env.BACKUP_BUCKET.delete(key);
+  // Kept when another card still uses it (a duplicated job shares its files).
+  await removeAttachment(env, key, identity.username);
+  return jsonResponse({ success: true }, 200, corsHeaders);
+}
+
+// POST { token, restore? }, admins only. Lists the files in the trash and the
+// last count of unused ones (attachment-files.ts); with `restore`, one file's
+// key, puts that file back.
+export async function handleAttachmentTrash(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
+  let body: { token?: string; restore?: string };
+  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
+  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
+  if (admin.error) return admin.error;
+  if (body.restore === undefined) {
+    return jsonResponse({ files: await listTrash(env), unused: JSON.parse((await env.USERS_KV.get(CLEANUP_STATUS_KEY)) || 'null') }, 200, corsHeaders);
+  }
+  if (!(await restoreFromTrash(env, String(body.restore)))) return jsonResponse({ error: "Not in the trash" }, 404, corsHeaders);
+  await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Restored an attachment', item: String(body.restore), ip: clientIp(request) });
   return jsonResponse({ success: true }, 200, corsHeaders);
 }

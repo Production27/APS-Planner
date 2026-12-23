@@ -36,7 +36,8 @@ import {
   handleUsersList, handleUsersRoster, handleUsersAdd,
   handleUsersUpdate, handleUsersRemove, handleUsersResetPassword
 } from './users-admin.ts';
-import { handleAttachmentUpload, handleAttachmentDownload, handleAttachmentDelete } from './attachments.ts';
+import { handleAttachmentUpload, handleAttachmentDownload, handleAttachmentDelete, handleAttachmentTrash } from './attachments.ts';
+import { tendTrash, weeklyOrphanCount } from './attachment-files.ts';
 import { handleReportError, handleErrorsList } from './errors.ts';
 import { handleAdminNotices, handleAdminNoticesSeen } from './admin-notices.ts';
 import { handleMaintenanceStatus, handleSetMaintenanceStatus } from './maintenance.ts';
@@ -322,6 +323,9 @@ const router = {
     if (url.pathname === "/attachments/delete" && request.method === "POST") {
       return handleAttachmentDelete(request, env, corsHeaders);
     }
+    if (url.pathname === "/attachments/trash" && request.method === "POST") {
+      return handleAttachmentTrash(request, env, corsHeaders);
+    }
     // Claude connector (mcp/): the sign-in + consent page Claude opens, and
     // Settings > Connected apps.
     if (url.pathname === "/authorize" && (request.method === "GET" || request.method === "POST")) {
@@ -344,6 +348,11 @@ export default {
     // Account changes KV refused earlier go first, so they are in the backup.
     await changeAccount(env, { op: 'flush' });
     const { failed } = await runBackup(env);
+    // Attached files: only after the backups, and never in their way.
+    try {
+      await tendTrash(env);
+      if (!Object.keys(failed).length) await weeklyOrphanCount(env);
+    } catch (e) { console.error('Attachment clean-up failed:', e); }
     if (Object.keys(failed).length) throw new Error('Backup failed: ' + JSON.stringify(failed));
   },
 
