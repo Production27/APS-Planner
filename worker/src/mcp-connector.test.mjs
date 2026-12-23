@@ -578,7 +578,7 @@ test('stale write: a change landing between read and save is retried once on fre
         const s = await room.loadRoomState();
         const other = JSON.parse(JSON.stringify(s.projects.p1.jobs.highland));
         findTaskIn(other, 't-int-deliver').notes = 'edited in the app';
-        other.updatedAt = 2000;
+        other.updatedAt += 1000;
         const res = await room.applyAsUser({ type: 'upsertJob', projectId: 'p1', job: other }, { username: 'pam', displayName: 'Pam Admin', role: 'projectAdmin', assignedProjectId: null });
         assert.equal(res.ok, true);
       }
@@ -752,7 +752,8 @@ test('applyAsUser keeps the app\'s order for the sender: ack after the save, bef
   const { room } = await setup({ sockets: [ws] });
   const s = await room.loadRoomState();
   const j = JSON.parse(JSON.stringify(s.projects.p1.jobs.members));
-  j.name = 'Renamed'; j.updatedAt = 9999;
+  j.name = 'Renamed'; j.updatedAt += 1000;
+  ws.serializeAttachment({ ...ws.deserializeAttachment(), restore: s.restoredAt });
   await room.webSocketMessage(ws, JSON.stringify({ type: 'upsertJob', projectId: 'p1', job: j, msgId: 7 }));
   assert.deepEqual(ws._sent.map((m) => m.type), ['ack', 'delta']);
   assert.equal(ws._sent[0].msgId, 7);
