@@ -14,7 +14,7 @@ import { expiredBackups } from './backup-retention.ts';
 import {
   SHOP_BACKUPS, AUDIT_BACKUPS, ACCOUNT_BACKUPS, LATEST_ACCOUNTS, putJson, getJson,
   backupShop, restoreShop, backupAudit, restoreAudit,
-  backupAccounts, readAccounts, missingAccounts, restoreAccounts
+  backupAccounts, readAccounts, missingAccounts, restoreAccounts, accountsBucket, NotSetUp
 } from './backup-parts.ts';
 import type { RoomState, Project, Job, BoardCard, CalendarEvent } from './types.ts';
 
@@ -128,7 +128,7 @@ export const PART_FOLDER: Record<BackupPart, string> = { projects: PROJECT_BACKU
 const PARTS = Object.keys(PART_FOLDER) as BackupPart[];
 // 'backup-status' in KV: when each part last worked, and what went wrong since.
 export const BACKUP_STATUS_KEY = 'backup-status';
-export type BackupStatus = Partial<Record<BackupPart, { okAt?: number; failedAt?: number; error?: string }>>;
+export type BackupStatus = Partial<Record<BackupPart, { okAt?: number; failedAt?: number; error?: string; toldAt?: number }>>;
 // The job runs every 6 hours; two runs missed in a row is overdue.
 export const BACKUP_OVERDUE_MS = 13 * 60 * 60 * 1000;
 
@@ -144,8 +144,37 @@ export async function readBackupStatus(env: Env): Promise<BackupStatus> {
   try { return JSON.parse((await env.USERS_KV.get(BACKUP_STATUS_KEY)) || '{}') || {}; } catch (e) { return {}; }
 }
 
+// ---- Clearing old copies (backup-retention.ts) ----
+// 'backup-retention' in KV: when these rules first ran, and which folders have
+// had their first clear-out written in the audit log.
+export const RETENTION_KEY = 'backup-retention';
+interface Retention { since: number; listed: string[] }
+
+const bucketOf = (env: Env, part: BackupPart) => (part === 'accounts' ? accountsBucket(env) : env.BACKUP_BUCKET);
+
+async function clearOld(env: Env, part: BackupPart, now: number): Promise<void> {
+  const bucket = bucketOf(env, part), raw = await env.USERS_KV.get(RETENTION_KEY);
+  if (!bucket) return;
+  const saved: Retention = raw ? JSON.parse(raw) : { since: now, listed: [] };
+  if (!raw) await env.USERS_KV.put(RETENTION_KEY, JSON.stringify(saved));
+  const drop = expiredBackups((await listAll(bucket, PART_FOLDER[part])).map((o) => o.key), now, saved.since);
+  if (!drop.length) return;
+  if (saved.listed.indexOf(part) === -1) {
+    // The first time, only say what will go. It goes on the next run.
+    const entries = [];
+    for (let i = 0; i < drop.length; i += 50) entries.push({ at: now, user: 'TeamSync', action: 'Old backups to be cleared on the next run', item: PART_FOLDER[part], details: drop.slice(i, i + 50).map((k) => k.slice(PART_FOLDER[part].length)).join(', ') });
+    const res = await getRoomStub(env).fetch('https://internal/internal/audit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries }) });
+    if (!res.ok) throw new Error('Could not write the list to the audit log: ' + res.status);
+    saved.listed.push(part);
+    await env.USERS_KV.put(RETENTION_KEY, JSON.stringify(saved));
+    return;
+  }
+  for (let i = 0; i < drop.length; i += 1000) await bucket.delete(drop.slice(i, i + 1000));
+}
+
 // Every part, each on its own: one that fails is recorded and told to the
-// admins, and the rest still run. Returns the project copy's key.
+// admins, and the rest still run. Returns the project copy's key. A part that
+// was never set up isn't in `failed`; the admins are told once a week.
 export async function runBackup(env: Env, manual = false): Promise<{ key: string | null; failed: Partial<Record<BackupPart, string>> }> {
   const stamp = new Date().toISOString() + '.json', prefix = manual ? 'manual-' : '';
   const run: Record<BackupPart, () => Promise<string>> = {
@@ -165,14 +194,18 @@ export async function runBackup(env: Env, manual = false): Promise<{ key: string
       console.log('Backup complete:', saved);
     } catch (err) {
       console.error('Backup failed (' + part + '):', err);
-      failed[part] = err instanceof Error ? err.message : String(err);
-      status[part] = Object.assign({}, status[part], { failedAt: Date.now(), error: failed[part] });
+      const error = err instanceof Error ? err.message : String(err), told = (status[part] && status[part]!.toldAt) || 0;
+      status[part] = Object.assign({}, status[part], { failedAt: Date.now(), error });
+      if (!(err instanceof NotSetUp)) failed[part] = error;
+      else if (Date.now() - told > 7 * 24 * 60 * 60 * 1000) {
+        status[part]!.toldAt = Date.now();
+        await recordAudit(env, { user: 'TeamSync', action: 'Backup failed', item: part, details: error });
+      }
+      continue;
     }
     // An old copy only goes once a new one is safely in.
-    if (failed[part] || part === 'audit') continue;
     try {
-      const drop = expiredBackups((await listAll(env.BACKUP_BUCKET, PART_FOLDER[part])).map((o) => o.key), Date.now());
-      for (let i = 0; i < drop.length; i += 1000) await env.BACKUP_BUCKET.delete(drop.slice(i, i + 1000));
+      await clearOld(env, part, Date.now());
     } catch (pruneErr) {
       console.error('Backup succeeded but clearing old copies failed:', pruneErr);
     }
@@ -230,7 +263,7 @@ export const handleTriggerBackup = signedIn('admin', async ({ request, env, cors
 // every part, when the last good copy was made and whether it is overdue.
 export const handleListBackups = signedIn('admin', async ({ env, cors: corsHeaders, body }: Call<{ token?: string; part?: string }>) => {
   const part = PARTS.find((p) => p === body.part) || 'projects';
-  const objects = await listAll(env.BACKUP_BUCKET, PART_FOLDER[part]);
+  const bucket = bucketOf(env, part), objects = bucket ? await listAll(bucket, PART_FOLDER[part]) : [];
   const backups = objects
     .filter((o) => o.key !== LATEST_ACCOUNTS)
     .sort((a, b) => new Date(b.uploaded).getTime() - new Date(a.uploaded).getTime())
@@ -260,8 +293,8 @@ export const handleListBackups = signedIn('admin', async ({ env, cors: corsHeade
 export const handleDownloadBackup = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; key?: string }>) => {
   const key = body.key;
   if (!key) return jsonResponse({ error: "Missing key" }, 400, corsHeaders);
-  // The bucket also holds attachments, the saws' files and the accounts
-  // backups (password hashes): only the plain backups can be downloaded.
+  // The bucket also holds attachments and the saws' files, and the accounts
+  // backups have password hashes: only the plain backups can be downloaded.
   const part = partOf(String(key));
   if (!part) return jsonResponse({ error: "Not found" }, 404, corsHeaders);
   if (part === 'accounts') return jsonResponse({ error: "Accounts backups can't be downloaded" }, 403, corsHeaders);
@@ -305,7 +338,8 @@ export const handleRestoreBackup = signedIn('admin', async ({ request, env, cors
       const names = (body.accounts as unknown[]).filter((n): n is string => typeof n === 'string');
       const back = await restoreAccounts(env, await readAccounts(env, key), names, me);
       result = { ...back };
-      details = 'accounts: ' + (back.accounts.join(', ') || 'none') + '; settings: ' + (back.settings.join(', ') || 'none');
+      details = 'accounts: ' + (back.accounts.join(', ') || 'none') + '; settings: ' + (back.settings.join(', ') || 'none') +
+        (back.withoutEmail.length ? '; without their email, which another account has now: ' + back.withoutEmail.join(', ') : '');
     }
     await recordAudit(env, { user: me, role: 'admin', action: 'Restored from backup', item: key, ip: clientIp(request), details });
     return jsonResponse({ success: true, ...result }, 200, corsHeaders);

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import worker from './index.ts';
 import { ApsRoom } from './room-do.ts';
 import { blankProject } from './room-state.ts';
-import { runBackup, runRestore, handleListBackups, handleDownloadBackup, handleRestoreBackup, handleTriggerBackup, BACKUP_STATUS_KEY } from './backup.ts';
+import { runBackup, runRestore, handleListBackups, handleDownloadBackup, handleRestoreBackup, handleTriggerBackup, BACKUP_STATUS_KEY, RETENTION_KEY } from './backup.ts';
 import { expiredBackups } from './backup-retention.ts';
 import { signRoomToken } from './room-token.ts';
 import { auditKey } from './audit.ts';
@@ -32,7 +32,7 @@ function setup({ users = [person('ann', 'admin'), person('bob', 'editor')], page
   const kv = new Map(users.map((u) => ['user:' + u.username, JSON.stringify(u)]));
   const env = {
     ROOM_TOKEN_SECRET: 'test-secret',
-    BACKUP_BUCKET: makeFakeR2({}, { page }),
+    BACKUP_BUCKET: makeFakeR2({}, { page }), ACCOUNTS_BUCKET: makeFakeR2({}, { page }),
     USERS_KV: {
       async get(k) { return kv.has(k) ? kv.get(k) : null; }, async put(k, v) { kv.set(k, String(v)); }, async delete(k) { kv.delete(k); },
       async list({ prefix = '', cursor } = {}) { // two at a time
@@ -45,10 +45,10 @@ function setup({ users = [person('ann', 'admin'), person('bob', 'editor')], page
   let room = new ApsRoom(state, env);
   env.APS_ROOM = { idFromName: () => 'id', get: () => ({ fetch: (u, i) => room.fetch(new Request(u, i)) }) };
   return {
-    env, kv, state, r2: env.BACKUP_BUCKET, get room() { return room; },
+    env, kv, state, r2: env.BACKUP_BUCKET, accounts: env.ACCOUNTS_BUCKET, get room() { return room; },
     restartRoom() { room = new ApsRoom(state, env); },
-    keys: (prefix) => [...env.BACKUP_BUCKET.store.keys()].filter((k) => k.startsWith(prefix)).sort(),
-    json: (key) => JSON.parse(env.BACKUP_BUCKET.store.get(key).body),
+    keys: (prefix) => [...env.BACKUP_BUCKET.store.keys(), ...(env.ACCOUNTS_BUCKET ? env.ACCOUNTS_BUCKET.store.keys() : [])].filter((k) => k.startsWith(prefix)).sort(),
+    json: (key) => JSON.parse((key.startsWith('backups-accounts/') ? env.ACCOUNTS_BUCKET : env.BACKUP_BUCKET).store.get(key).body),
   };
 }
 async function putRoom(t, projects) {
@@ -158,11 +158,11 @@ test('accounts file: accounts and sign-in settings, no tokens or sign-in state',
 test('an accounts copy without an admin is refused, keeping the last good one', async () => {
   const t = setup();
   await runBackup(t.env);
-  const good = t.r2.store.get('backups-accounts/latest.json').body;
+  const good = t.accounts.store.get('backups-accounts/latest.json').body;
   t.kv.clear();
   const { failed } = await runBackup(t.env);
   assert.match(failed.accounts, /No admin account/);
-  assert.equal(t.r2.store.get('backups-accounts/latest.json').body, good);
+  assert.equal(t.accounts.store.get('backups-accounts/latest.json').body, good);
 });
 
 test('accounts restore: lists what is missing, brings back only the ones named, never touches the others', async () => {
@@ -216,14 +216,83 @@ test('one part failing: the others are still saved, admins are told, and the lis
   assert.equal((await (await call(t, handleListBackups, {})).json()).status.projects.overdue, true);
 });
 
-test('the list and the clear-out read past the first page of names', async () => {
-  const t = setup({ page: 3 });
-  const now = Date.now();
-  for (let i = 0; i < 40; i++) t.r2.set('backups/teamsync-' + new Date(now - i * 6 * 3600e3).toISOString() + '.json', '{}');
+const HOUR = 3600e3, DAYS = 24 * HOUR;
+const named = (kind, at) => 'backups/' + kind + '-' + new Date(at).toISOString() + '.json';
+
+test('clearing out: past the first page of names, told in the audit log first, done on the run after', async () => {
+  const t = setup({ page: 7 });
+  t.kv.set(RETENTION_KEY, JSON.stringify({ since: 0, listed: [] })); // these rules have been running all along
+  const now = Date.now(), all = [];
+  for (let i = 0; i < 300; i++) all.push(named('teamsync', now - i * 6 * HOUR)); // 75 days, four a day
+  all.forEach((k) => t.r2.set(k, '{}'));
+  const odd = ['backups/teamsync-1.json', 'backups/teamsync-2020-01-01.json', 'backups/copy-' + new Date(now - 70 * DAYS).toISOString() + '.json', 'backups/' + new Date(now - 70 * DAYS).toISOString() + '.json', named('teamsync', now - 70 * DAYS).replace('.json', '.json.bak'), 'backups/x/teamsync-2020-01-01T00:00:00.000Z.json', 'backups/teamsync-2020-02-30T00:00:00.000Z.json'];
+  odd.forEach((k) => t.r2.set(k, '{}'));
   await runBackup(t.env);
+  assert.equal(all.filter((k) => t.r2.store.has(k)).length, 300, 'the first time, nothing goes');
+  const said = [...t.state._store].filter(([k, v]) => k.startsWith('audit|') && v.action === 'Old backups to be cleared on the next run').map(([, v]) => v.details).join(', ').split(', ');
+  await runBackup(t.env);
+  const gone = all.filter((k) => !t.r2.store.has(k));
+  assert.ok(gone.length > 180 && gone.length < 240, String(gone.length));
+  assert.deepEqual(gone.map((k) => k.slice(8)).sort(), said.sort(), 'exactly what was announced');
+  odd.forEach((k) => assert.ok(t.r2.store.has(k), k + ' is not a name of ours'));
   const list = await (await call(t, handleListBackups, {})).json();
   assert.equal(list.backups.length, t.keys('backups/').length);
-  assert.ok(list.backups.length >= 30 && list.backups.length < 41);
+});
+
+test('copies from before these rules stay until they are 60 days old', async () => {
+  const t = setup();
+  const start = Date.now(), old = [];
+  for (let i = 1; i <= 30; i++) old.push(named('teamsync', start - i * 6 * HOUR)); // what the old rule leaves: the newest 30
+  for (let i = 0; i < 5; i++) old.push(named('pre-restore-safety', start - 20 * DAYS - i * 60e3));
+  old.forEach((k) => t.r2.set(k, '{}'));
+  const realNow = Date.now;
+  try {
+    for (const day of [0, 0.25, 10, 10.25, 38, 38.25]) {
+      Date.now = () => start + day * DAYS;
+      await runBackup(t.env);
+      assert.equal(old.filter((k) => t.r2.store.has(k)).length, 35, 'day ' + day);
+    }
+    for (const day of [70, 70.25]) { Date.now = () => start + day * DAYS; await runBackup(t.env); }
+    assert.ok(old.filter((k) => t.r2.store.has(k)).length <= 4, 'one a month from then on');
+  } finally { Date.now = realNow; }
+});
+
+test('without the accounts bucket: the rest is backed up as usual, admins are told once, nothing lands in the main bucket', async () => {
+  const t = setup();
+  delete t.env.ACCOUNTS_BUCKET;
+  await worker.scheduled({}, t.env, {});
+  await worker.scheduled({}, t.env, {});
+  assert.equal(t.keys('backups/').length, 2);
+  assert.equal([...t.r2.store.keys()].filter((k) => k.includes('accounts')).length, 0);
+  assert.equal(actions(t).filter((a) => a === 'Backup failed').length, 1);
+  assert.match(t.kv.get('admin_notices'), /aps-planner-accounts/);
+  assert.equal((await call(t, handleTriggerBackup, {})).status, 200);
+  const list = await (await call(t, handleListBackups, { part: 'accounts' })).json();
+  assert.deepEqual(list.backups, []);
+  assert.match(list.status.accounts.error, /not set up/);
+  assert.equal((await call(t, handleRestoreBackup, { key: 'backups-accounts/latest.json' })).status, 500);
+});
+
+test('the accounts file is in its own bucket only, out of reach of the version before this one', async () => {
+  const t = setup();
+  await runBackup(t.env);
+  assert.deepEqual([...t.r2.store.keys()].filter((k) => /hash-ann/.test(t.r2.store.get(k).body)), []);
+  assert.equal([...t.accounts.store.keys()].length, 2);
+});
+
+test('an account comes back without its address when another account has it now, confirmed or not', async () => {
+  for (const emailConfirmed of [true, false]) {
+    const t = setup({ users: [person('ann', 'admin'), person('bob', 'editor'), person('cat', 'editor', { email: 'shop@x.co', emailConfirmed: true })] });
+    await runBackup(t.env);
+    await t.room.accounts.run({ op: 'remove', username: 'cat' });
+    await t.room.accounts.run({ op: 'change', username: 'bob', email: { address: 'shop@x.co', confirmed: emailConfirmed } });
+    const out = await (await call(t, handleRestoreBackup, { key: 'backups-accounts/latest.json', accounts: ['cat'], confirm: 'RESTORE' })).json();
+    assert.deepEqual([out.accounts, out.withoutEmail], [['cat'], ['cat']]);
+    const bob = (await t.room.accounts.current('bob')).user, cat = (await t.room.accounts.current('cat')).user;
+    assert.deepEqual([bob.email, bob.emailConfirmed, cat.email], ['shop@x.co', emailConfirmed, undefined]);
+    assert.equal(t.kv.get('email:shop@x.co'), 'bob');
+    assert.ok([...t.state._store.values()].some((v) => v && /without their email/.test(v.details || '')), 'and the audit log says so');
+  }
 });
 
 test('what is kept: all for 7 days, one a day to 60, one a month after; manual copies never push scheduled ones out', () => {

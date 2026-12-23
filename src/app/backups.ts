@@ -171,8 +171,11 @@ export async function restoreBackupFile(key: string, dateLabel: string): Promise
   const statusEl = document.getElementById('backupsListStatus')!;
   statusEl.textContent = 'Restoring… please wait';
   try {
-    await postUsersEndpoint('restore-backup', Object.assign({ key: key, confirm: 'RESTORE' }, extra));
+    const done = await postUsersEndpoint('restore-backup', Object.assign({ key: key, confirm: 'RESTORE' }, extra));
     logActivity('restored from backup');
+    if (done && done.withoutEmail && done.withoutEmail.length) {
+      window.alert('Brought back without their email address, because another account uses it now: ' + done.withoutEmail.join(', ') + '. You can set a new one in Manage Users.');
+    }
     showToast('Restore complete — reloading…', 'success');
     setTimeout(() => window.location.reload(), 1500);
   } catch (err: any) {

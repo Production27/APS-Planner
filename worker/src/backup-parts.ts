@@ -3,16 +3,20 @@
 // own folder of the backup bucket, so one failing never stops the others:
 //   backups-shop/      panels built, morning reports, saw cut counts, the hub job record
 //   backups-audit/     the audit trail, one file per day (the trail itself keeps a year)
-//   backups-accounts/  accounts and sign-in settings
+//   backups-accounts/  accounts and sign-in settings, in a bucket of their own
 // The accounts file holds password hashes, so nothing in the app ever sends it
 // out: the backups window lists it and can restore from it, never download it.
+// It has its own bucket (ACCOUNTS_BUCKET, aps-planner-accounts) because the
+// version of this Worker before it hands out any file of the main one to an
+// admin, and that version can come back in a rollback.
 // If every account is lost, nobody can sign in to press Restore: see
 // docs/recover-accounts.md and worker/scripts/recover-accounts.mjs.
 import { getRoomStub } from './room-stub.ts';
 import { listAll } from './r2.ts';
+import { backupName } from './backup-retention.ts';
 import { changeAccount, currentUsers } from './accounts.ts';
 import { normalizeUsername } from './users.ts';
-import { auditKey, AUDIT_RETENTION_DAYS } from './audit.ts';
+import { auditKey } from './audit.ts';
 import type { Row, RowsPage, RowsRequest } from './backup-rows.ts';
 import type { UserRecord } from './types.ts';
 
@@ -20,14 +24,25 @@ export const SHOP_BACKUPS = 'backups-shop/';
 export const AUDIT_BACKUPS = 'backups-audit/';
 export const ACCOUNT_BACKUPS = 'backups-accounts/';
 export const LATEST_ACCOUNTS = ACCOUNT_BACKUPS + 'latest.json';
-const DAY = 24 * 60 * 60 * 1000;
+
+// Not a failure of the backup: the bucket was never made or isn't bound.
+export class NotSetUp extends Error {}
+export function accountsBucket(env: Env): R2Bucket | null {
+  return (env as unknown as { ACCOUNTS_BUCKET?: R2Bucket }).ACCOUNTS_BUCKET || null;
+}
+function bucketFor(env: Env, key: string): R2Bucket {
+  if (!key.startsWith(ACCOUNT_BACKUPS)) return env.BACKUP_BUCKET;
+  const bucket = accountsBucket(env);
+  if (!bucket) throw new NotSetUp('Accounts are not being backed up: the storage for them (aps-planner-accounts) is not set up');
+  return bucket;
+}
 
 export async function putJson(env: Env, key: string, data: unknown): Promise<string> {
-  await env.BACKUP_BUCKET.put(key, JSON.stringify(data), { httpMetadata: { contentType: 'application/json' } });
+  await bucketFor(env, key).put(key, JSON.stringify(data), { httpMetadata: { contentType: 'application/json' } });
   return key;
 }
 export async function getJson(env: Env, key: string): Promise<any> {
-  const obj = await env.BACKUP_BUCKET.get(key);
+  const obj = await bucketFor(env, key).get(key);
   if (!obj) throw new Error('Backup not found: ' + key);
   return JSON.parse(await obj.text());
 }
@@ -65,8 +80,8 @@ export async function restoreShop(env: Env, key: string): Promise<{ rows: number
 // ---- Audit trail ----
 // Each run adds what is new: it carries on from the newest day already saved
 // (written again, since it was probably saved half-way through that day).
-export async function backupAudit(env: Env, now = Date.now()): Promise<string> {
-  const have = (await listAll(env.BACKUP_BUCKET, AUDIT_BACKUPS)).map((o) => o.key).sort();
+export async function backupAudit(env: Env): Promise<string> {
+  const have = (await listAll(env.BACKUP_BUCKET, AUDIT_BACKUPS)).map((o) => o.key).filter((k) => backupName(k)).sort();
   const last = have.length ? Date.parse(have[have.length - 1].slice(AUDIT_BACKUPS.length, -'.json'.length)) : 0;
   const start = auditKey(Number.isFinite(last) ? last : 0, '');
   const dayOf = (k: string) => new Date(Number(k.split('|')[1])).toISOString().slice(0, 10);
@@ -82,9 +97,6 @@ export async function backupAudit(env: Env, now = Date.now()): Promise<string> {
     after = page.cursor || undefined;
   } while (after);
   await save();
-  const cutoff = AUDIT_BACKUPS + new Date(now - (AUDIT_RETENTION_DAYS + 35) * DAY).toISOString().slice(0, 10);
-  const old = have.filter((k) => k < cutoff).slice(0, 1000);
-  if (old.length) await env.BACKUP_BUCKET.delete(old);
   return AUDIT_BACKUPS + (day || 'nothing new');
 }
 // Puts back missing entries; never changes or removes one that is there.
@@ -100,9 +112,10 @@ const KEEP = /^(sso-settings|security-policy|admin_notices|admin_notices_seen:.+
 // Sign-in state and tokens (all short-lived or made again), counters, the
 // email index (rebuilt from the accounts), and switches that must not come back
 // by themselves.
-const SKIP = /^(user:|email:|sso-email:|calfeed:|authfail|sso-state:|sso-code:|mcp-authreq:|mcp-used:|assistant-day\||client_errors$|maintenance_mode$|data-deletion-scheduled$|backup-status$|attachment-cleanup$|saw-files-notice$)/;
+const SKIP = /^(user:|email:|sso-email:|calfeed:|authfail|sso-state:|sso-code:|mcp-authreq:|mcp-used:|assistant-day\||client_errors$|maintenance_mode$|data-deletion-scheduled$|backup-status$|backup-retention$|attachment-cleanup$|saw-files-notice$)/;
 
 export async function backupAccounts(env: Env, name: string): Promise<string> {
+  bucketFor(env, ACCOUNT_BACKUPS);
   const users = await currentUsers(env);
   if (!users) throw new Error('Could not read the accounts');
   // An accounts list nobody could sign in with is a loss, not a backup.
@@ -142,17 +155,22 @@ export async function missingAccounts(env: Env, file: AccountsFile): Promise<str
 // Brings back accounts that are gone, and only the ones named: someone removed
 // on purpose must not come back unasked. An account that exists is never
 // touched, so a restore can't undo a demotion or a password reset. Whoever
-// comes back has to sign in again.
-export async function restoreAccounts(env: Env, file: AccountsFile, names: string[], actor: string): Promise<{ accounts: string[]; settings: string[] }> {
+// comes back has to sign in again. An address another account has by now stays
+// with that account: the person comes back without it, and is named in
+// `withoutEmail`.
+export async function restoreAccounts(env: Env, file: AccountsFile, names: string[], actor: string): Promise<{ accounts: string[]; settings: string[]; withoutEmail: string[] }> {
   const wanted = new Set(names.map(normalizeUsername));
-  const accounts: string[] = [], settings: string[] = [];
+  const accounts: string[] = [], settings: string[] = [], withoutEmail: string[] = [];
   for (const saved of file.users) {
     if (!wanted.has(saved.username)) continue;
     const { email, emailConfirmed, googleEmail, ...rest } = forBackup(saved);
     const record = Object.assign(rest, { tokensValidAfter: Date.now() }) as UserRecord;
     const address = email || googleEmail;
-    let r = await changeAccount(env, { op: 'create', actor, record, email: address ? { address, confirmed: emailConfirmed !== false } : undefined });
-    if (r.problem === 'email') r = await changeAccount(env, { op: 'create', actor, record }); // someone else has the address now
+    let r = await changeAccount(env, { op: 'create', actor, record, email: address ? { address, confirmed: emailConfirmed !== false, onlyIfFree: true } : undefined });
+    if (r.problem === 'email') {
+      r = await changeAccount(env, { op: 'create', actor, record });
+      if (r.ok) withoutEmail.push(saved.username);
+    }
     if (r.ok) accounts.push(saved.username);
     else if (r.problem !== 'taken') throw new Error('@' + saved.username + ': ' + (r.error || r.problem));
   }
@@ -163,5 +181,5 @@ export async function restoreAccounts(env: Env, file: AccountsFile, names: strin
     await env.USERS_KV.put(k, v);
     settings.push(k);
   }
-  return { accounts, settings };
+  return { accounts, settings, withoutEmail };
 }
