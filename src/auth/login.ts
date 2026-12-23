@@ -11,6 +11,7 @@ import { getStoredUsername, getStoredSessionToken, setStoredSessionToken, isSess
 import { applyIdentityFromTokenPayload } from './permissions';
 import { renderQrInto, renderRecoveryCodesInto, formatSecret } from './two-step-render';
 import { showToast } from '../utils/ui';
+import { loadedAfterWipe } from '../app/local-store';
 
 let loginFormSubmit: (() => void) | null = null;
 
@@ -439,5 +440,6 @@ export async function buildRoomWsUrl(): Promise<string> {
   // An older server ignores this and keeps sending snapshots, which are
   // still handled, so client and worker can be deployed in either order.
   httpUrl.searchParams.set('proto', '2');
+  if (loadedAfterWipe) httpUrl.searchParams.set('wiped', String(loadedAfterWipe));
   return httpUrl.toString();
 }

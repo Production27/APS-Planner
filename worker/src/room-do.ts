@@ -70,6 +70,8 @@ interface RoomAttachment extends Attachment {
   // Set for writes that arrive through an integration rather than the app
   // ("Claude" for the connector, see worker/src/mcp/); added to each audit row.
   via?: string;
+  // The "delete all company data" this app started clean after (see wipedAt below).
+  wiped?: number;
 }
 
 export interface ApplyAsUserResult {
@@ -84,11 +86,11 @@ export interface ApplyAsUserResult {
 
 // Snapshots say which sync version this server speaks, and leave out what
 // is only the server's own bookkeeping.
-function snapshotPayload(state: RoomState, attachment: Attachment | null): string {
+function snapshotPayload(state: RoomState, attachment: Attachment | null, wipedAt: number): string {
   const scoped = filterRoomStateForAttachment(state, attachment);
   const projects: RoomState['projects'] = {};
   Object.keys(scoped.projects).forEach((pid) => { projects[pid] = Object.assign({}, scoped.projects[pid], { recentMsgIds: undefined }); });
-  return JSON.stringify({ type: 'snapshot', sync: SYNC_VERSION, restore: state.restoredAt || 0, projects });
+  return JSON.stringify({ type: 'snapshot', sync: SYNC_VERSION, restore: state.restoredAt || 0, wiped: wipedAt || undefined, projects });
 }
 function deltaPayload(delta: RoomDelta, attachment: Attachment | null): string | null {
   const scoped = filterRoomDeltaForAttachment(delta, attachment);
@@ -151,6 +153,8 @@ export function slimForConnector(state: RoomState): RoomState {
 
 // Durable Object storage accepts at most 128 keys per put/delete call.
 const STORAGE_BATCH = 128;
+const CLOSED_KEY = 'closed-for-deletion';
+const WIPED_KEY = 'wiped-at';
 const AUDIT_PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
 const AUDIT_LIST_MAX = 5000;
 
@@ -166,7 +170,9 @@ export class ApsRoom {
     this.state = state;
     this.env = env;
     this.roomState = null;
-    this.accounts = new AccountStore(state.storage as unknown as KvStorage, env.USERS_KV);
+    this.accounts = new AccountStore(state.storage as unknown as KvStorage, env.USERS_KV, (ms) => {
+      if (this.state.storage.setAlarm) this.state.storage.setAlarm(Date.now() + ms).catch((e) => console.error('Account retry not set:', e));
+    });
 
     if (typeof WebSocketRequestResponsePair !== 'undefined' && this.state.setWebSocketAutoResponse) {
       this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -273,6 +279,60 @@ export class ApsRoom {
     return { entries: Array.from(rows.values()), cursor: keys.length === n ? keys[keys.length - 1] : null };
   }
 
+  // Closed while all company data is deleted (closing.ts, compliance.ts):
+  // only the wipe itself is answered. Kept in storage, so it outlives a restart.
+  private closed: boolean | null = null;
+  private async isClosed(): Promise<boolean> {
+    if (this.closed === null) {
+      this.wipedAt = (await this.state.storage.get<number>(WIPED_KEY)) || 0;
+      this.closed = !!(await this.state.storage.get(CLOSED_KEY));
+    }
+    return this.closed;
+  }
+
+  // When all company data was last deleted (0 = never). A browser that was open
+  // or offline then still holds the old jobs, and an app that finds an empty
+  // room fills it with what it has. So from then on a change is only taken
+  // from an app that says it started clean since: it sends this number back
+  // when it connects, and gets it with every snapshot (SnapshotMessage.wiped).
+  // Read with the lock above, before anything else is answered.
+  private wipedAt = 0;
+
+  // One step at a time, called by runDueDeletion(): close; empty (no step
+  // named) as often as needed; left = how many rows there are; open again,
+  // with the one audit entry that says what happened.
+  private async wipe(step: string | null, request: Request): Promise<Response> {
+    const storage = this.state.storage;
+    const answer = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
+    const wasClosed = await this.isClosed();
+    if (step === 'left') return answer({ left: Array.from((await storage.list({ limit: 2 })).keys()).filter((k) => k !== CLOSED_KEY).length });
+    if (step === 'open') {
+      const entry = await request.json().catch(() => null) as AuditEntry | null;
+      if (entry) {
+        await this.appendAudit([entry]);
+        await storage.put(WIPED_KEY, entry.at);
+        this.wipedAt = entry.at;
+      }
+      await storage.delete(CLOSED_KEY);
+      this.closed = false;
+      return answer({ success: true });
+    }
+    if (step === 'close') { this.closed = true; await storage.put(CLOSED_KEY, true); }
+    for (const ws of this.state.getWebSockets()) { try { ws.close(4002, 'Company data deleted'); } catch (e) {} }
+    if (step === 'close') return answer({ success: true });
+    if (storage.deleteAlarm) await storage.deleteAlarm();
+    await storage.deleteAll();
+    if (wasClosed) await storage.put(CLOSED_KEY, true);
+    this.roomState = null;
+    this.legacyLayout = false;
+    return answer({ success: true });
+  }
+
+  // The only use of the alarm: account changes KV didn't take (accounts.ts).
+  async alarm(): Promise<void> {
+    if (!(await this.isClosed())) await this.accounts.run({ op: 'flush' });
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -280,12 +340,9 @@ export class ApsRoom {
     // deletion's date has passed: removes all project data and the audit
     // trail, and disconnects everyone.
     if (url.pathname === '/internal/wipe' && request.method === 'POST') {
-      for (const ws of this.state.getWebSockets()) { try { ws.close(4002, 'Company data deleted'); } catch (e) {} }
-      await this.state.storage.deleteAll();
-      this.roomState = null;
-      this.legacyLayout = false;
-      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
+      return this.wipe(url.searchParams.get('step'), request);
     }
+    if (await this.isClosed()) return new Response('Closed: all company data is being deleted', { status: 503 });
 
     if (url.pathname === '/internal/ping') {
       return new Response('ok');
@@ -541,7 +598,8 @@ export class ApsRoom {
       view: null,
       projectId: null,
       proto: url.searchParams.get('proto') === '2' ? 2 : 1,
-      ip: request.headers.get('CF-Connecting-IP') || ''
+      ip: request.headers.get('CF-Connecting-IP') || '',
+      wiped: Number(url.searchParams.get('wiped')) || 0
     };
     await this.welcome(server, attachment);
 
@@ -552,7 +610,7 @@ export class ApsRoom {
   async welcome(server: WebSocket, attachment: RoomAttachment): Promise<void> {
     server.serializeAttachment(attachment);
     const roomState = await this.loadRoomState();
-    server.send(snapshotPayload(roomState, attachment));
+    server.send(snapshotPayload(roomState, attachment, this.wipedAt));
     this.broadcastPresence({ to: server });
   }
 
@@ -624,6 +682,7 @@ export class ApsRoom {
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     // The mailbox listener (claude-mail.ts) only listens.
     if (((ws.deserializeAttachment() || {}) as RoomAttachment).mail) return;
+    if (await this.isClosed()) { ws.close(4002, 'Company data deleted'); return; }
     let msg: RoomMessage;
     try {
       const text = typeof message === 'string' ? message : new TextDecoder().decode(message);
@@ -646,6 +705,10 @@ export class ApsRoom {
     // matching attachment (shouldn't happen post-upgrade, but don't trust it
     // blindly) is treated as unauthorized.
     const attachment = ws.deserializeAttachment() as RoomAttachment | null;
+    if (this.wipedAt && (!attachment || attachment.wiped !== this.wipedAt)) {
+      ws.send(JSON.stringify({ type: 'error', msgId: msg && msg.msgId, message: 'All company data was deleted since this page was opened. Reload the page.' }));
+      return;
+    }
     const result = await this.applyAsUser(msg, attachment, (ack) => ws.send(JSON.stringify(ack)));
     if (result.error) {
       ws.send(JSON.stringify({ type: 'error', msgId: msg && msg.msgId, message: result.error, retry: result.retry }));
@@ -655,7 +718,7 @@ export class ApsRoom {
       // something newer — send fresh data immediately rather than leaving
       // their local view wrong until the next unrelated broadcast.
       ws.send(JSON.stringify(Object.assign({ type: 'rejected', msgId: msg.msgId }, result.rejected)));
-      ws.send(snapshotPayload(this.roomState as RoomState, attachment));
+      ws.send(snapshotPayload(this.roomState as RoomState, attachment, this.wipedAt));
     }
   }
 
@@ -823,7 +886,7 @@ export class ApsRoom {
       const key = scopeKey(attachment);
       let payload = cache.get(key);
       if (payload === undefined) {
-        payload = snapshotPayload(this.roomState as RoomState, attachment);
+        payload = snapshotPayload(this.roomState as RoomState, attachment, this.wipedAt);
         cache.set(key, payload);
       }
       try { ws.send(payload); } catch (e) { /* dead socket, webSocketClose() cleans up */ }
@@ -852,7 +915,7 @@ export class ApsRoom {
       } else {
         payload = snapshotCache.get(key);
         if (payload === undefined) {
-          payload = snapshotPayload(next, attachment);
+          payload = snapshotPayload(next, attachment, this.wipedAt);
           snapshotCache.set(key, payload);
         }
       }

@@ -138,7 +138,28 @@ test('Manage Users: the account email is shown, edited and saved', async ({ page
   await page.fill('#userFormEmail', 'robert@aps-cut.com');
   await page.click('#userFormSaveBtn');
   await expect.poll(() => seen.filter((s) => s.path === 'users/update').length).toBe(1);
-  expect(seen.find((s) => s.path === 'users/update').body).toMatchObject({ targetUsername: 'bob', newEmail: 'robert@aps-cut.com' });
+  // Only what was changed: the rest may have been changed by someone else meanwhile.
+  expect(seen.find((s) => s.path === 'users/update').body).toEqual({ token: expect.any(String), targetUsername: 'bob', newEmail: 'robert@aps-cut.com' });
+});
+
+test('Manage Users: an unchanged form sends nothing, and an older server still gets every field', async ({ page }) => {
+  const seen = await openAdmin(page, {
+    'users/list': () => ({ body: { users: [{ username: 'bob', displayName: 'Bob', role: 'editor', assignedProjectId: 'gone-project', isLead: false, mfaEnabled: false, email: 'bob@aps-cut.com' }] } }),
+    'users/update': (b) => (b && b.newRole ? { body: { success: true } } : { status: 400, body: { error: 'Invalid role' } }),
+  });
+  const updates = () => seen.filter((s) => s.path === 'users/update').map((s) => s.body);
+  await page.evaluate(() => openManageUsersModal());
+  const edit = page.locator('#usersList > div', { hasText: '@bob' }).locator('[data-action="edit"]');
+  await edit.click();
+  await page.click('#userFormSaveBtn');
+  await expect(page.locator('#userFormPanel')).toBeHidden();
+  expect(updates()).toEqual([]);
+  await edit.click();
+  await page.selectOption('#userFormIsLead', '1');
+  await page.click('#userFormSaveBtn');
+  await expect.poll(() => updates().length).toBe(2);
+  expect(updates()[0]).toEqual({ token: expect.any(String), targetUsername: 'bob', newIsLead: true });
+  expect(updates()[1]).toMatchObject({ targetUsername: 'bob', newRole: 'editor', newIsLead: true, newEmail: 'bob@aps-cut.com' });
 });
 
 // ---- Settings > My email (src/app/account-email.ts) ----

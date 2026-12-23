@@ -50,7 +50,7 @@ export const handleMfaStatus = signedIn('user', async ({ env, cors: corsHeaders,
   const policy = await getSecurityPolicy(env);
   const mfa = user.mfa;
   return jsonResponse({ enabled: !!mfa, enabledAt: mfa ? mfa.enabledAt : null, recoveryCodesLeft: mfa ? mfa.recovery.length : 0, required: policy.requireMfa }, 200, corsHeaders);
-}, { fresh: true });
+});
 
 export const handleMfaSetup = checks('user', async (request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> => {
   const body = await readBody(request);
@@ -117,7 +117,7 @@ export const handleMfaDisable = signedIn('user', async ({ request, env, cors: co
   if (!saved.ok) return accountProblem(saved, corsHeaders);
   await recordAudit(env, { user: user.username, role: user.role, action: 'Turned off two-step verification', ip: clientIp(request) });
   return jsonResponse({ success: true }, 200, corsHeaders);
-}, { fresh: true });
+});
 
 export const handleMfaRecoveryCodes = signedIn('user', async ({ request, env, cors: corsHeaders, body, user }: Call<Body>) => {
   if (!user.mfa) return jsonResponse({ error: "Two-step verification isn't on" }, 400, corsHeaders);
@@ -130,7 +130,7 @@ export const handleMfaRecoveryCodes = signedIn('user', async ({ request, env, co
   if (!saved.ok) return accountProblem(saved, corsHeaders);
   await recordAudit(env, { user: user.username, role: user.role, action: 'Made new two-step recovery codes', ip: clientIp(request) });
   return jsonResponse({ recoveryCodes }, 200, corsHeaders);
-}, { fresh: true });
+});
 
 export const handleUsersResetMfa = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<Body>) => {
   const saved = await changeAccount(env, { op: 'change', username: normalizeUsername(body.targetUsername), actor: user.username, unset: ['mfa', 'mfaPending'] });

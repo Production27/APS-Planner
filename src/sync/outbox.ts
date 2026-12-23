@@ -14,6 +14,7 @@ import { serverCopy, unsavedItems, unsavedFields, fieldValue, setFieldValue, ite
 import { tellLost, tellSetAside } from './notices';
 import { getStoredSessionToken, getStoredUsername, decodeSessionTokenPayload } from '../auth/session';
 import { PROJECTS_KEY } from '../app/project';
+import { mayKeepLocally } from '../app/local-store';
 import { genId } from '../utils/id';
 import type { SyncKind, FieldName } from '../../worker/src/sync-wire';
 
@@ -64,7 +65,7 @@ export function pageOwner(): string { return owner; }
 // `ops`: queued messages that aren't item or field saves (deletes and
 // activity lines).
 export function saveUnsent(ops: Record<string, unknown>[], canSend: boolean): void {
-  if (!owner) return;
+  if (!owner || !mayKeepLocally()) return;
   const box: Unsent = { user: owner, items: waiting.items.slice(), fields: waiting.fields.slice(), ops: ops, creating: [], restore: knownRestore };
   if (canSend) {
     Object.keys(projects).forEach(function (p) {

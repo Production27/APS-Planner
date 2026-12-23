@@ -22,7 +22,8 @@ import { personAllowed } from './rate-limit.ts';
 import {
   normalizeUsername, verifyCredentials, resolveSignInName,
   AUTH_MAX_FAILURES_PER_USERNAME, AUTH_MAX_FAILURES_PER_IP,
-  getAuthFailureCount, bumpAuthFailure
+  getAuthFailureCount, bumpAuthFailure, getAddressFailureCount, bumpAddressFailure, clearAuthFailures,
+  sessionsValidFrom,
 } from './users.ts';
 import { changeAccount, currentUser } from './accounts.ts';
 import type { AccountOp } from './accounts.ts';
@@ -37,7 +38,7 @@ export function failKeys(request: Request, username: string): { user: string; ip
 }
 
 export async function isLockedOut(env: Env, keys: { user: string; ip: string }): Promise<boolean> {
-  const [userFailures, ipFailures] = await Promise.all([getAuthFailureCount(env, keys.user), getAuthFailureCount(env, keys.ip)]);
+  const [userFailures, ipFailures] = await Promise.all([getAuthFailureCount(env, keys.user), getAddressFailureCount(env, keys.ip)]);
   return userFailures >= AUTH_MAX_FAILURES_PER_USERNAME || ipFailures >= AUTH_MAX_FAILURES_PER_IP;
 }
 
@@ -51,7 +52,7 @@ export function later(ctx: ExecutionContext | undefined, p: Promise<unknown>): P
 // Clears the failure count and records the sign-in. Shared by
 // issueSession() and the Claude connector's sign-in page (mcp/authorize.ts).
 export async function recordSignIn(env: Env, request: Request, ctx: ExecutionContext | undefined, user: UserRecord, how: string): Promise<void> {
-  const done = Promise.all([env.USERS_KV.delete(failKeys(request, user.username).user),
+  const done = Promise.all([clearAuthFailures(env, failKeys(request, user.username), normalizeUsername(user.username)),
     recordAudit(env, { user: user.username, role: user.role, action: 'Signed in', ip: clientIp(request), details: how })]);
   const wait = later(ctx, done);
   if (wait) await wait;
@@ -72,7 +73,7 @@ export async function resolveTicket(env: Env, ticket: unknown, purpose: string):
   if (!payload || payload.purpose !== purpose || typeof payload.username !== "string") return null;
   const user = await currentUser(env, payload.username);
   if (!user) return null;
-  if (typeof user.tokensValidAfter === "number" && typeof payload.iat === "number" && payload.iat < user.tokensValidAfter) return null;
+  if (typeof payload.iat === "number" && payload.iat < sessionsValidFrom(user)) return null;
   return user;
 }
 
@@ -129,7 +130,7 @@ export async function passwordStep(env: Env, request: Request, ctx: ExecutionCon
   }
   const user = signInName ? await verifyCredentials(env, signInName, password) : null;
   if (!user) {
-    const bump = Promise.all([bumpAuthFailure(env, keys.user), bumpAuthFailure(env, keys.ip),
+    const bump = Promise.all([bumpAuthFailure(env, keys.user), bumpAddressFailure(env, keys.ip, signInName),
       recordAudit(env, Object.assign({ user: signInName, action: 'Failed sign-in', ip: clientIp(request) }, details))]);
     const wait = later(ctx, bump); if (wait) await wait;
     return { kind: 'bad' };
@@ -153,7 +154,7 @@ export async function mfaStep(env: Env, request: Request, ctx: ExecutionContext 
   }
   const matched = await checkSecondFactor(env, user, code);
   if (!matched) {
-    const bump = Promise.all([bumpAuthFailure(env, keys.user), bumpAuthFailure(env, keys.ip),
+    const bump = Promise.all([bumpAuthFailure(env, keys.user), bumpAddressFailure(env, keys.ip, normalizeUsername(user.username)),
       recordAudit(env, Object.assign({ user: user.username, role: user.role, action: 'Failed two-step code', ip: clientIp(request) }, details))]);
     const wait = later(ctx, bump); if (wait) await wait;
     return 'bad';

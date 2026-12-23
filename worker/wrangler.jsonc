@@ -51,7 +51,10 @@
   ],
 
   "r2_buckets": [
-    { "binding": "BACKUP_BUCKET", "bucket_name": "aps-planner-backups" }
+    { "binding": "BACKUP_BUCKET", "bucket_name": "aps-planner-backups" },
+    // Accounts backups only (src/backup-parts.ts). Make it once, before deploying this:
+    // `npx wrangler r2 bucket create aps-planner-accounts`. Never make it public.
+    { "binding": "ACCOUNTS_BUCKET", "bucket_name": "aps-planner-accounts" }
   ],
   "kv_namespaces": [
     { "binding": "USERS_KV", "id": "1bfbded278d54b2ea1789fe4d8cceb2f" },

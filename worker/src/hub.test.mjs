@@ -269,9 +269,9 @@ test('plans from the Bunk Organizer inside TeamSync (R2) are matched to folders 
 });
 
 test('/hub/folders: editors get the job folders that have a Drive link, newest year first; viewers and bad sign-ins do not', async () => {
-  const { env } = await setup();
+  const { env, room } = await setup();
   const m = new Map();
-  env.USERS_KV = { async get(k, t) { const v = m.has(k) ? m.get(k) : null; return v !== null && t === 'json' ? JSON.parse(v) : v; }, async put(k, v) { m.set(k, v); } };
+  env.USERS_KV = room.accounts.kv = { async get(k, t) { const v = m.has(k) ? m.get(k) : null; return v !== null && t === 'json' ? JSON.parse(v) : v; }, async put(k, v) { m.set(k, v); } };
   for (const [u, role] of [['ed', 'editor'], ['vic', 'viewer']]) {
     await env.USERS_KV.put('user:' + u, JSON.stringify({ username: u, displayName: u, role, assignedProjectId: null, salt: 's', passwordHash: 'x', createdAt: 1 }));
   }

@@ -27,6 +27,7 @@
 import { getRoomStub } from './room-stub.ts';
 import { findRoute } from './routes.ts';
 import { tooMany } from './rate-limit.ts';
+import { closedAnswer, isClosed } from './closing.ts';
 import { changeAccount } from './accounts.ts';
 import { runBackup } from './backup.ts';
 import { runDueDeletion } from './compliance.ts';
@@ -92,11 +93,12 @@ export default {
   },
 
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    return (await tooMany(request, env)) || fetchWithConnector(request, env, ctx, router);
+    return (await closedAnswer(request, env)) || (await tooMany(request, env)) || fetchWithConnector(request, env, ctx, router);
   },
 
   // Mail to claude@useteamsync.com (claude-mail.ts).
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (await isClosed(env)) { message.setReject('This mailbox is closed'); return; }
     await handleInboundEmail(message as unknown as Parameters<typeof handleInboundEmail>[0], env);
   }
 };

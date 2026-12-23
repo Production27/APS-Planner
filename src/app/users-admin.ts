@@ -134,6 +134,9 @@ export function onUserFormTierChange(): void {
 // null = the form is adding a new account; a username string = editing that
 // existing one (submitUserForm() branches on this).
 export let editingUserFormUsername: string | null = null;
+// What the Edit form was opened with: only what is changed from it is sent, so
+// saving doesn't undo what someone else changed meanwhile.
+let editingUserFormWas: { newRole: string; newAssignedProjectId: string | null; newIsLead: boolean; newEmail: string } | null = null;
 
 export function showAddUserForm(): void {
   editingUserFormUsername = null;
@@ -167,8 +170,28 @@ export function showEditUserForm(username: string, displayName: string, role: st
   (document.getElementById('userFormIsLead') as HTMLSelectElement).value = isLead ? '1' : '0';
   populateUserFormProjectSelect(assignedProjectId || '');
   onUserFormTierChange();
+  // As the form shows them: a project that isn't in the list can't be picked, so it isn't a change either.
+  editingUserFormWas = {
+    newRole: (document.getElementById('userFormTier') as HTMLSelectElement).value,
+    newAssignedProjectId: (document.getElementById('userFormProject') as HTMLSelectElement).value || null,
+    newIsLead: !!isLead, newEmail: (email || '').trim(),
+  };
   (document.getElementById('userFormHint') as HTMLElement).style.display = 'none';
   (document.getElementById('userFormPanel') as HTMLElement).style.display = 'block';
+}
+
+// Saves the changed fields of an existing account; nothing changed, nothing sent.
+async function saveUserChanges(username: string, now: NonNullable<typeof editingUserFormWas>): Promise<void> {
+  const was = editingUserFormWas, changed: Record<string, unknown> = {};
+  (Object.keys(now) as (keyof typeof now)[]).forEach(function(k) { if (!was || was[k] !== now[k]) changed[k] = now[k]; });
+  if (!Object.keys(changed).length) return;
+  try {
+    await postUsersEndpoint('users/update', Object.assign({ targetUsername: username }, changed));
+  } catch (err: any) {
+    // An older server wants every field.
+    if (changed.newRole !== undefined || !/invalid role/i.test(err.message)) throw err;
+    await postUsersEndpoint('users/update', Object.assign({ targetUsername: username }, now));
+  }
 }
 
 export function hideUserFormPanel(): void {
@@ -202,7 +225,7 @@ export async function submitUserForm(): Promise<void> {
         hintEl.style.display = 'block';
         return;
       }
-      await postUsersEndpoint('users/update', { targetUsername: editingUserFormUsername, newRole: role, newAssignedProjectId: assignedProjectId, newIsLead: isLead, newEmail: email });
+      await saveUserChanges(editingUserFormUsername, { newRole: role, newAssignedProjectId: assignedProjectId, newIsLead: isLead, newEmail: email });
       if (password) {
         if (editingUserFormUsername === getStoredUsername()) {
           const currentPassword = window.prompt('To change your own password, enter your current password:');

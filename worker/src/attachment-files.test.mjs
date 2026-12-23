@@ -78,6 +78,35 @@ test('the file is kept when the room cannot be asked or the trash copy fails', a
   t.env.BACKUP_BUCKET.putFails = (k) => k.startsWith('trash/');
   await t.remove(file(1));
   assert.ok(t.has(file(1)));
+  t.env.BACKUP_BUCKET.putFails = null;
+  // The room refusing, breaking, or answering nonsense about who uses the file.
+  const real = t.env.APS_ROOM.get;
+  for (const answer of [() => new Response('no', { status: 503 }), () => { throw new Error('room down'); }, () => new Response('<html>')]) {
+    let asked = 0;
+    t.env.APS_ROOM.get = () => ({ fetch: async (u, i) => { if (!u.endsWith('/internal/attachments')) return real().fetch(u, i); asked++; return answer(); } });
+    await t.remove(file(1));
+    assert.equal(asked, 1);
+    assert.ok(t.has(file(1)) && !t.has('trash/' + file(1)));
+    await assert.rejects(tendTrash(t.env));
+  }
+  t.env.APS_ROOM.get = real;
+  await t.remove(file(1));
+  assert.ok(t.has('trash/' + file(1)), 'and once it answers, it goes');
+});
+
+test('the trash keeps what a kept backup still mentions, and everything when one cannot be read', async () => {
+  const t = await setup({ p1: project([]) });
+  const now = Date.now(), r2 = t.env.BACKUP_BUCKET;
+  await t.remove(file(1)); await t.remove(file(2));
+  r2.set('backups/teamsync-2026-01-01T00:00:00.000Z.json', JSON.stringify({ version: 3, projects: { p1: { boardCards: [card('x', 1)] } } }));
+  r2.set('backups/manual-broken.json', 'garbage');
+  assert.equal((await tendTrash(t.env, now + 90 * DAY)).deleted, 0);
+  r2.store.delete('backups/manual-broken.json');
+  assert.equal((await tendTrash(t.env, now + 91 * DAY)).deleted, 1);
+  assert.deepEqual([t.has('trash/' + file(1)), t.has('trash/' + file(2))], [true, false]);
+  r2.store.delete('backups/teamsync-2026-01-01T00:00:00.000Z.json');
+  assert.equal((await tendTrash(t.env, now + 92 * DAY)).deleted, 0, 'looked at once a week');
+  assert.equal((await tendTrash(t.env, now + 98 * DAY)).deleted, 1);
 });
 
 test('undo: a file in the trash still opens, and goes back once a card uses it again, however old', async () => {
