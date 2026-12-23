@@ -184,29 +184,37 @@ export function isEventVisibleTo(evt: AnyObj, user: UserRecord): boolean {
 export function eventOccurrences(evt: AnyObj, from: string, to: string): { sourceDate: string; start: string; finish: string; time: string }[] {
   const startStr = validDate(evt.start);
   if (!startStr) return [];
-  const theoretical: string[] = [];
+  const theoretical: { sourceDate: string; date: string }[] = [];
   if (!evt.repeat || evt.repeat === 'none') {
-    theoretical.push(startStr);
+    theoretical.push({ sourceDate: startStr, date: startStr });
   } else {
     const anchor = parseDay(startStr);
     const until = validDate(evt.repeatUntil) ? parseDay(evt.repeatUntil) : addMonths(anchor, 6);
     let cursor = new Date(anchor);
+    // Older tabs keyed exceptions by repeatedly adding one month to the
+    // previous result. Keep those edits readable after a short month.
+    let legacy = anchor;
     let guard = 0;
     while (cursor <= until && guard < 500) {
-      theoretical.push(isoDay(cursor));
+      const dateStr = isoDay(cursor);
+      const oldKey = isoDay(legacy);
+      const sourceDate = evt.repeat === 'monthly' && !evt.exceptions?.[dateStr] && evt.exceptions?.[oldKey] ? oldKey : dateStr;
+      theoretical.push({ sourceDate, date: dateStr });
       if (evt.repeat === 'daily') cursor.setUTCDate(cursor.getUTCDate() + 1);
       else if (evt.repeat === 'weekly') cursor.setUTCDate(cursor.getUTCDate() + 7);
-      else if (evt.repeat === 'monthly') cursor = addMonths(cursor, 1);
-      else break;
+      else if (evt.repeat === 'monthly') {
+        legacy = addMonths(legacy, 1);
+        cursor = addMonths(anchor, guard + 1);
+      } else break;
       guard++;
     }
   }
   const exceptions: AnyObj = evt.exceptions || {};
   const out: { sourceDate: string; start: string; finish: string; time: string }[] = [];
-  theoretical.forEach((sourceDate) => {
+  theoretical.forEach(({ sourceDate, date }) => {
     const ex = exceptions[sourceDate];
     if (ex && ex.skip) return;
-    const start = validDate(ex && ex.start) || sourceDate;
+    const start = validDate(ex && ex.start) || date;
     const time = ex && ex.time !== undefined ? ex.time : (evt.time || '');
     const duration = (ex && ex.duration) || evt.duration || 1;
     const finish = addDays(start, duration - 1);

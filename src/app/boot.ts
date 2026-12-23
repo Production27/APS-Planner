@@ -17,7 +17,7 @@ import { initCalendarDragHandlers, buildCalendarEventColorPresets } from '../vie
 import { closeAllColSettings, initCardFormAutosaveListeners } from '../views/board';
 import { closeAllMsDropdowns, closeTopModal, isPanelActive, initModalKeyboard } from '../utils/ui';
 import { closeSettingsMenu } from './settings-menu';
-import { loadLinkEnabledPref, loadProjects, readLocalProjectsText, enforceFixedProjectSet, loadActiveProjectData, renderAll, freshLocalSeed } from './project';
+import { loadLinkEnabledPref, loadProjects, readLocalProjectsText, enforceFixedProjectSet, loadActiveProjectData, renderAll, refreshSchedule, freshLocalSeed } from './project';
 import { syncCardColumns } from '../core/jobs';
 import { cancelEdit, initJobFormAutosaveListeners, buildColorPresets } from '../views/job-form';
 import { initStaticEventListeners } from './static-event-wiring';
@@ -94,7 +94,14 @@ export function init(savedText?: string | null): void {
   initJobFormAutosaveListeners();
   initCardFormAutosaveListeners();
   maybeShowTutorialPrompt();
+  let day = new Date().toDateString();
+  const checkDay = () => {
+    const now = new Date().toDateString();
+    if (day !== now && !document.hidden) { day = now; refreshSchedule(true); }
+  };
+  document.addEventListener('visibilitychange', checkDay);
   setInterval(() => {
+    checkDay();
     if (isPanelActive('gantt') && !barMoveState && !isGanttReorderAnimating()) renderGantt();
     syncCardColumns();
     // Safety net: a remote update deferred while isBusyEditing() was true

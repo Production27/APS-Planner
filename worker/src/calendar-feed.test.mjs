@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import { handleCalendarFeedLink, handleCalendarFeed, buildFeedIcs, eventOccurrences } from './calendar-feed.ts';
 import { signRoomToken } from './room-token.ts';
 
+test('6 monthly feed keeps the original day and reads old exceptions', () => {
+  const evt = { start: '2028-01-31', repeat: 'monthly', repeatUntil: '2028-05-31',
+    exceptions: { '2028-04-29': { start: '2028-04-18' } } };
+  assert.deepEqual(eventOccurrences(evt, evt.start, evt.repeatUntil).map(o => o.start),
+    ['2028-01-31', '2028-02-29', '2028-03-31', '2028-04-18', '2028-05-31']);
+});
+
 const PROJECT = {
   name: 'Advanced Precut',
   jobs: {

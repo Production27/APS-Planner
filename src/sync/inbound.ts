@@ -29,6 +29,7 @@ import { renderMyChecklist } from '../views/checklist';
 import { renderReportsIfActive } from '../views/reports';
 import { renderJobListWhenVisible } from '../views/job-list';
 import { renderJobChatIfShown } from '../views/job-chat';
+import { refreshVisibleStage } from '../app/stage-today';
 import { refreshNotifications } from '../app/notifications';
 
 // Ambient globals this file shares verbatim with other src/ files
@@ -712,6 +713,7 @@ function refreshActiveProjectFromShared(): void {
   if (isPanelActive('home')) renders.push(renderHomeDashboard);
   if (isPanelActive('checklist')) renders.push(renderMyChecklist);
   if (isPanelActive('reports')) renders.push(renderReportsIfActive);
+  renders.push(refreshVisibleStage);
   // CRITICAL: if a job is open in Job Manager, its form fields (task dates
   // in particular) are plain DOM state — they don't track the `jobs` array
   // automatically. autoSaveJobForm() reads those fields directly on every

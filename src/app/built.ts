@@ -10,6 +10,7 @@
 import { postUsersEndpoint } from './worker-client';
 import { escapeHtml } from '../utils/html';
 import { refreshAreas } from './areas';
+import { isPanelActive } from '../utils/ui';
 import { setShopPages } from './stage-today';
 
 interface Panel { id: string; f: number; in: number; k: string; d: string }
@@ -215,6 +216,7 @@ async function mark(panels: Panel[], built: boolean): Promise<void> {
   }
   busy = false;
   draw();
+  if (requested) void refreshBuilt();
 }
 
 let wired = false;
@@ -263,6 +265,43 @@ function wire(): void {
     draw();
     void load(projectId, jobId);
   });
+}
+
+// Built has its own server data. A room change should not run showBuilt(),
+// which resets the shop's chosen day. Discard replies overtaken by a tap
+// or a job change, and coalesce bursts of room updates.
+let refreshing = false;
+let requested = false;
+export async function refreshBuilt(): Promise<void> {
+  requested = true;
+  if (refreshing || busy) return;
+  refreshing = true;
+  try {
+    while (requested && !busy && isPanelActive('built')) {
+      requested = false;
+      const current = view;
+      const list = await postUsersEndpoint('hub/built', { action: 'jobs' });
+      if (!Array.isArray(list.jobs) || busy || current !== view) continue;
+      const pick = list.jobs.find((j: JobRow) =>
+        j.jobId === current?.job.jobId && j.projectId === current?.job.projectId) || list.jobs[0];
+      const [next, totals] = pick ? await Promise.all([
+        postUsersEndpoint('hub/built', { action: 'get', projectId: pick.projectId, jobId: pick.jobId }),
+        postUsersEndpoint('hub/built', { action: 'today' }),
+      ]) : [null, null];
+      const body = document.getElementById('builtBody');
+      if (!body || !isPanelActive('built') || busy || current !== view) continue;
+      if (pick && (!Array.isArray(next?.floors) || !Array.isArray(next.days) || !next.job || !next.today)) continue;
+      jobs = list.jobs;
+      view = next;
+      if (Array.isArray(totals?.days)) feetDays = totals.days;
+      const top = body.scrollTop;
+      const focus = body.contains(document.activeElement) ? document.activeElement?.id : '';
+      draw();
+      body.scrollTop = top;
+      if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+    }
+  } catch { /* Keep the last good view offline. */ }
+  finally { refreshing = false; }
 }
 
 // switchTab('built') calls this each time the page is shown: always the server's latest.
