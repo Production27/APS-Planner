@@ -192,6 +192,7 @@ export async function runDueDeletion(env: Env, now?: number): Promise<boolean> {
   if (!res.ok) throw new Error("Room wipe failed: " + res.status);
   const backups = await deleteR2Prefix(env, "backups/");
   const attachments = await deleteR2Prefix(env, "attachments/");
+  await deleteR2Prefix(env, "sawfiles/");
   // Accounts and settings, plus the Claude connector's sign-ins (its keys
   // name the username), when that namespace is bound.
   const oauthKv = (env as unknown as { OAUTH_KV?: KVNamespace }).OAUTH_KV;

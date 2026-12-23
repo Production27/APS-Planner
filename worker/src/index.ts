@@ -49,6 +49,7 @@ import { handleHubSync, handleHubFolders } from './hub.ts';
 import { handleHubReport } from './report.ts';
 import { handleHubMail, handleInboundEmail } from './claude-mail.ts';
 import { handleSawSync, handleSawList } from './saw.ts';
+import { handleSawFilePut, handleSawFileGet, handleSawFileList, handleSawFilesDone } from "./saw-files.ts";
 import { handleHubProgress } from './progress.ts';
 import { handleHubBuilt } from './built.ts';
 import { handleHubStages } from './stage-assign.ts';
@@ -266,6 +267,19 @@ const router = {
     }
     if (url.pathname === "/hub/saw" && request.method === "GET") {
       return handleSawList(request, env);
+    }
+    // Copies of the saws' own files, on their way to the office PC (saw-files.ts).
+    if (url.pathname === "/hub/saw/file" && request.method === "POST") {
+      return handleSawFilePut(request, env);
+    }
+    if (url.pathname === "/hub/saw/file" && request.method === "GET") {
+      return handleSawFileGet(request, env, url);
+    }
+    if (url.pathname === "/hub/saw/files" && request.method === "GET") {
+      return handleSawFileList(request, env);
+    }
+    if (url.pathname === "/hub/saw/files/done" && request.method === "POST") {
+      return handleSawFilesDone(request, env);
     }
     // Claude's mailbox (claude-mail.ts): the office PC sends the daily update and
     // replies, and listens for the owner's mail. Bearer HUB_SYNC_TOKEN.
