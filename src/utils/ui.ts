@@ -29,7 +29,7 @@ export function isPanelActive(tab: string): boolean {
 // Keyboard/screen-reader behavior (A5), applied here once for all of them:
 // the .modal-box becomes a labelled role="dialog" (aria-modal), focus moves
 // into it on open and back to whatever had it on close, Tab stays inside
-// while it's open, and Escape presses the dialog's own close button — the
+// while it's open, and Escape (src/app/boot.ts) presses the dialog's own close button — the
 // one marked data-modal-close in index.html (so it runs exactly what that
 // button already does — autosave flushes included — rather than a second,
 // generic close path). Marked explicitly, not matched by id: the Security
@@ -83,6 +83,17 @@ function topOpenModal(): HTMLElement | null {
   return open.length ? open[open.length - 1] as HTMLElement : null;
 }
 
+// Closes the dialog on top, if one is open, through its own close button.
+// True if there was one, even one without a close button: Escape must not
+// then go on to close whatever is behind it.
+export function closeTopModal(): boolean {
+  const overlay = topOpenModal();
+  if (!overlay) return false;
+  const closeBtn = Array.prototype.filter.call(modalBox(overlay).querySelectorAll('[data-modal-close]'), isShown)[0] as HTMLElement | undefined;
+  if (closeBtn) closeBtn.click();
+  return true;
+}
+
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function initModalKeyboard(): void {
@@ -93,15 +104,10 @@ export function initModalKeyboard(): void {
     if (tt && tt.classList.contains('show')) hideTooltip();
   });
   document.addEventListener('keydown', function (e: KeyboardEvent) {
+    if (e.key !== 'Tab') return;
     const overlay = topOpenModal();
     if (!overlay) return;
     const box = modalBox(overlay);
-    if (e.key === 'Escape') {
-      const closeBtn = Array.prototype.filter.call(box.querySelectorAll('[data-modal-close]'), isShown)[0] as HTMLElement | undefined;
-      if (closeBtn) { e.preventDefault(); closeBtn.click(); }
-      return;
-    }
-    if (e.key !== 'Tab') return;
     const items = Array.prototype.filter.call(box.querySelectorAll(FOCUSABLE), isShown) as HTMLElement[];
     if (!items.length) { e.preventDefault(); box.focus(); return; }
     const first = items[0], last = items[items.length - 1];

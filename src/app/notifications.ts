@@ -469,7 +469,6 @@ export function initNotifications(): void {
     panel.addEventListener('change', onPanelChange);
   }
   document.getElementById('notifyBtn')?.addEventListener('click', toggleNotifications);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isNotificationsOpen()) closeNotifications(true); });
   document.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     if (isNotificationsOpen() && t.isConnected && !t.closest('#notifyPanel, #notifyBtn')) closeNotifications();
