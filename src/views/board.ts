@@ -549,12 +549,12 @@ function deleteBoardColumn(colId: string, event?: Event): void {
     msg += ' ' + cardCount + ' card' + (cardCount === 1 ? '' : 's') + ' will be moved to "' + remaining[0].label + '".';
   }
   if (!confirm(msg)) return;
-  // Copies for Undo: the columns as they were, every card about to move
+  // Copies for Undo: where the column was, every card about to move
   // (its column, stage clock and any checklist the new column auto-adds),
   // and each job's tasks/phases — once the column is gone, each job's task
   // for it gets folded into a "Legacy tasks" note the next time jobs are
   // matched to columns (normalizeTasksToColumns() in src/core/jobs.ts).
-  const columnsBefore: BoardColumn[] = JSON.parse(JSON.stringify(BOARD_COLUMNS));
+  const columnIndex = BOARD_COLUMNS.indexOf(col);
   const movedCards: BoardCard[] = JSON.parse(JSON.stringify(boardCards.filter((c) => c.column === colId)));
   const jobShapesBefore: Record<string, string> = {};
   jobs.forEach((j) => { jobShapesBefore[j.id] = JSON.stringify({ tasks: j.tasks, phases: j.phases }); });
@@ -568,31 +568,56 @@ function deleteBoardColumn(colId: string, event?: Event): void {
   renderBoard();
   offerUndo('Board "' + col.label + '" deleted', {
     commit: function () {},
-    undo: function () { restoreDeletedBoardColumn(col.label, columnsBefore, movedCards, jobShapesBefore); },
+    undo: function () { restoreDeletedBoardColumn(col, columnIndex, remaining[0].id, movedCards, jobShapesBefore); },
   });
 }
 
-function restoreDeletedBoardColumn(label: string, columnsBefore: BoardColumn[], movedCards: BoardCard[], jobShapesBefore: Record<string, string>): void {
-  BOARD_COLUMNS = columnsBefore;
+// Every list of tasks in a job: its own, its phases' and their sub-phases'.
+function taskListsByPlace(shape: { tasks?: Task[]; phases?: Phase[] }): Map<string, Task[]> {
+  const lists = new Map<string, Task[]>();
+  if (shape.tasks) lists.set('job', shape.tasks);
+  (shape.phases || []).forEach((p) => {
+    if (p.tasks) lists.set('p:' + p.id, p.tasks);
+    (p.subPhases || []).forEach((s) => { if (s.tasks) lists.set('s:' + s.id, s.tasks); });
+  });
+  return lists;
+}
+
+// Puts back only what the delete took: the column, the cards it moved and
+// each job's task for that column. Anything anyone changed since stays.
+function restoreDeletedBoardColumn(col: BoardColumn, columnIndex: number, movedTo: string, movedCards: BoardCard[], jobShapesBefore: Record<string, string>): void {
+  if (!BOARD_COLUMNS.some((c) => c.id === col.id)) BOARD_COLUMNS.splice(Math.min(columnIndex, BOARD_COLUMNS.length), 0, col);
   saveBoardColumns();
-  // Put each moved card back exactly as it was (only if it still exists —
-  // someone may have deleted it meanwhile).
   movedCards.forEach((saved) => {
-    const idx = boardCards.findIndex((c) => c.id === saved.id);
-    if (idx !== -1) boardCards[idx] = saved;
+    const card = boardCards.find((c) => c.id === saved.id);
+    if (!card || card.column !== movedTo) return;   // deleted or moved since
+    card.column = saved.column;
+    card.columnEnteredAt = saved.columnEnteredAt;
+    card.manualColumn = saved.manualColumn;
+    card.manualColumnUntil = saved.manualColumnUntil;
+  });
+  // The jobs still have that task folded into a "Legacy tasks" note on
+  // their first one (normalizeTasksToColumns() in src/core/jobs.ts).
+  jobs.forEach((j) => {
+    if (!jobShapesBefore[j.id]) return;
+    const before = taskListsByPlace(JSON.parse(jobShapesBefore[j.id]));
+    taskListsByPlace(j).forEach((tasks, place) => {
+      const old = (before.get(place) || []).find((t) => t.columnId === col.id);
+      if (!old) return;
+      const at = tasks.findIndex((t) => t.columnId === col.id);
+      if (at === -1) tasks.push(old);
+      else if (!tasks[at].start && !tasks[at].finish && !tasks[at].notes) tasks[at] = old;
+      const note = 'Legacy tasks: ' + (old.name || 'Untitled') + (old.start ? ' (' + old.start + '–' + old.finish + ')' : '') + (old.notes ? ': ' + old.notes : '');
+      tasks.forEach((t) => {
+        if (!t.notes || t.notes.indexOf(note) === -1) return;
+        t.notes = t.notes.replace('\n\n' + note, '').replace(note, '');
+      });
+    });
+    ensureJobTasksMatchColumns(j);
   });
   saveBoardCards();
-  // Jobs whose tasks/phases changed since the delete get their earlier
-  // shape back, which returns that stage's dates.
-  jobs.forEach((j) => {
-    const before = jobShapesBefore[j.id];
-    if (!before || before === JSON.stringify({ tasks: j.tasks, phases: j.phases })) return;
-    const shape = JSON.parse(before);
-    j.tasks = shape.tasks;
-    if (shape.phases === undefined) delete j.phases; else j.phases = shape.phases;
-  });
   saveJobs();
-  logActivity('restored deleted board "' + label + '"');
+  logActivity('restored deleted board "' + col.label + '"');
   renderBoard();
   if (isPanelActive('gantt')) renderGantt();
   if (isPanelActive('calendar')) renderCalendar();

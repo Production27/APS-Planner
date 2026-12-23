@@ -1,28 +1,30 @@
-// Outbound sync: sending this browser's own changes out to the shared
-// room. queueSharedSync/flushPendingRoomPush/flushPendingSync/logout/
-// sendRoomMessage/armStuckWriteWatch/clearPendingWrite/
-// hasPendingWriteForProject/pushProjectToShared/removeProjectFromShared/
-// pruneStrayEmptyProjects/deleteFromSharedMap/deleteJobFromShared/
-// deleteCardFromShared/deleteCalendarEventFromShared/recordTombstone/
-// pushFieldToShared/pushBoardColumnsToShared/pushFieldOptionsToShared/
-// pushWorkflowItemsToShared/pushHeaderToShared/logActivity/
-// pushRoomState. This is everything that pushes a local change TO
-// the server; it deliberately excludes the INBOUND merge/
-// conflict-resolution logic (handleRoomMessage, applyRoomSnapshot,
-// safeMergeInto, synthesizeJobFromOrphanCard, scheduleOrphanRecovery,
-// healOrphanedJobCards & friends), which lives in src/sync/inbound.ts
-// instead.
+// Outbound sync: sending this browser's own changes to the shared room.
 //
-// stuckWriteTimer/syncPushTimer/msgSeq are private to this file — every
-// reader and writer of them lives in the functions here, so they're
-// ordinary module-scoped `let`s below rather than ambient globals.
+// What is sent:
+//   - Jobs, cards, calendar events: whatever differs from the server's copy
+//     (src/sync/server-copy.ts), each with the version it was edited from.
+//     One batch at a time per project; the server's answer for every item
+//     is handled in src/sync/inbound.ts, and anything it didn't take is
+//     still different afterwards, so it goes out again by itself.
+//   - Board columns, field options, workflow items, header: when the user
+//     changed them, one at a time per field, with their revision.
+//   - Deletes and activity lines ("ops"): queued until answered, with an id
+//     the server remembers, so sending one twice does nothing.
+// Nothing is sent before the snapshot that follows each (re)connect has been
+// merged in, so what goes out is always based on what the server has now.
+// Everything unconfirmed is also kept on this device (src/sync/outbox.ts).
 //
-// localActivityLog is a `var` in index.html, since logActivity() below
-// reads/writes it from this separately-bundled script.
+// Wire contract: worker/src/sync-wire.ts. Receiving: src/sync/inbound.ts.
 import { setSyncIndicator, refreshSyncIndicator } from './connection';
 import { USERNAME_KEY, DISPLAY_NAME_KEY, getStoredDisplayName, setStoredSessionToken } from '../auth/session';
-import { normalizeThemeColor, getSavedThemeColor } from '../app/theme';
 import { renderActivityLogSidebar } from '../app/activity-log';
+import { hasMinTier } from '../auth/permissions';
+import { alignActiveProject } from '../app/project';
+import { clone, same } from './merge';
+import { serverCopy, unsavedItems, unsavedFields, copyVersion, fieldValue, startCreating, itemKey } from './server-copy';
+import { openOutbox, saveUnsent } from './outbox';
+import { genId } from '../utils/id';
+import type { SyncKind, FieldName, SaveItemsMessage, SetFieldMessage } from '../../worker/src/sync-wire';
 
 // Ambient globals this file shares verbatim with other src/ files
 // (roomSocket, activeProjectId, projects, saveProjects(),
@@ -36,42 +38,65 @@ declare global {
   function flushCardAutosave(): void;
 }
 
+const STUCK_AFTER_MS = 8000;
+const GIVE_UP_AFTER_MS = 20000;
 let stuckWriteTimer: ReturnType<typeof setTimeout> | null = null;
 let syncPushTimer: ReturnType<typeof setTimeout> | null = null;
 
-// msgId -> { msg, sentAt } — every outbound write sits here until acked,
-// rejected, or errored. Replayed in order on reconnect (see
-// src/sync/connection.ts's handleRoomOpen()) since a plain WebSocket has
-// no built-in "resend what didn't make it" the way Liveblocks' SDK did.
-// Real module-owned export now (moved out of index.html) — only ever
-// mutated via .set()/.delete(), never wholesale-reassigned, so
-// connection.ts's own read of it (via src/shared-globals.d.ts's ambient
-// declaration) stays correctly in sync with this same Map instance.
+// msgId -> { msg, sentAt } — everything sent and not answered yet, plus the
+// ops still waiting to be sent (sentAt 0). Batches and field saves are
+// dropped from here when the connection drops: what they carried is still
+// unsaved, so it is worked out afresh after the next snapshot. Ops are sent
+// again as they are.
 export const pendingWrites = new Map<string, { msg: Record<string, unknown>; sentAt: number }>();
-let msgSeq = 0;
 
-function queueSharedSync(): void {
+export interface SentItem { kind: SyncKind; id: string; base: number | null; content: any }
+interface SentBatch { projectId: string; items: SentItem[]; create: boolean }
+interface SentField { projectId: string; field: FieldName; value: any; wire: unknown }
+const sentBatches = new Map<string, SentBatch>();
+const sentFields = new Map<string, SentField>();
+
+// True between a snapshot and the next disconnect. `serverSync`: what the
+// server said it speaks (3 = item versions; older servers say nothing).
+let ready = false;
+let serverSync = 0;
+function serverHasVersions(): boolean { return serverSync >= 3; }
+export function isReady(): boolean { return ready; }
+
+// Below commenter nothing may be saved, so nothing is sent; the app's own
+// tidying up (a missing card, a derived stage) just stays local.
+function canSend(): boolean { return hasMinTier('commenter'); }
+
+function newMsgId(): string { return 'm-' + genId() + genId(); }
+
+// ---- The save debounce ----
+
+const queuedProjects = new Set<string>();
+
+// Projects are remembered by id, not "whatever is active when the timer
+// fires": a save queued just before a project switch still goes where it
+// belongs.
+function queueSharedSync(projectId?: string): void {
+  const id = projectId || activeProjectId;
+  if (id) queuedProjects.add(id);
   clearTimeout(syncPushTimer as ReturnType<typeof setTimeout>);
-  syncPushTimer = setTimeout(pushRoomState, 300);
+  syncPushTimer = setTimeout(flushPendingRoomPush, 300);
+}
+function flushPendingRoomPush(): void {
+  clearTimeout(syncPushTimer as ReturnType<typeof setTimeout>);
+  syncPushTimer = null;
+  const ids = [...queuedProjects];
+  queuedProjects.clear();
+  ids.forEach(sendChanges);
+  if (ids.length) keepUnsent();
 }
 
-// Synchronously pushes any project edit still sitting in the debounced
-// room-sync queue, if one is pending — must run before anything
-// reassigns activeProjectId (switchProject()/enforceProjectScopeForRole())
-// so the still-armed timer can't fire AFTER the flip and misdirect a
-// pending edit at the new project instead of the one it was actually for.
-// pushRoomState() resolves its target via getActiveProject() at
-// FIRE time, with no memory of which project queueSharedSync() was
-// originally armed for — left unflushed, an edit made just before a
-// switch is silently never pushed to the shared room at all (it stays
-// correct in this browser's own localStorage, but the timer that fires
-// 300ms later pushes whatever project is active BY THEN instead).
-function flushPendingRoomPush(): void {
-  if (syncPushTimer) {
-    clearTimeout(syncPushTimer);
-    syncPushTimer = null;
-    pushRoomState();
-  }
+// Writes what's unconfirmed to this device and updates the indicator.
+function keepUnsent(): void {
+  const ops: Record<string, unknown>[] = [];
+  pendingWrites.forEach(function (entry, id) { if (!sentBatches.has(id) && !sentFields.has(id)) ops.push(entry.msg); });
+  saveUnsent(ops, canSend());
+  refreshSyncIndicator();
 }
 
 // Without this, a page close/refresh within that 300ms window loses the
@@ -82,6 +107,10 @@ function flushPendingSync(): void {
   flushAutoSaveJobForm();
   flushCardAutosave();
   flushPendingRoomPush();
+  // The changes themselves first: if storage is nearly full they matter
+  // more than the copy of everything else.
+  alignActiveProject();
+  keepUnsent();
   // Last, after the flushes above have saved any in-progress edit.
   flushProjectsToLocalCache({ closing: true });
 }
@@ -105,171 +134,247 @@ function logout(): void {
   window.location.reload();
 }
 
-// ---- Outbound: send a message, track it until acked ----
+// ---- Ops: deletes, activity lines ----
 function sendRoomMessage(msg: Record<string, unknown>): string {
-  msg.msgId = 'm' + (++msgSeq) + '-' + Date.now();
-  pendingWrites.set(msg.msgId as string, { msg: msg, sentAt: Date.now() });
+  const msgId = newMsgId();
+  msg.msgId = msgId;
+  if (!canSend()) return msgId;
+  pendingWrites.set(msgId, { msg: msg, sentAt: 0 });
+  sendWaitingOps();
+  keepUnsent();
+  return msgId;
+}
+export function sendWaitingOps(): void {
+  if (!ready) return;
+  pendingWrites.forEach(function (entry) {
+    if (entry.sentAt) return;
+    // A project being created comes first; the server answers in order.
+    if (serverCopy(entry.msg.projectId as string).creating && !isBatchOut(entry.msg.projectId as string)) return;
+    transmit(entry);
+  });
+}
+function isBatchOut(projectId: string): boolean {
+  return [...sentBatches.values()].some(function (b) { return b.projectId === projectId; });
+}
+function transmit(entry: { msg: Record<string, unknown>; sentAt: number }): void {
+  if (!roomSocket || roomSocket.readyState !== 1) return;
+  entry.sentAt = Date.now();
+  try { roomSocket.send(JSON.stringify(entry.msg)); } catch (err) { console.error('Failed to send room message', err); }
   armStuckWriteWatch();
-  refreshSyncIndicator();
-  if (roomSocket && roomSocket.readyState === 1) {
-    try { roomSocket.send(JSON.stringify(msg)); } catch (err) { console.error('Failed to send room message', err); }
+}
+function track(msg: Record<string, unknown>): void {
+  const entry = { msg: msg, sentAt: 0 };
+  pendingWrites.set(msg.msgId as string, entry);
+  transmit(entry);
+}
+
+// ---- Sending a project's changes ----
+
+// Sends everything unsaved in the project, unless a batch for it is still
+// waiting for its answer (the answer calls this again).
+function sendChanges(projectId: string): void {
+  const proj = projects[projectId];
+  if (!proj || !canSend()) return;
+  if (projectId === activeProjectId) alignActiveProject();
+  if (!ready || isWaitingForRetry(projectId)) return;
+  if (isBatchOut(projectId)) return;
+  try {
+    const create = serverCopy(projectId).creating;
+    const changed = unsavedItems(projectId);
+    if (changed.length || create) sendBatch(projectId, changed, create);
+    if (!create) sendFields(projectId);
+  } catch (e) {
+    console.error(e);
+    setSyncIndicator('problem', 'Save failed: ' + (e as Error).message);
   }
-  // If the socket isn't open, the message just waits in pendingWrites —
-  // the 'open' handler (src/sync/connection.ts's handleRoomOpen) replays
-  // everything still pending once (re)connected, so nothing needs to
-  // happen here in that case.
-  return msg.msgId as string;
+}
+
+function sendBatch(projectId: string, changed: { kind: SyncKind; item: any }[], create: boolean): void {
+  const msgId = newMsgId();
+  const msg: SaveItemsMessage = { type: 'upsertProjectBatch', projectId: projectId, msgId: msgId, jobs: [], boardCards: [], calendarEvents: [], base: { jobs: {}, boardCards: {}, calendarEvents: {} } };
+  const items: SentItem[] = changed.map(function (u) {
+    const id = String(u.item.id);
+    const base = copyVersion(projectId, u.kind, id);
+    const content = clone(u.item);
+    // The server assigns the real version. This stamp is only read by a
+    // server older than sync version 3, which keeps the newer of the two.
+    content.updatedAt = Math.max(Date.now(), (base || 0) + 1);
+    msg[u.kind].push(content);
+    msg.base![u.kind][id] = base;
+    return { kind: u.kind, id: id, base: base, content: content };
+  });
+  if (create) {
+    msg.create = true;
+    msg.name = projects[projectId].name;
+    msg.header = headerForWire(projects[projectId]);
+  }
+  sentBatches.set(msgId, { projectId: projectId, items: items, create: create });
+  track(msg as unknown as Record<string, unknown>);
+  if (create) sendWaitingOps();
+}
+
+const FIELD_MESSAGE: Record<FieldName, SetFieldMessage['type']> = { boardColumns: 'setBoardColumns', fieldOptions: 'setFieldOptions', header: 'setHeader', workflowItems: 'setWorkflowItems' };
+
+function headerForWire(proj: any): Record<string, unknown> {
+  return Object.assign({}, proj.header, { title: (proj.header && proj.header.title) || proj.name });
+}
+function sendFields(projectId: string): void {
+  unsavedFields(projectId).forEach(function (field) {
+    if ([...sentFields.values()].some(function (s) { return s.projectId === projectId && s.field === field; })) return;
+    const proj = projects[projectId];
+    const msgId = newMsgId();
+    const value = clone(fieldValue(proj, field));
+    const wire = field === 'header' ? headerForWire(proj) : value;
+    const known = serverCopy(projectId).fields[field];
+    const msg: SetFieldMessage = { type: FIELD_MESSAGE[field], projectId: projectId, msgId: msgId, value: wire, baseFieldRevision: known.rev, exact: true };
+    if (field === 'header') {
+      msg.name = proj.name;
+      // An older server doesn't read the name there.
+      if (!serverHasVersions() && known.value && known.value.name !== proj.name) sendRoomMessage({ type: 'renameProject', projectId: projectId, name: proj.name });
+    }
+    sentFields.set(msgId, { projectId: projectId, field: field, value: value, wire: wire });
+    track(msg as unknown as Record<string, unknown>);
+  });
+}
+
+// ---- Answers and disconnects (called from inbound.ts / connection.ts) ----
+
+function clearPendingWrite(msgId: string): void {
+  pendingWrites.delete(msgId);
+  sentBatches.delete(msgId);
+  sentFields.delete(msgId);
+  if (pendingWrites.size === 0 && stuckWriteTimer) { clearTimeout(stuckWriteTimer); stuckWriteTimer = null; }
+}
+// Takes the message off the waiting list and says what it was.
+export function takeAnswered(msgId: string): { batch?: SentBatch; field?: SentField; op?: Record<string, unknown> } {
+  const entry = pendingWrites.get(msgId);
+  const out = { batch: sentBatches.get(msgId), field: sentFields.get(msgId), op: entry && entry.msg };
+  clearPendingWrite(msgId);
+  return out;
+}
+
+// The snapshot is in: send everything that's waiting.
+export function connectionReady(sync: number): void {
+  ready = true;
+  serverSync = sync;
+  retries.clear();
+  sendWaitingOps();
+  Object.keys(projects).forEach(sendChanges);
+  keepUnsent();
+}
+export function connectionLost(): void {
+  ready = false;
+  sentBatches.forEach(function (batch, msgId) {
+    const copy = serverCopy(batch.projectId);
+    batch.items.forEach(function (it) { copy.unanswered.set(itemKey(it.kind, it.id), it.content); });
+    pendingWrites.delete(msgId);
+  });
+  sentFields.forEach(function (f, msgId) { serverCopy(f.projectId).unanswered.set(f.field, f.value); pendingWrites.delete(msgId); });
+  sentBatches.clear();
+  sentFields.clear();
+  pendingWrites.forEach(function (entry) { entry.sentAt = 0; });
+  if (stuckWriteTimer) { clearTimeout(stuckWriteTimer); stuckWriteTimer = null; }
+}
+
+// The server couldn't save (its storage failed): try again a little later,
+// waiting longer each time.
+const RETRY_AFTER_MS = [2000, 5000, 15000, 30000];
+const retries = new Map<string, { count: number; timer: ReturnType<typeof setTimeout> | null }>();
+function isWaitingForRetry(projectId: string): boolean { const r = retries.get(projectId); return !!(r && r.timer); }
+export function retryLater(projectId: string, op?: Record<string, unknown>): void {
+  if (op) pendingWrites.set(op.msgId as string, { msg: op, sentAt: -1 });
+  const r = retries.get(projectId) || { count: 0, timer: null };
+  retries.set(projectId, r);
+  setSyncIndicator('problem', 'The server could not save your last change. It is kept here and will be tried again.');
+  if (r.timer) return;
+  r.timer = setTimeout(function () {
+    r.timer = null;
+    if (!ready) return;
+    pendingWrites.forEach(function (entry) { if (entry.sentAt === -1 && entry.msg.projectId === projectId) entry.sentAt = 0; });
+    sendWaitingOps();
+    sendChanges(projectId);
+    if (!hasPendingWriteForProject(projectId)) { retries.delete(projectId); refreshSyncIndicator(); }
+  }, RETRY_AFTER_MS[Math.min(r.count++, RETRY_AFTER_MS.length - 1)]);
+}
+export function savedFine(projectId: string): void {
+  const r = retries.get(projectId);
+  if (r && !r.timer) retries.delete(projectId);
+}
+export function isRetrying(): boolean { return retries.size > 0; }
+
+// A project that no longer exists has nothing left to send.
+export function dropProjectWrites(projectId: string): void {
+  queuedProjects.delete(projectId);
+  retries.delete(projectId);
+  [...pendingWrites].forEach(function ([msgId, entry]) { if (entry.msg.projectId === projectId) clearPendingWrite(msgId); });
+}
+
+// When the oldest unanswered message was sent; null if there is none.
+export function oldestUnanswered(): number | null {
+  let oldest: number | null = null;
+  pendingWrites.forEach(function (entry) { if (entry.sentAt > 0 && (oldest === null || entry.sentAt < oldest)) oldest = entry.sentAt; });
+  return oldest;
+}
+
+// Ids with a delete on its way to the server.
+export function pendingDeleteIds(projectId: string): string[] {
+  const ids: string[] = [];
+  pendingWrites.forEach(function (entry) {
+    const m = entry.msg;
+    if (m.projectId === projectId && (m.type === 'deleteFromMap' || m.type === 'recordTombstone')) ids.push(String(m.id));
+  });
+  return ids;
 }
 
 function armStuckWriteWatch(): void {
   if (stuckWriteTimer) return;
   stuckWriteTimer = setTimeout(function () {
     stuckWriteTimer = null;
-    if (pendingWrites.size > 0) {
+    const oldest = oldestUnanswered();
+    if (oldest === null) return;
+    const age = Date.now() - oldest;
+    if (age >= STUCK_AFTER_MS) {
       console.error('Room sync stuck — ' + pendingWrites.size + ' change(s) not yet confirmed by the server after 8+ seconds.');
-      setSyncIndicator('problem', 'Last change may not have saved — try reloading if this persists.');
+      setSyncIndicator('problem', 'Your last change isn’t confirmed yet. It is kept here and will be sent again.');
+      // The connection may be dead without the browser knowing: start over,
+      // which sends whatever is still unsaved.
+      if (age >= GIVE_UP_AFTER_MS && roomSocket && roomSocket.reconnect) { roomSocket.reconnect(); return; }
     }
-  }, 8000);
-}
-function clearPendingWrite(msgId: string): void {
-  pendingWrites.delete(msgId);
-  if (pendingWrites.size === 0) {
-    if (stuckWriteTimer) { clearTimeout(stuckWriteTimer); stuckWriteTimer = null; }
-    // Only reached via an ack/rejection, meaning the connection is
-    // currently healthy — resolves a stuck-write indicator if one was
-    // showing, back to the default silent state.
-    setSyncIndicator('ok');
-  }
+    armStuckWriteWatch();
+  }, STUCK_AFTER_MS);
 }
 
-// True while this project has a local change not yet confirmed by the
-// server — either already sent and awaiting an ack (pendingWrites), or
-// still sitting in the 300ms queueSharedSync() debounce and not even
-// sent yet (syncPushTimer). Both windows matter: a snapshot broadcast can
-// be triggered by anything in the room (another user's edit, this
-// project's own earlier push) and doesn't guarantee it reflects a change
-// just made locally — applying it blindly during either window can race
-// an optimistic local add/edit and wipe it back out before it ever
-// reaches the server (caught during staging testing: a just-added job
-// vanishing). pushRoomState() (what the debounce timer calls) only
-// ever pushes the active project, so the timer only implicates that one.
-// Used by src/sync/inbound.ts's applyRoomSnapshot().
+// True while this project has a change the server hasn't confirmed.
 function hasPendingWriteForProject(projectId: string): boolean {
-  if (syncPushTimer && projectId === activeProjectId) return true;
-  for (const entry of pendingWrites.values()) {
-    if (entry.msg && entry.msg.projectId === projectId) return true;
-  }
+  if (queuedProjects.has(projectId)) return true;
+  for (const entry of pendingWrites.values()) if (entry.msg.projectId === projectId) return true;
   return false;
 }
 
-// ===== What's already in sync with the server =====
-// Per project and per kind, the JSON of each job/card/event as last sent
-// to or received from the server (updatedAt excluded). An item whose
-// current JSON differs is "dirty": it has a local change the server
-// doesn't have yet. pushProjectToShared() sends only dirty items, and
-// src/sync/inbound.ts's delta merge never overwrites a dirty item.
-//
-// This replaces re-sending EVERY item with a fresh updatedAt on every
-// save. Besides the cost (the whole project uploaded per keystroke-save),
-// that let an out-of-date copy of a job someone else had just edited win
-// on timestamp and silently overwrite their change. Now an item is only
-// ever sent — and only ever gets a new updatedAt — when this browser
-// actually changed it.
-type SyncKind = 'jobs' | 'boardCards' | 'calendarEvents';
-const SYNC_KINDS: SyncKind[] = ['jobs', 'boardCards', 'calendarEvents'];
-const syncedJson: Record<string, Record<SyncKind, Map<string, string>>> = {};
-const lastSentHeaderJson: Record<string, string> = {};
-
-function itemSyncJson(item: any): string {
-  const copy = Object.assign({}, item);
-  delete copy.updatedAt;
-  return JSON.stringify(copy);
+// Sends what changed in one project now, without the debounce.
+function pushProjectToShared(projectId: string): void {
+  sendChanges(projectId);
+  keepUnsent();
 }
-function syncedMaps(projectId: string): Record<SyncKind, Map<string, string>> {
-  if (!syncedJson[projectId]) syncedJson[projectId] = { jobs: new Map(), boardCards: new Map(), calendarEvents: new Map() };
-  return syncedJson[projectId];
+// First save of a project made in this browser: its name, header and
+// everything in it.
+function createProjectOnServer(projectId: string): void {
+  startCreating(projectId);
+  pushProjectToShared(projectId);
 }
 
-// Everything in this project now matches the server (called after a full
-// snapshot is merged in).
-function resetSyncedFromProject(projectId: string, proj: any): void {
-  const maps = { jobs: new Map<string, string>(), boardCards: new Map<string, string>(), calendarEvents: new Map<string, string>() };
-  SYNC_KINDS.forEach(function (kind) {
-    (proj[kind] || []).forEach(function (item: any) { if (item && item.id !== undefined) maps[kind].set(String(item.id), itemSyncJson(item)); });
+// ---- Startup ----
+
+// Picks up what an earlier visit (or a tab closed just now) couldn't send.
+// `changed` is called with the projects whose data changed here.
+export function initOutbox(changed: (projectIds: string[]) => void): void {
+  openOutbox(isReady, function (adopted) {
+    adopted.ops.forEach(function (op) { if (!pendingWrites.has(op.msgId as string)) pendingWrites.set(op.msgId as string, { msg: op, sentAt: 0 }); });
+    if (adopted.projectIds.length) changed(adopted.projectIds);
+    keepUnsent();
+    sendWaitingOps();
+    adopted.projectIds.forEach(function (id) { queueSharedSync(id); });
   });
-  syncedJson[projectId] = maps;
-}
-function markItemSynced(projectId: string, kind: SyncKind, item: any): void {
-  syncedMaps(projectId)[kind].set(String(item.id), itemSyncJson(item));
-}
-function forgetSyncedItem(projectId: string, kind: SyncKind, id: string | number): void {
-  syncedMaps(projectId)[kind].delete(String(id));
-}
-function isItemDirty(projectId: string, kind: SyncKind, item: any): boolean {
-  return syncedMaps(projectId)[kind].get(String(item.id)) !== itemSyncJson(item);
-}
-
-// True if any job/card/event in the project differs from what the server
-// has. After merging remote data the app normalizes it (fills in missing
-// ids/tasks, creates a job's board card, moves a card to its
-// date-derived stage) — those local-only changes must be pushed promptly,
-// or the delta merge would keep treating the items as "mid-edit" and hold
-// back teammates' changes to them.
-function hasDirtyItems(projectId: string): boolean {
-  const proj = projects[projectId];
-  if (!proj) return false;
-  return SYNC_KINDS.some(function (kind) {
-    return (proj[kind] || []).some(function (item: any) { return item && isItemDirty(projectId, kind, item); });
-  });
-}
-
-// Ids of items this browser has sent in a batch the server hasn't
-// acknowledged yet — the delta merge leaves those alone too, until the
-// server's answer (ack + echo, or a rejection + fresh snapshot) arrives.
-function pendingItemIds(projectId: string, kind: SyncKind): Set<string> {
-  const ids = new Set<string>();
-  pendingWrites.forEach(function (entry) {
-    const m = entry.msg as any;
-    if (m && m.projectId === projectId && Array.isArray(m[kind])) m[kind].forEach(function (it: any) { if (it) ids.add(String(it.id)); });
-  });
-  return ids;
-}
-
-// Pushes a project's routine, frequently-changing fields (jobs/cards/
-// calendar events/header) as one batch — only the items that changed
-// (see syncedJson above); nothing at all if nothing did. Pass
-// {full: true} to send every item regardless (first push into an empty
-// room). Deliberately does NOT touch boardColumns/fieldOptions/
-// workflowItems — those go through pushFieldToShared() instead, fired
-// only from the exact functions that intentionally change them, since
-// (unlike jobs/cards/events, which are per-id maps) they're whole-array/
-// object fields with no per-item id to diff against a teammate's own
-// concurrent change.
-function pushProjectToShared(projectId: string, headerOverride?: any, opts?: { full?: boolean }): void {
-  const proj = projects[projectId];
-  if (!proj) return;
-  const header = headerOverride || proj.header;
-  const full = !!(opts && opts.full);
-  const now = Date.now();
-
-  const msg: Record<string, unknown> = { type: 'upsertProjectBatch', projectId: projectId, name: proj.name };
-  let itemCount = 0;
-  SYNC_KINDS.forEach(function (kind) {
-    const changed = (proj[kind] || []).filter(function (item: any) { return item && (full || isItemDirty(projectId, kind, item)); });
-    msg[kind] = changed.map(function (item: any) { return Object.assign({}, item, { updatedAt: now }); });
-    changed.forEach(function (item: any) { markItemSynced(projectId, kind, item); });
-    itemCount += changed.length;
-  });
-  const headerValue: Record<string, unknown> = { title: header.title || proj.name, subtitle: header.subtitle || '', theme: normalizeThemeColor(header.theme) };
-  // Board logo and archived flag (src/app/projects-admin.ts), when set.
-  if (typeof header.logo === 'string') headerValue.logo = header.logo;
-  if (typeof header.archived === 'boolean') headerValue.archived = header.archived;
-  const headerJson = JSON.stringify(headerValue) + '|' + proj.name;
-  const headerChanged = lastSentHeaderJson[projectId] !== headerJson;
-  msg.header = headerValue;
-  if (!full && !itemCount && !headerChanged) return;
-  lastSentHeaderJson[projectId] = headerJson;
-  sendRoomMessage(msg);
 }
 
 // Removes a project's entry entirely — no UI calls this (project
@@ -302,7 +407,7 @@ function pruneStrayEmptyProjects(): void {
     console.warn('Pruning a stray empty "Untitled Project" (id ' + id + ')');
     delete projects[id];
     saveProjects();
-    removeProjectFromShared(id);
+    if (hasMinTier('admin')) removeProjectFromShared(id);
     updateProjectToggle();
   });
 }
@@ -315,7 +420,7 @@ function pruneStrayEmptyProjects(): void {
 function deleteFromSharedMap(projectId: string | null, mapKey: string, id: string | number): void {
   const keyMap: Record<string, string> = { jobsMap: 'jobs', boardCardsMap: 'boardCards', calendarEventsMap: 'calendarEvents' };
   sendRoomMessage({ type: 'deleteFromMap', projectId: projectId, mapKey: keyMap[mapKey] || mapKey, id: id });
-  if (projectId) forgetSyncedItem(projectId, (keyMap[mapKey] || mapKey) as SyncKind, id);
+  if (projectId) serverCopy(projectId).items[(keyMap[mapKey] || mapKey) as SyncKind].delete(String(id));
   const proj = projects[projectId as string];
   if (proj) proj.deletedIds = mergeTombstones(proj.deletedIds, { [String(id)]: Date.now() });
 }
@@ -335,44 +440,17 @@ function recordTombstone(projectId: string, id: string | number): void {
   if (proj) proj.deletedIds = mergeTombstones(proj.deletedIds, { [String(id)]: Date.now() });
 }
 
-// Targeted pushes for the whole-array/object project fields that
-// pushProjectToShared() deliberately doesn't touch on its routine path —
-// fired only from the exact functions that intentionally change these
-// (saveBoardColumns()/saveFieldOptions()), each carrying the field's
-// current known revision so the server can tell a stale write (from a
-// tab that hasn't caught up with someone else's more recent change) from
-// a current one, rather than blindly overwriting either way.
-function pushFieldToShared(projectId: string, fieldKey: string, value: unknown): void {
-  const proj = projects[projectId];
-  if (!proj) return;
-  const typeByField: Record<string, string> = { boardColumns: 'setBoardColumns', fieldOptions: 'setFieldOptions', header: 'setHeader', workflowItems: 'setWorkflowItems' };
-  const msgType = typeByField[fieldKey];
-  if (!msgType) return;
-  const baseFieldRevision = (proj.fieldRevisions && proj.fieldRevisions[fieldKey]) || 0;
-  sendRoomMessage({ type: msgType, projectId: projectId, value: value, baseFieldRevision: baseFieldRevision });
-  // Optimistically bump the local revision so a rapid second edit before
-  // the ack lands still sends a plausible baseFieldRevision rather than
-  // the same now-stale one twice — if this guess is wrong the server's
-  // rejection (and the snapshot that immediately follows it) corrects it.
-  if (!proj.fieldRevisions) proj.fieldRevisions = { boardColumns: 0, fieldOptions: 0, header: 0, workflowItems: 0 };
-  proj.fieldRevisions[fieldKey] = baseFieldRevision + 1;
+// Board columns, field options, workflow items and the header: only the
+// functions that change one of them on purpose call these.
+function pushFieldToShared(projectId: string, fieldKey: FieldName): void {
+  if (!projects[projectId]) return;
+  serverCopy(projectId).editedFields.add(fieldKey);
+  pushProjectToShared(projectId);
 }
-function pushBoardColumnsToShared(projectId: string): void {
-  const proj = projects[projectId];
-  if (proj) pushFieldToShared(projectId, 'boardColumns', proj.boardColumns);
-}
-function pushFieldOptionsToShared(projectId: string): void {
-  const proj = projects[projectId];
-  if (proj) pushFieldToShared(projectId, 'fieldOptions', proj.fieldOptions);
-}
-function pushWorkflowItemsToShared(projectId: string): void {
-  const proj = projects[projectId];
-  if (proj) pushFieldToShared(projectId, 'workflowItems', proj.workflowItems);
-}
-function pushHeaderToShared(projectId: string): void {
-  const proj = projects[projectId];
-  if (proj) pushFieldToShared(projectId, 'header', proj.header);
-}
+function pushBoardColumnsToShared(projectId: string): void { pushFieldToShared(projectId, 'boardColumns'); }
+function pushFieldOptionsToShared(projectId: string): void { pushFieldToShared(projectId, 'fieldOptions'); }
+function pushWorkflowItemsToShared(projectId: string): void { pushFieldToShared(projectId, 'workflowItems'); }
+function pushHeaderToShared(projectId: string): void { pushFieldToShared(projectId, 'header'); }
 
 function logActivity(actionText: string): void {
   const p = getActiveProject();
@@ -393,24 +471,7 @@ function logActivity(actionText: string): void {
 }
 
 function pushRoomState(): void {
-  clearTimeout(syncPushTimer as ReturnType<typeof setTimeout>);
-  syncPushTimer = null;
-
-  const p = getActiveProject();
-  if (!p) return;
-
-  try {
-    // Read straight from the DOM for the active project's header, since that's
-    // the freshest source (p.header is only updated on blur via saveActiveProject).
-    pushProjectToShared(p.id, {
-      title: (document.getElementById('headerTitle') as HTMLElement).textContent!.trim(),
-      subtitle: (document.getElementById('headerSubtitle') as HTMLElement).textContent!.trim(),
-      theme: getSavedThemeColor()
-    });
-  } catch (e) {
-    console.error(e);
-    setSyncIndicator('problem', 'Save failed: ' + (e as Error).message);
-  }
+  if (activeProjectId) pushProjectToShared(activeProjectId);
 }
 
 export {
@@ -423,12 +484,8 @@ export {
   clearPendingWrite,
   hasPendingWriteForProject,
   pushProjectToShared,
-  resetSyncedFromProject,
-  markItemSynced,
-  forgetSyncedItem,
-  isItemDirty,
-  hasDirtyItems,
-  pendingItemIds,
+  createProjectOnServer,
+  keepUnsent,
   removeProjectFromShared,
   pruneStrayEmptyProjects,
   deleteFromSharedMap,

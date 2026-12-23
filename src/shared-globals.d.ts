@@ -56,7 +56,7 @@ declare global {
   var DUE_MARKER_TASK_ID: string;
   // `close` is required because src/sync/outbound.ts's logout() calls
   // roomSocket.close() directly.
-  var roomSocket: { readyState: number; send: (data: string) => void; close: () => void; addEventListener: (type: string, listener: (event: any) => void) => void } | null;
+  var roomSocket: { readyState: number; send: (data: string) => void; close: () => void; reconnect?: () => void; addEventListener: (type: string, listener: (event: any) => void) => void } | null;
   var roomEverConnected: boolean;
   var pendingWrites: Map<string, { msg: Record<string, unknown>; sentAt: number }>;
   var latestPresenceUsers: PresenceUser[];

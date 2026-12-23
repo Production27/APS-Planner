@@ -1,20 +1,29 @@
-// Inbound sync: receiving and merging other people's changes in.
-// handleRoomMessage/synthesizeJobFromOrphanCard/safeMergeInto/
-// scheduleOrphanRecovery/healOrphanedJobCards/healOrphanedPhaseCards/
-// healOrphanedCardsForProject/applyRoomSnapshot/
-// refreshActiveProjectFromShared, plus the focusout listener that
-// catches up a deferred remote refresh. This is the actual
-// conflict-resolution code that decides what happens when a remote
-// snapshot arrives while a local edit may still be in flight — the one
-// place in the whole app where a bug could silently overwrite or lose a
-// teammate's work instead of just misbehaving on one screen.
+// Inbound sync: what the server sends, merged into what's here.
 //
-// mergeTombstones() (src/app/boot.ts, also read by src/sync/outbound.ts)
-// is referenced here as an ambient global rather than imported — no
-// natural single owner among the sync files.
-import { isBusyEditing } from './connection';
+// Snapshots (on every connect), deltas (one change) and the answer to a
+// save that clashed all go through receiveItem()/receiveField(), so there
+// is one rule: something with no unsent change here is simply replaced;
+// something with one is merged (src/sync/merge.ts), item by item and field
+// by field. Whatever is still different afterwards is sent again
+// (src/sync/outbound.ts).
+//
+// The live arrays (jobs, boardCards, ...) are always brought up to date at
+// once, also while a form is open or something is being dragged; only the
+// redraw waits (pendingRemoteRefresh). Existing objects are updated in
+// place, so a drag or form holding on to a job or task keeps the live one.
+import { isBusyEditing, connectionCaughtUp } from './connection';
 import { renderPresenceAvatars, PresenceUser } from './presence';
-import { clearPendingWrite, queueSharedSync, pushProjectToShared, pushRoomState, pruneStrayEmptyProjects, deleteCardFromShared, hasPendingWriteForProject, resetSyncedFromProject, markItemSynced, forgetSyncedItem, isItemDirty, hasDirtyItems, pendingItemIds } from './outbound';
+import {
+  queueSharedSync, createProjectOnServer, pruneStrayEmptyProjects, deleteCardFromShared, keepUnsent, takeAnswered,
+  connectionReady, sendWaitingOps, retryLater, savedFine, pendingDeleteIds, dropProjectWrites, isReady, SentItem,
+} from './outbound';
+import { serverCopy, forgetProject, fieldValue, setFieldValue, itemKey, copyVersion, unsavedItems, unsavedFields } from './server-copy';
+import { adoptWaiting } from './outbox';
+import { merge3, clone, same, sameItem, patchInPlace, settleUnanswered, differences } from './merge';
+import { tellLost, visibleChanges, itemName, notify } from './notices';
+import { heldDelete, heldDeleteIds } from '../app/undo';
+import { SYNC_KINDS, FIELD_NAMES } from '../../worker/src/sync-wire';
+import type { SyncKind, FieldName, WireProject, WireProjectDelta, AckMessage, ErrorMessage, ItemResult } from '../../worker/src/sync-wire';
 import { renderGantt, isGanttReorderAnimating, GANTT_REORDER_MS } from '../views/gantt';
 import { renderBoard } from '../views/board';
 import { renderCalendar, ensureCalendarEventIds } from '../views/calendar';
@@ -22,7 +31,7 @@ import { genId } from '../utils/id';
 import { DEFAULT_THEME_COLOR, applyProjectBgVisual } from '../app/theme';
 import { ensureCardIds, ensureJobAndTaskIds } from '../core/jobs';
 import { Job } from '../core/types';
-import { enforceFixedProjectSet } from '../app/project';
+import { enforceFixedProjectSet, alignActiveProject, showLiveArrays, leaveActiveProject } from '../app/project';
 import { renderActivityLogSidebar } from '../app/activity-log';
 import { isPanelActive } from '../utils/ui';
 import { renderMyChecklist } from '../views/checklist';
@@ -46,51 +55,314 @@ declare global {
   function refreshArchivedJobsListIfOpen(): void;
 }
 
-// A project's board logo and archived flag (Projects window,
-// src/app/projects-admin.ts) ride in its header. Returns true when either
-// changed, so the project list and the logo get redrawn.
-function copyLogoAndArchived(local: any, remoteHeader: any): boolean {
-  let changed = false;
-  if (typeof remoteHeader.logo === 'string' && remoteHeader.logo !== local.header.logo) { local.header.logo = remoteHeader.logo; changed = true; }
-  if (typeof remoteHeader.archived === 'boolean' && remoteHeader.archived !== !!local.header.archived) { local.header.archived = remoteHeader.archived; changed = true; }
-  if (changed && activeProjectId && projects[activeProjectId] === local) applyProjectBgVisual();
-  return changed;
-}
-
 function handleRoomMessage(msg: any): void {
   if (!msg || typeof msg.type !== 'string') return;
+  switch (msg.type) {
+    case 'snapshot': {
+      const isFirst = !roomEverConnected;
+      roomEverConnected = true;
+      applyRoomSnapshot(msg.projects || {}, isFirst);
+      connectionReady(typeof msg.sync === 'number' ? msg.sync : 0);
+      connectionCaughtUp();
+      refreshNotifications();
+      return;
+    }
+    case 'delta':
+      applyRoomDelta(msg.projects || {});
+      refreshNotifications();
+      return;
+    case 'presence':
+      latestPresenceUsers = msg.users || [];
+      renderPresenceAvatars();
+      return;
+    case 'ack': handleAck(msg); return;
+    // Someone changed the same field first. The snapshot right behind this
+    // brings their version; ours is merged into it and sent again.
+    case 'rejected': takeAnswered(msg.msgId); return;
+    case 'error': handleError(msg); return;
+  }
+}
 
-  if (msg.type === 'snapshot') {
-    const isFirst = !roomEverConnected;
-    roomEverConnected = true;
-    applyRoomSnapshot(msg.projects || {}, isFirst);
-    refreshNotifications();
+// ===== One item from the server =====
+
+function localList(proj: any, kind: SyncKind): any[] {
+  if (!Array.isArray(proj[kind])) proj[kind] = [];
+  return proj[kind];
+}
+function normalizeIncoming(kind: SyncKind, item: any): any {
+  if (kind === 'jobs') { ensureJobAndTaskIds([item] as Job[]); if (!item.notes) item.notes = ''; }
+  else if (kind === 'boardCards') ensureCardIds([item]);
+  else ensureCalendarEventIds([item]);
+  return item;
+}
+
+// Takes in the server's version of one item. True if anything here changed.
+function receiveItem(projectId: string, kind: SyncKind, incoming: any, at?: Map<string, any>): boolean {
+  const proj = projects[projectId];
+  const id = String(incoming.id);
+  // A job deleted here a moment ago, still undoable: keep the held copy up
+  // to date, so Undo brings back the current job.
+  const held = heldDelete(projectId, kind, id);
+  if (!held && proj.deletedIds && proj.deletedIds[id]) return false;
+  const theirs = normalizeIncoming(kind, clone(incoming));
+  const copy = serverCopy(projectId);
+  const key = itemKey(kind, id);
+  let base = copy.items[kind].get(id);
+  const sent = copy.unanswered.get(key);
+  if (sent) { base = settleUnanswered(base, sent, theirs); copy.unanswered.delete(key); }
+  copy.items[kind].set(id, theirs);
+  copy.refused.delete(key);
+
+  const list = localList(proj, kind);
+  const mine = held || (at ? at.get(id) : list.find(function (x) { return x && String(x.id) === id; }));
+  if (!mine) { list.push(clone(theirs)); return true; }
+  let next = theirs;
+  if (!base || !sameItem(mine, base)) {
+    const result = merge3(kind, base, mine, theirs);
+    next = result.merged;
+    tellLost(projectId, kind, mine, result.lost);
+  }
+  const changed = !sameItem(mine, next);
+  if (changed) patchInPlace(mine, next);
+  mine.updatedAt = theirs.updatedAt;
+  return changed && !held;
+}
+
+// The server no longer has this item.
+function receiveRemoval(projectId: string, kind: SyncKind, id: string): boolean {
+  const proj = projects[projectId];
+  const copy = serverCopy(projectId);
+  const known = copy.items[kind].get(id);
+  copy.items[kind].delete(id);
+  copy.unanswered.delete(itemKey(kind, id));
+  copy.refused.delete(itemKey(kind, id));
+  const held = heldDelete(projectId, kind, id);
+  if (held) { heldDelete(projectId, kind, id, true); return false; }
+  const list = localList(proj, kind);
+  const at = list.findIndex(function (x) { return x && String(x.id) === id; });
+  if (at === -1) return false;
+  const mine = list[at];
+  list.splice(at, 1);
+  // Not worth a word for a card: it goes when its job or phase goes.
+  if (kind !== 'boardCards' && visibleChanges(projectId, kind, mine, known ? differences(kind, mine, known) : [{ path: ['name'], mine: '', theirs: '' }]).length) {
+    notify(itemName(projectId, kind, mine) + ' was deleted by someone else, so your last change to it was not saved.');
+  }
+  return true;
+}
+
+// The server's value of a whole-project field, and its revision.
+function receiveField(projectId: string, field: FieldName, value: any, rev: number): boolean {
+  const proj = projects[projectId];
+  const copy = serverCopy(projectId);
+  let base = copy.fields[field].value;
+  const sent = copy.unanswered.get(field);
+  if (sent !== undefined) { base = settleUnanswered(base, sent, value); copy.unanswered.delete(field); }
+  copy.fields[field] = { value: clone(value), rev: rev };
+  const mine = fieldValue(proj, field);
+  let next = value;
+  if (copy.editedFields.has(field)) {
+    const result = merge3('field', base, mine, value);
+    next = result.merged;
+    tellLost(projectId, 'field', null, result.lost, FIELD_NAME[field]);
+  }
+  if (same(mine, next)) return false;
+  setFieldValue(proj, field, next);
+  return true;
+}
+const FIELD_NAME: Record<FieldName, string> = { boardColumns: 'Boards', fieldOptions: 'Field choices', workflowItems: 'Workflow', header: 'Project' };
+
+// The fields present in a snapshot or delta.
+function receiveFields(projectId: string, remote: WireProject): { changed: boolean; listChanged: boolean } {
+  const proj = projects[projectId];
+  const revs = remote.fieldRevisions || {} as Record<FieldName, number>;
+  const rev = function (f: FieldName): number { return typeof revs[f] === 'number' ? revs[f] : serverCopy(projectId).fields[f].rev; };
+  let changed = false, listChanged = false;
+  // An empty column list means "none stored yet", not "all deleted".
+  if (Array.isArray(remote.boardColumns) && remote.boardColumns.length) changed = receiveField(projectId, 'boardColumns', remote.boardColumns, rev('boardColumns')) || changed;
+  if (Array.isArray(remote.workflowItems)) changed = receiveField(projectId, 'workflowItems', remote.workflowItems, rev('workflowItems')) || changed;
+  if (remote.fieldOptions && typeof remote.fieldOptions === 'object') {
+    // Choices this browser knows that the server never stored stay.
+    changed = receiveField(projectId, 'fieldOptions', safeMergeInto(Object.assign({}, serverCopy(projectId).fields.fieldOptions.value), remote.fieldOptions), rev('fieldOptions')) || changed;
+  }
+  if (remote.header || typeof remote.name === 'string') {
+    const known = Object.assign({}, serverCopy(projectId).fields.header.value || fieldValue(proj, 'header'));
+    if (typeof remote.name === 'string') known.name = remote.name;
+    ['title', 'subtitle', 'theme', 'logo', 'archived'].forEach(function (k) {
+      const v = remote.header && remote.header[k];
+      if (v !== undefined && v !== null && !(k === 'theme' && !v)) known[k] = v;
+    });
+    const before = clone(fieldValue(proj, 'header'));
+    if (receiveField(projectId, 'header', known, rev('header'))) {
+      changed = true;
+      const after = fieldValue(proj, 'header');
+      listChanged = ['name', 'logo', 'archived'].some(function (k) { return !same(before[k], after[k]); });
+      if (projectId === activeProjectId && before.logo !== after.logo) applyProjectBgVisual();
+    }
+  }
+  FIELD_NAMES.forEach(function (f) { if (typeof revs[f] === 'number') serverCopy(projectId).fields[f].rev = revs[f]; });
+  proj.fieldRevisions = Object.assign({ boardColumns: 0, fieldOptions: 0, header: 0, workflowItems: 0 }, proj.fieldRevisions, remote.fieldRevisions);
+  return { changed: changed, listChanged: listChanged };
+}
+
+function sortJobs(proj: any): void {
+  proj.jobs.sort(function (a: any, b: any) { return (a.order || 0) - (b.order || 0) || (String(a.id) < String(b.id) ? -1 : 1); });
+}
+
+// ===== The server's answers =====
+
+function handleAck(msg: AckMessage): void {
+  const answered = takeAnswered(String(msg.msgId));
+  if (answered.field) {
+    const { projectId, field, value } = answered.field;
+    if (projects[projectId]) {
+      const known = serverCopy(projectId).fields[field];
+      const rev = typeof msg.newFieldRevision === 'number' ? msg.newFieldRevision : known.rev + 1;
+      serverCopy(projectId).fields[field] = { value: value, rev: rev };
+      if (projects[projectId].fieldRevisions) projects[projectId].fieldRevisions[field] = rev;
+      savedFine(projectId);
+      afterAnswer(projectId, false);
+    }
+  } else if (answered.batch) {
+    const { projectId, items, create } = answered.batch;
+    if (!projects[projectId]) return;
+    if (create) serverCopy(projectId).creating = false;
+    if (projectId === activeProjectId) alignActiveProject();
+    let changed = false;
+    items.forEach(function (it) {
+      const result = msg.items && msg.items.find(function (r) { return r.kind === it.kind && String(r.id) === it.id; });
+      changed = settleItem(projectId, it, result, !msg.items) || changed;
+    });
+    savedFine(projectId);
+    if (create) {
+      // The project exists now: its columns, options and activity can follow.
+      const header = serverCopy(projectId).fields.header;
+      if (!header.value) header.value = clone(fieldValue(projects[projectId], 'header'));
+      sendWaitingOps();
+    }
+    afterAnswer(projectId, changed);
+  } else keepUnsent();
+}
+function afterAnswer(projectId: string, changed: boolean): void {
+  if (changed) afterChanges(projectId, true);
+  resend(projectId);
+  keepUnsent();
+}
+
+// What the server did with one item of a batch.
+function settleItem(projectId: string, it: SentItem, result: ItemResult | undefined, olderServer: boolean): boolean {
+  const proj = projects[projectId];
+  const copy = serverCopy(projectId);
+  const list = localList(proj, it.kind);
+  const mine = heldDelete(projectId, it.kind, it.id) || list.find(function (x) { return x && String(x.id) === it.id; });
+  if (!result) {
+    // An older server only says "received". If nobody else's version came in
+    // since, ours is what it has; otherwise the item stays unsaved and goes
+    // out again.
+    if (olderServer && mine && copyVersion(projectId, it.kind, it.id) === it.base) copy.items[it.kind].set(it.id, it.content);
+    return false;
+  }
+  switch (result.status) {
+    case 'saved':
+    case 'same':
+      if (!mine) return false;
+      it.content.updatedAt = result.version;
+      mine.updatedAt = result.version;
+      copy.items[it.kind].set(it.id, it.content);
+      copy.lastSaved.set(itemKey(it.kind, it.id), it.content);
+      return false;
+    case 'conflict':
+    case 'stale':
+      return result.item ? receiveItem(projectId, it.kind, result.item) : false;
+    case 'deleted':
+      return receiveRemoval(projectId, it.kind, it.id);
+    case 'refused':
+      return settleRefused(projectId, it, result, mine);
+  }
+  return false;
+}
+
+function settleRefused(projectId: string, it: SentItem, result: ItemResult, mine: any): boolean {
+  const copy = serverCopy(projectId);
+  const name = itemName(projectId, it.kind, it.content);
+  if (result.reason === 'invalid') {
+    copy.refused.set(itemKey(it.kind, it.id), it.content);
+    notify(name + ' could not be saved: something in it isn’t accepted. Change it and it will be tried again.');
+    return false;
+  }
+  if (!result.item) {
+    // New, and this account may not add it. A card is only the app filling
+    // in for a job without one: keep it here, don't send it again.
+    if (it.kind === 'boardCards') { copy.refused.set(itemKey(it.kind, it.id), it.content); return false; }
+    const list = localList(projects[projectId], it.kind);
+    const at = list.indexOf(mine);
+    if (at !== -1) list.splice(at, 1);
+    notify(name + ' was not added: your account isn’t allowed to add ' + (it.kind === 'jobs' ? 'jobs.' : 'events.'));
+    return at !== -1;
+  }
+  const theirs = normalizeIncoming(it.kind, clone(result.item));
+  copy.items[it.kind].set(it.id, theirs);
+  if (!mine) return false;
+  const said = visibleChanges(projectId, it.kind, it.content, differences(it.kind, it.content, theirs));
+  if (!said.length) { mine.updatedAt = theirs.updatedAt; copy.refused.set(itemKey(it.kind, it.id), it.content); return false; }
+  // Back to what the server has, keeping anything typed since.
+  patchInPlace(mine, merge3(it.kind, it.content, mine, theirs).merged);
+  mine.updatedAt = theirs.updatedAt;
+  notify(name + ': your account isn’t allowed to change the ' + said.slice(0, 3).join(', ') + ', so it was put back.');
+  return true;
+}
+
+function handleError(msg: ErrorMessage): void {
+  console.error('Room reported an error processing a message', msg);
+  if (msg.msgId === undefined) return;
+  const answered = takeAnswered(String(msg.msgId));
+  const projectId = answered.batch ? answered.batch.projectId : answered.field ? answered.field.projectId : answered.op ? String(answered.op.projectId) : '';
+  if (!projectId) return;
+  if (msg.retry || /failed to save/i.test(msg.message || '')) {
+    retryLater(projectId, answered.batch || answered.field ? undefined : answered.op);
+    keepUnsent();
     return;
   }
-  if (msg.type === 'delta') {
-    applyRoomDelta(msg.projects || {});
-    refreshNotifications();
-    return;
+  const proj = projects[projectId];
+  if (answered.field && proj) {
+    const { field, value } = answered.field;
+    const copy = serverCopy(projectId);
+    if (copy.fields[field].value !== undefined) setFieldValue(proj, field, merge3('field', value, fieldValue(proj, field), copy.fields[field].value).merged);
+    copy.editedFields.delete(field);
+    notify(FIELD_NAME[field] + ': your change could not be saved, so it was put back. (' + msg.message + ')');
+    afterChanges(projectId, true);
+  } else if (answered.batch && proj) {
+    // The whole batch was turned down (an older server does that when one
+    // item in it isn't allowed).
+    answered.batch.items.forEach(function (it) { serverCopy(projectId).refused.set(itemKey(it.kind, it.id), it.content); });
+    if (answered.batch.items.some(function (it) { const base = serverCopy(projectId).items[it.kind].get(it.id); return visibleChanges(projectId, it.kind, it.content, base ? differences(it.kind, it.content, base) : [{ path: ['name'], mine: '', theirs: '' }]).length && it.kind !== 'boardCards'; })) {
+      notify('Your last change could not be saved: ' + msg.message);
+    }
+  } else if (answered.op && proj && (answered.op.type === 'deleteFromMap' || answered.op.type === 'recordTombstone')) {
+    // The delete didn't happen: get the item back.
+    if (proj.deletedIds) delete proj.deletedIds[String(answered.op.id)];
+    notify('That could not be deleted: ' + msg.message);
+    if (roomSocket && roomSocket.reconnect) roomSocket.reconnect();
   }
-  if (msg.type === 'presence') {
-    latestPresenceUsers = msg.users || [];
-    renderPresenceAvatars();
-    return;
-  }
-  if (msg.type === 'ack') {
-    clearPendingWrite(msg.msgId);
-    return;
-  }
-  if (msg.type === 'rejected') {
-    console.warn('Room rejected a stale write (a fresh snapshot follows to re-sync)', msg);
-    clearPendingWrite(msg.msgId);
-    return;
-  }
-  if (msg.type === 'error') {
-    console.error('Room reported an error processing a message', msg);
-    if (msg.msgId) clearPendingWrite(msg.msgId);
-    return;
-  }
+  keepUnsent();
+}
+
+// ===== After something changed =====
+
+function resend(projectId: string): void {
+  // Also what the refresh just tidied up locally (a missing card, a stage).
+  if (isReady() && projects[projectId] && (unsavedItems(projectId).length || unsavedFields(projectId).length)) queueSharedSync(projectId);
+}
+
+// Shows changes to a project's data. The live arrays are switched over at
+// once; the redraw waits while someone is typing or dragging.
+function afterChanges(projectId: string, changed: boolean): void {
+  saveProjects();
+  if (!changed || projectId !== activeProjectId) return;
+  healOrphanedCardsForProject(projects[projectId], projectId);
+  showLiveArrays();
+  if (isBusyEditing()) pendingRemoteRefresh = true;
+  else { pendingRemoteRefresh = false; refreshActiveProjectFromShared(); }
+  updateProjectToggle();
 }
 
 // Best-effort recovery for a board card whose jobId doesn't match any job
@@ -168,7 +440,7 @@ function scheduleOrphanRecovery(key: string, projectId: string, recheckFn: (proj
     if (!recheckFn(proj)) return;
     recoverFn(proj);
     if (projectId === activeProjectId) refreshActiveProjectFromShared();
-    queueSharedSync();
+    queueSharedSync(projectId);
   }, ORPHAN_RECOVERY_GRACE_MS);
 }
 
@@ -180,7 +452,7 @@ function scheduleOrphanRecovery(key: string, projectId: string, recheckFn: (proj
 // re-link it, after a grace period in case the job is just still in
 // flight.
 function healOrphanedJobCards(local: any, projectId: string): void {
-  const orphanCards = local.boardCards.filter(function (c: any) { return c.jobId && !local.jobs.some(function (j: any) { return j.id === c.jobId; }); });
+  const orphanCards = local.boardCards.filter(function (c: any) { return c.jobId && !local.jobs.some(function (j: any) { return j.id === c.jobId; }) && !heldDelete(projectId, 'jobs', String(c.jobId)); });
   if (!orphanCards.length) return;
   const staleCards = orphanCards.filter(function (c: any) { return local.deletedIds[String(c.jobId)]; });
   const trulyOrphaned = orphanCards.filter(function (c: any) { return !local.deletedIds[String(c.jobId)]; });
@@ -189,7 +461,7 @@ function healOrphanedJobCards(local: any, projectId: string): void {
     console.warn('applyRoomSnapshot: dropping ' + staleCards.length + ' card(s) whose job was deliberately deleted for project ' + projectId, staleCards.map(function (c: any) { return { cardId: c.id, title: c.title, jobId: c.jobId }; }));
     local.boardCards = local.boardCards.filter(function (c: any) { return staleCards.indexOf(c) === -1; });
     staleCards.forEach(function (c: any) { deleteCardFromShared(projectId, c.id); });
-    queueSharedSync();
+    queueSharedSync(projectId);
   }
 
   trulyOrphaned.forEach(function (card: any) {
@@ -225,7 +497,7 @@ function healOrphanedPhaseCards(local: any, projectId: string): void {
     console.warn('applyRoomSnapshot: dropping ' + stalePhaseCards.length + ' card(s) whose phase was deliberately deleted for project ' + projectId, stalePhaseCards.map(function (c: any) { return { cardId: c.id, title: c.title, phaseId: c.phaseId }; }));
     local.boardCards = local.boardCards.filter(function (c: any) { return stalePhaseCards.indexOf(c) === -1; });
     stalePhaseCards.forEach(function (c: any) { deleteCardFromShared(projectId, c.id); });
-    queueSharedSync();
+    queueSharedSync(projectId);
   }
 
   trulyPhaseOrphaned.forEach(function (card: any) {
@@ -254,392 +526,185 @@ function healOrphanedCardsForProject(local: any, projectId: string): void {
   healOrphanedPhaseCards(local, projectId);
 }
 
-function applyRoomSnapshot(remoteProjects: Record<string, any>, isFirstSnapshot: boolean): void {
-  if (!remoteProjects || typeof remoteProjects !== 'object') return;
+// ===== A whole project, or all of them =====
 
-  // The phases below are split into named nested functions purely for
-  // readability — same closures, same execution order, zero behavior
-  // change. remoteIds/activeDataChanged/listChanged/busy are shared
-  // across the per-project loop and the 3 post-loop phases, so they're
-  // declared here rather than threaded through as parameters.
-  const remoteIds = new Set<string>();
-  let activeDataChanged = false;
-  let listChanged = false;
-  const busy = isBusyEditing();
+function newLocalProject(projectId: string, remote: WireProject): any {
+  const name = remote.name || 'Untitled Project';
+  return {
+    id: projectId, name: name, jobs: [], boardColumns: clone(DEFAULT_BOARD_COLUMNS), workflowItems: [], boardCards: [], calendarEvents: [],
+    deletedIds: {}, fieldOptions: {}, header: { title: name, subtitle: '', theme: DEFAULT_THEME_COLOR, bgPhoto: null, boardBgPhoto: null },
+  };
+}
 
-  Object.keys(remoteProjects).forEach(function (projectId) {
-    const entry = remoteProjects[projectId];
-    remoteIds.add(projectId);
-    const isActive = projectId === activeProjectId;
+// Everything the server has in one project. What it doesn't have is gone,
+// unless it is new here and just hasn't been sent.
+function receiveProject(projectId: string, remote: WireProject): { changed: boolean; listChanged: boolean } {
+  let changed = false, listChanged = false;
+  if (!projects[projectId]) { projects[projectId] = newLocalProject(projectId, remote); changed = listChanged = true; }
+  const proj = projects[projectId];
+  const copy = serverCopy(projectId);
+  copy.creating = false;
+  copy.refused.clear();
 
-    if (!entry || typeof entry !== 'object') {
-      console.warn('applyRoomSnapshot: skipping malformed entry for', projectId);
-      return;
-    }
+  // The server's list of deleted ids replaces ours (after a backup is
+  // restored it is shorter), plus deletes of ours it hasn't had yet.
+  const ours: Record<string, number> = {};
+  pendingDeleteIds(projectId).concat(heldDeleteIds(projectId)).forEach(function (id) { ours[id] = Date.now(); });
+  proj.deletedIds = mergeTombstones(remote.deletedIds || {}, ours);
 
-    const remoteName = entry.name;
-    const remoteJobs = entry.jobs || {};
-    const remoteCards = entry.boardCards || {};
-    const remoteCalEvents = entry.calendarEvents || {};
-    const remoteColumns = entry.boardColumns;
-    const remoteWorkflowItems = entry.workflowItems;
-    const remoteFieldOpts = entry.fieldOptions;
-    const remoteHeader = entry.header;
-    const remoteDeletedIds = entry.deletedIds;
-    const remoteActivityLog = entry.activityLog;
-    const remoteFieldRevisions = entry.fieldRevisions;
-
-    // local/isActive/projectId/entry/the remote* extractions above are
-    // freshly computed each loop iteration and consumed by most of the
-    // sub-concerns below — keeping the next two as nested functions
-    // sharing THIS iteration's closure avoids threading them through
-    // parameters on every call, while still keeping each sub-concern
-    // separately named and readable.
-    let local = projects[projectId];
-
-    function resolveLocalProject(): void {
-      if (!local) {
-        local = {
-          id: projectId,
-          name: remoteName || 'Untitled Project',
-          jobs: [],
-          boardColumns: JSON.parse(JSON.stringify(DEFAULT_BOARD_COLUMNS)),
-          workflowItems: [],
-          boardCards: [],
-          calendarEvents: [],
-          deletedIds: {},
-          fieldOptions: {},
-          header: { title: remoteName || 'Untitled Project', subtitle: '', theme: DEFAULT_THEME_COLOR, bgPhoto: null, boardBgPhoto: null }
-        };
-        projects[projectId] = local;
-        listChanged = true;
-      }
-
-      if (typeof remoteName === 'string' && remoteName !== local.name) {
-        local.name = remoteName;
-        listChanged = true;
-      }
-    }
-
-    function mergeProjectFields(): void {
-      // ── delete tombstones ── merged/pruned before jobs/cards/events below
-      // so they can be filtered against it. Always safe to merge in — a
-      // tombstone only ever adds deletion knowledge, it can't itself wipe
-      // out data the way blindly re-deriving jobs/cards/events below can.
-      local.deletedIds = mergeTombstones(local.deletedIds, remoteDeletedIds);
-
-      // If a write for this project is still unacked, this snapshot may be
-      // racing ahead of it (broadcast by something unrelated) and not yet
-      // reflect it — re-deriving local.jobs/boardCards/calendarEvents from
-      // it now would clobber an optimistic local add/edit before it ever
-      // reaches the server. Skip it for just this project on just this
-      // snapshot; the DO always broadcasts a fresh snapshot immediately
-      // after accepting any write, so the very next one (once acked) will
-      // already include our change and is safe to apply normally.
-      const projectSyncPending = hasPendingWriteForProject(projectId);
-
-      // ── jobs (now a plain {id: job} object from the server, not a LiveMap) ──
-      if (!projectSyncPending) {
-        const j = Object.values(remoteJobs).filter(function (job: any) { return !local.deletedIds[String(job.id)]; });
-        ensureJobAndTaskIds(j as Job[]);
-        j.forEach(function (job: any) { if (!job.notes) job.notes = ''; });
-        j.sort(function (a: any, b: any) { return (a.order || 0) - (b.order || 0); });
-        local.jobs = j;
-      }
-
-      // ── columns ──
-      if (Array.isArray(remoteColumns) && remoteColumns.length) local.boardColumns = remoteColumns;
-
-      // ── workflow items ── unlike boardColumns above, an empty array is a
-      // legitimate real state (no items defined yet) rather than "hasn't
-      // loaded" — the length check boardColumns uses would otherwise make
-      // deleting the very last item unsyncable.
-      if (Array.isArray(remoteWorkflowItems)) local.workflowItems = remoteWorkflowItems;
-
-      // ── cards ──
-      if (!projectSyncPending) {
-        const c = Object.values(remoteCards).filter(function (card: any) { return !local.deletedIds[String(card.id)]; }) as any[];
-        ensureCardIds(c);
-        local.boardCards = c;
-      }
-
-      // ── calendar-only events ──
-      if (!projectSyncPending) {
-        const ce = Object.values(remoteCalEvents).filter(function (ev: any) { return !local.deletedIds[String(ev.id)]; });
-        ensureCalendarEventIds(ce as any);
-        local.calendarEvents = ce;
-      }
-
-      // Jobs/cards/events now match the server exactly — record that, so
-      // the next save only sends what changes from here (see syncedJson
-      // in src/sync/outbound.ts).
-      if (!projectSyncPending) resetSyncedFromProject(projectId, local);
-
-      // ── fields ──
-      if (remoteFieldOpts) local.fieldOptions = safeMergeInto(Object.assign({}, local.fieldOptions), remoteFieldOpts);
-
-      // ── header ── same race this project's jobs/cards/events are guarded
-      // against above: a snapshot arriving while our own header edit (title,
-      // subtitle, or theme/color) is still in flight could otherwise revert
-      // it to whatever the server had before that edit landed — reported
-      // live as "changing the header color defaults back to red."
-      if (remoteHeader && !projectSyncPending) {
-        if (typeof remoteHeader.title === 'string') local.header.title = remoteHeader.title;
-        if (typeof remoteHeader.subtitle === 'string') local.header.subtitle = remoteHeader.subtitle;
-        if (remoteHeader.theme) local.header.theme = remoteHeader.theme;
-        if (copyLogoAndArchived(local, remoteHeader)) listChanged = true;
-      }
-
-      // ── activity log — plain array now, no LiveList wrapping to unwrap ──
-      if (Array.isArray(remoteActivityLog)) local.activityLog = remoteActivityLog;
-
-      // ── field revisions — what pushFieldToShared() needs to include as
-      // baseFieldRevision next time it changes boardColumns/fieldOptions/
-      // header, so the server can tell a stale write from a current one.
-      // See worker/src/room-state.ts's handleSetWholeField().
-      local.fieldRevisions = remoteFieldRevisions || local.fieldRevisions || { boardColumns: 0, fieldOptions: 0, header: 0, workflowItems: 0 };
-    }
-
-    resolveLocalProject();
-    mergeProjectFields();
-
-    // healOrphanedCardsForProject() (job-level + phase-level card-orphan
-    // self-healing, via scheduleOrphanRecovery()) is scoped to isActive
-    // only — that's the only project whose merged local.jobs is actually
-    // being viewed/relied on for immediate feedback right now.
-    if (isActive) {
-      healOrphanedCardsForProject(local, projectId);
-      activeDataChanged = true;
-    }
-  });
-
-  function pruneRemovedProjects(): void {
-    Object.keys(projects).forEach(function (localId) {
-      if (remoteIds.has(localId)) return;
-      if (Object.keys(projects).length <= 1) return;
-      if (localId === activeProjectId) {
-        const survivor = Object.keys(projects).find(function (id) { return id !== localId; });
-        if (survivor) {
-          activeProjectId = survivor;
-          delete projects[localId];
-          listChanged = true;
-          activeDataChanged = true;
-        }
+  SYNC_KINDS.forEach(function (kind) {
+    const incoming = remote[kind] || {};
+    const items = Object.values(incoming).filter(function (x) { return x && typeof x === 'object'; });
+    // Old jobs without an order get their place in the list, not all 0.
+    if (kind === 'jobs') ensureJobAndTaskIds(items as unknown as Job[]);
+    const list = localList(proj, kind);
+    const at = new Map<string, any>(list.filter(Boolean).map(function (x) { return [String(x.id), x]; }));
+    const place = new Map<string, number>();
+    items.forEach(function (item, i) {
+      place.set(String(item.id), i);
+      if (receiveItem(projectId, kind, item, at)) changed = true;
+    });
+    new Set([...at.keys(), ...copy.items[kind].keys()]).forEach(function (id) {
+      if (place.has(id)) {
+        const here = list.indexOf(at.get(id));
+        if (here !== -1 && proj.deletedIds[id]) { list.splice(here, 1); changed = true; }
         return;
       }
-      delete projects[localId];
-      listChanged = true;
+      if (copy.items[kind].has(id) || proj.deletedIds[id]) { if (receiveRemoval(projectId, kind, id)) changed = true; }
     });
-  }
-
-  function bootstrapFirstSnapshot(): void {
-    if (!isFirstSnapshot) return;
-    // First snapshot of this page load: if the room already has real
-    // data, adopt it (same handling as every other snapshot, just once
-    // more explicitly named here for clarity); if the room is completely
-    // empty, seed it from whatever's in this browser's local project
-    // list, then converge onto the fixed two-project set either way.
-    const hasRemoteData = Object.keys(remoteProjects).length > 0;
-    if (!hasRemoteData) {
-      pushRoomState();
+    if (kind !== 'jobs') {
+      const rank = function (x: any): number { const p = place.get(String(x.id)); return p === undefined ? Infinity : p; };
+      const was = list.map(function (x) { return x.id; }).join();
+      list.sort(function (a, b) { const x = rank(a), y = rank(b); return x === y ? 0 : x - y; });
+      if (was !== list.map(function (x) { return x.id; }).join()) changed = true;
     }
-    const fixedChangedIds = enforceFixedProjectSet();
-    if (fixedChangedIds.length) {
-      // Only push these locally-fabricated placeholders to the shared room
-      // when it was genuinely empty to begin with. A device whose own
-      // local storage happens to be empty/fresh (first-ever load, cleared
-      // cache) always fabricates 2 local placeholders here regardless of
-      // what the room already has — pushing them unconditionally could
-      // spuriously create an extra project server-side even when the room
-      // already has real data (a stray empty "Untitled" project reached
-      // production this way — see git history for the diagnosis).
-      if (!hasRemoteData) {
-        fixedChangedIds.forEach(function (id) { pushProjectToShared(id); });
-      }
-      loadActiveProjectData();
-      renderAll();
-    }
-    // fetchRoomToken() (where this normally runs) resolves before the real
-    // room snapshot arrives, so `projects` may still only reflect stale/
-    // empty localStorage at that point — re-assert scoping now that
-    // enforceFixedProjectSet() above guarantees both fixed projects exist.
-    enforceProjectScopeForRole();
+  });
+  sortJobs(proj);
+  const fields = receiveFields(projectId, remote);
+  if (Array.isArray(remote.activityLog)) proj.activityLog = remote.activityLog;
+  copy.unanswered.clear();
+  return { changed: changed || fields.changed, listChanged: listChanged || fields.listChanged };
+}
+
+// A project was removed on the server. The open one gets the same careful
+// goodbye as a switch by hand (forms closed, undo finished).
+function receiveProjectRemoval(projectId: string, quietly: boolean, staying?: Record<string, unknown>): boolean {
+  if (!projects[projectId] || Object.keys(projects).length <= 1) return false;
+  const name = projects[projectId].name;
+  const wasActive = projectId === activeProjectId;
+  if (wasActive) {
+    leaveActiveProject();
+    const others = Object.keys(projects).filter(function (id) { return id !== projectId; });
+    activeProjectId = others.find(function (id) { return staying && staying[id]; }) || others[0];
   }
+  delete projects[projectId];
+  dropProjectWrites(projectId);
+  forgetProject(projectId);
+  if (wasActive && !quietly) notify('The project “' + name + '” was removed. You are now in “' + projects[activeProjectId as string].name + '”.');
+  return wasActive;
+}
 
-  function triggerPostSnapshotRefresh(): void {
-    if (activeDataChanged) {
-      if (busy) {
-        pendingRemoteRefresh = true;
-      } else {
-        pendingRemoteRefresh = false;
-        refreshActiveProjectFromShared();
-      }
-    }
-    if (activeDataChanged || listChanged) updateProjectToggle();
+function applyRoomSnapshot(remoteProjects: Record<string, any>, isFirstSnapshot: boolean): void {
+  if (!remoteProjects || typeof remoteProjects !== 'object') return;
+  alignActiveProject();
+  let activeChanged = false;
+  let listChanged = false;
 
-    const sidebar = document.getElementById('activitySidebar');
-    if (sidebar && !sidebar.classList.contains('collapsed')) renderActivityLogSidebar();
+  Object.keys(remoteProjects).forEach(function (projectId) {
+    const remote = remoteProjects[projectId];
+    if (!remote || typeof remote !== 'object') { console.warn('applyRoomSnapshot: skipping malformed entry for', projectId); return; }
+    const r = receiveProject(projectId, remote);
+    if (r.listChanged) listChanged = true;
+    if (r.changed && projectId === activeProjectId) activeChanged = true;
+  });
 
-    // Real data (or the deliberate empty-room bootstrap) has now been
-    // merged and rendered above — safe to reveal the app. No-op if the
-    // loading screen was never shown (the normal, returning-device case).
-    if (isFirstSnapshot) hideFreshLoadOverlay();
+  const hasRemoteData = Object.keys(remoteProjects).length > 0;
+  Object.keys(projects).forEach(function (id) {
+    if (remoteProjects[id] || serverCopy(id).creating) return;
+    if (receiveProjectRemoval(id, isFirstSnapshot, remoteProjects)) activeChanged = true;
+    listChanged = true;
+  });
 
-    // See hasDirtyItems(): push what the refresh above normalized locally.
-    if (activeProjectId && hasDirtyItems(activeProjectId)) queueSharedSync();
-  }
-
-  pruneRemovedProjects();
+  // Changes kept from an earlier visit, for projects that weren't in this
+  // browser's copy until now.
+  adoptWaiting(true).forEach(function (id) { if (id === activeProjectId) activeChanged = true; });
 
   // See pruneStrayEmptyProjects() — catches a stray empty "Untitled
-  // Project" as soon as it syncs down, before it has a chance to "pop up"
-  // in the project switcher at all.
+  // Project" before it shows up in the project list.
   pruneStrayEmptyProjects();
 
-  saveProjects();
-
-  bootstrapFirstSnapshot();
-  triggerPostSnapshotRefresh();
-}
-
-// ===== Delta merge (sync protocol 2) =====
-// After each accepted write the server sends only what changed (see
-// worker/src/room-state.ts's computeRoomDelta()): per project, changed/
-// added jobs, cards and events keyed by id, removed ids, and any changed
-// top-level field. Merged item by item — unlike a full snapshot, which
-// had to be skipped for a whole project while any local write was in
-// flight — and an item is left alone when this browser has a change to
-// it the server doesn't have yet (not sent, or sent and not yet
-// acknowledged). The server's answer to that write (its echo, or a
-// rejection followed by a fresh snapshot) settles it.
-
-type DeltaKind = 'jobs' | 'boardCards' | 'calendarEvents';
-const DELTA_KINDS: DeltaKind[] = ['jobs', 'boardCards', 'calendarEvents'];
-
-function normalizeIncoming(kind: DeltaKind, item: any): any {
-  if (kind === 'jobs') { ensureJobAndTaskIds([item] as Job[]); if (!item.notes) item.notes = ''; }
-  else if (kind === 'boardCards') ensureCardIds([item]);
-  else ensureCalendarEventIds([item]);
-  return item;
-}
-
-// Local projects in the server's shape, so a rare structural change (a
-// whole project added or removed) can go through applyRoomSnapshot()'s
-// full, already-proven path instead of a second implementation of it.
-function localProjectsAsRemote(): Record<string, any> {
-  const out: Record<string, any> = {};
-  Object.keys(projects).forEach(function (pid) {
-    const p = projects[pid];
-    const toMap = function (arr: any[]) { const m: Record<string, any> = {}; (arr || []).forEach(function (x) { m[String(x.id)] = x; }); return m; };
-    out[pid] = {
-      name: p.name, jobs: toMap(p.jobs), boardCards: toMap(p.boardCards), calendarEvents: toMap(p.calendarEvents),
-      boardColumns: p.boardColumns, workflowItems: p.workflowItems, fieldOptions: p.fieldOptions, header: p.header,
-      deletedIds: p.deletedIds, activityLog: p.activityLog, fieldRevisions: p.fieldRevisions,
-    };
-  });
-  return out;
-}
-
-function applyRoomDelta(deltaProjects: Record<string, any>): void {
-  if (!deltaProjects || typeof deltaProjects !== 'object') return;
-
-  if (Object.keys(deltaProjects).some(function (pid) { const d = deltaProjects[pid]; return d && (d.replace || d.projectRemoved); })) {
-    const remote = localProjectsAsRemote();
-    Object.keys(deltaProjects).forEach(function (pid) {
-      const d = deltaProjects[pid];
-      if (d && d.projectRemoved) delete remote[pid];
-      else if (d && d.replace) remote[pid] = d.replace;
-    });
-    applyRoomSnapshot(remote, false);
-    Object.keys(deltaProjects).forEach(function (pid) { if (deltaProjects[pid] && deltaProjects[pid].replace && projects[pid]) resetSyncedFromProject(pid, projects[pid]); });
-    return;
+  if (isFirstSnapshot) {
+    // An empty room (a brand-new install) is started from this browser's
+    // open project.
+    if (enforceFixedProjectSet().length) activeChanged = true;
+    if (!hasRemoteData && activeProjectId) createProjectOnServer(activeProjectId);
   }
+  if (activeProjectId && projects[activeProjectId]) afterChanges(activeProjectId, activeChanged || isFirstSnapshot);
+  // The account may be limited to a project this browser didn't have yet.
+  if (isFirstSnapshot) enforceProjectScopeForRole();
+  if (listChanged) updateProjectToggle();
+  refreshActivitySidebar();
+  // Real data (or a started empty room) is on screen now — no-op if the
+  // loading screen was never shown.
+  if (isFirstSnapshot) hideFreshLoadOverlay();
+}
 
+// ===== One change: only what's different is in the message =====
+function applyRoomDelta(deltaProjects: Record<string, WireProjectDelta>): void {
+  if (!deltaProjects || typeof deltaProjects !== 'object') return;
+  alignActiveProject();
   let activeChanged = false;
   let listChanged = false;
   let logChanged = false;
 
   Object.keys(deltaProjects).forEach(function (projectId) {
     const d = deltaProjects[projectId];
-    const local = projects[projectId];
-    if (!d || typeof d !== 'object' || !local) return;
-    let changed = false;
-
-    if (d.deletedIds && typeof d.deletedIds === 'object') {
-      local.deletedIds = mergeTombstones(local.deletedIds, d.deletedIds);
-      changed = true;
+    if (!d || typeof d !== 'object') return;
+    if (d.projectRemoved) {
+      if (receiveProjectRemoval(projectId, false)) activeChanged = true;
+      listChanged = true;
+      return;
     }
-
-    DELTA_KINDS.forEach(function (kind) {
-      if (!Array.isArray(local[kind])) local[kind] = [];
-      const arr: any[] = local[kind];
-      const removed: string[] = (d.removedIds && Array.isArray(d.removedIds[kind])) ? d.removedIds[kind].map(String) : [];
-      // Also drop anything a merged-in tombstone now covers.
-      const drop = new Set(removed);
-      arr.forEach(function (it) { if (it && local.deletedIds && local.deletedIds[String(it.id)]) drop.add(String(it.id)); });
-      if (drop.size) {
-        for (let i = arr.length - 1; i >= 0; i--) {
-          if (arr[i] && drop.has(String(arr[i].id))) { arr.splice(i, 1); changed = true; }
-        }
-        drop.forEach(function (id) { forgetSyncedItem(projectId, kind, id); });
-      }
-
+    if (d.replace) {
+      const r = receiveProject(projectId, d.replace);
+      if (r.changed && projectId === activeProjectId) activeChanged = true;
+      listChanged = true;
+      return;
+    }
+    const proj = projects[projectId];
+    if (!proj) return;
+    let changed = false;
+    if (d.deletedIds && typeof d.deletedIds === 'object') proj.deletedIds = mergeTombstones(proj.deletedIds, d.deletedIds);
+    SYNC_KINDS.forEach(function (kind) {
+      const gone = new Set<string>(((d.removedIds && d.removedIds[kind]) || []).map(String));
+      Object.keys(d.deletedIds || {}).forEach(function (id) { if (serverCopy(projectId).items[kind].has(id)) gone.add(id); });
+      gone.forEach(function (id) { if (receiveRemoval(projectId, kind, id)) changed = true; });
       const incoming = d[kind];
       if (!incoming || typeof incoming !== 'object') return;
-      const pending = pendingItemIds(projectId, kind);
-      Object.keys(incoming).forEach(function (id) {
-        const item = incoming[id];
-        if (!item || typeof item !== 'object') return;
-        if (local.deletedIds && local.deletedIds[String(id)]) return;
-        const idx = arr.findIndex(function (x) { return x && String(x.id) === String(id); });
-        const existing = idx === -1 ? null : arr[idx];
-        if (existing && (isItemDirty(projectId, kind, existing) || pending.has(String(id)))) return;
-        normalizeIncoming(kind, item);
-        // Our own echo (or an identical change) — nothing to redraw.
-        if (existing && JSON.stringify(Object.assign({}, existing, { updatedAt: 0 })) === JSON.stringify(Object.assign({}, item, { updatedAt: 0 }))) {
-          markItemSynced(projectId, kind, existing);
-          return;
-        }
-        if (idx === -1) arr.push(item); else arr[idx] = item;
-        markItemSynced(projectId, kind, item);
-        changed = true;
+      Object.values(incoming).forEach(function (item) {
+        if (item && typeof item === 'object' && receiveItem(projectId, kind, item)) changed = true;
       });
-      if (kind === 'jobs' && changed) arr.sort(function (a: any, b: any) { return (a.order || 0) - (b.order || 0); });
     });
-
-    const projectSyncPending = hasPendingWriteForProject(projectId);
-    if (typeof d.name === 'string' && d.name !== local.name) { local.name = d.name; listChanged = true; changed = true; }
-    if (Array.isArray(d.boardColumns) && d.boardColumns.length) { local.boardColumns = d.boardColumns; changed = true; }
-    if (Array.isArray(d.workflowItems)) { local.workflowItems = d.workflowItems; changed = true; }
-    if (d.fieldOptions && typeof d.fieldOptions === 'object') { local.fieldOptions = safeMergeInto(Object.assign({}, local.fieldOptions), d.fieldOptions); changed = true; }
-    if (d.header && typeof d.header === 'object' && !projectSyncPending) {
-      if (typeof d.header.title === 'string') local.header.title = d.header.title;
-      if (typeof d.header.subtitle === 'string') local.header.subtitle = d.header.subtitle;
-      if (d.header.theme) local.header.theme = d.header.theme;
-      if (copyLogoAndArchived(local, d.header)) listChanged = true;
-      changed = true;
-    }
-    if (Array.isArray(d.activityLog)) { local.activityLog = d.activityLog; logChanged = true; }
-    if (d.fieldRevisions && typeof d.fieldRevisions === 'object') local.fieldRevisions = d.fieldRevisions;
-
-    if (changed && projectId === activeProjectId) {
-      healOrphanedCardsForProject(local, projectId);
-      activeChanged = true;
-    }
+    if (changed) sortJobs(proj);
+    const fields = receiveFields(projectId, d);
+    if (Array.isArray(d.activityLog)) { proj.activityLog = d.activityLog; logChanged = true; }
+    if (fields.listChanged) listChanged = true;
+    if ((changed || fields.changed) && projectId === activeProjectId) activeChanged = true;
+    resend(projectId);
   });
 
   saveProjects();
-  if (activeChanged) {
-    if (isBusyEditing()) pendingRemoteRefresh = true;
-    else { pendingRemoteRefresh = false; refreshActiveProjectFromShared(); }
+  if (activeChanged && activeProjectId) {
+    afterChanges(activeProjectId, true);
+    resend(activeProjectId);
   }
-  if (activeChanged || listChanged) updateProjectToggle();
-  // See hasDirtyItems(): push what the refresh above normalized locally.
-  if (activeChanged && activeProjectId && hasDirtyItems(activeProjectId)) queueSharedSync();
-  if (logChanged) {
-    const sidebar = document.getElementById('activitySidebar');
-    if (sidebar && !sidebar.classList.contains('collapsed')) renderActivityLogSidebar();
-  }
+  if (listChanged) updateProjectToggle();
+  if (logChanged) refreshActivitySidebar();
+}
+
+function refreshActivitySidebar(): void {
+  const sidebar = document.getElementById('activitySidebar');
+  if (sidebar && !sidebar.classList.contains('collapsed')) renderActivityLogSidebar();
 }
 
 // See refreshActiveProjectFromShared()'s own comment on why the Gantt
@@ -733,7 +798,7 @@ function refreshActiveProjectFromShared(): void {
 }
 
 // A remote update can land while the user is mid-edit (isBusyEditing()),
-// in which case applyRoomSnapshot() defers the refresh above and sets
+// in which case afterChanges() puts off the redraw above and sets
 // pendingRemoteRefresh. Catch up the moment focus leaves the form instead
 // of waiting on another remote change to retrigger the sync.
 document.addEventListener('focusout', function () {
@@ -756,5 +821,6 @@ export {
   healOrphanedCardsForProject,
   applyRoomSnapshot,
   applyRoomDelta,
+  afterChanges,
   refreshActiveProjectFromShared,
 };

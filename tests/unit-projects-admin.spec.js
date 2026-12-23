@@ -61,7 +61,7 @@ test('projects: an admin adds a project (copying stages), renames it, archives a
   await page.locator('#projRenameInput').fill('Cedar Homes West');
   await page.locator('#projRenameInput').press('Enter');
   await expect(page.locator('#projectsList')).toContainText('Cedar Homes West');
-  await expect.poll(() => sent.some((m) => m.type === 'upsertProjectBatch' && m.projectId === created.id && m.name === 'Cedar Homes West')).toBe(true);
+  await expect.poll(() => sent.some((m) => m.type === 'setHeader' && m.projectId === created.id && m.name === 'Cedar Homes West')).toBe(true);
 
   // Archive the open one: switches to the other, moves it under Archived.
   await page.locator('#projectsList .proj-row', { hasText: 'Cedar Homes West' }).locator('[data-act="archive"]').click();
@@ -69,7 +69,7 @@ test('projects: an admin adds a project (copying stages), renames it, archives a
   await expect(page.locator('#projectsArchived')).toBeVisible();
   await expect(page.locator('#projectsArchivedCount')).toHaveText('1');
   expect(await page.evaluate(() => activeProjectId)).toBe(first.id);
-  await expect.poll(() => sent.some((m) => m.type === 'upsertProjectBatch' && m.projectId === created.id && m.header && m.header.archived === true)).toBe(true);
+  await expect.poll(() => sent.some((m) => m.type === 'setHeader' && m.projectId === created.id && m.value.archived === true)).toBe(true);
 
   // The last project can't be archived.
   await page.locator('#projectsList .proj-row').first().locator('[data-act="archive"]').click();
@@ -102,7 +102,7 @@ test('projects: a logo upload is shrunk, saved on the project and shown behind t
   expect(logo).toMatch(/^data:image\/jpeg;base64,/);
   const size = await page.evaluate((src) => new Promise((r) => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.src = src; }), logo);
   expect(size).toEqual([600, 400]);
-  await expect.poll(() => sent.some((m) => m.type === 'upsertProjectBatch' && m.projectId === pid && m.header && String(m.header.logo).startsWith('data:image/jpeg'))).toBe(true);
+  await expect.poll(() => sent.some((m) => m.type === 'setHeader' && m.projectId === pid && String(m.value.logo).startsWith('data:image/jpeg'))).toBe(true);
   expect(await page.evaluate(() => document.getElementById('panel-board').style.background)).toContain('data:image/jpeg');
 
   await page.locator('[data-act="logo-remove"]').click();
