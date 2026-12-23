@@ -156,9 +156,19 @@ export async function resolveIdentity(env: Env, username: string, password: stri
   return { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: user.assignedProjectId || null };
 }
 
-// Nothing signed in before this counts.
-export function sessionsValidFrom(user: UserRecord): number {
-  return Math.max(...[user.tokensValidAfter, user.createdAt].map((t) => (typeof t === "number" ? t : 0)));
+// A time on an account, in milliseconds. Anything else (missing, text, another
+// unit, a date still to come) says nothing, so it counts as 0: an odd value on
+// an old or imported account must never keep someone out. The Worker's own
+// clocks agree to well within the few seconds allowed here.
+export function pastTime(t: unknown): number {
+  return typeof t === "number" && t > 0 && t <= Date.now() + 5000 ? t : 0;
+}
+// The one rule for everything that stands for a person: sessions, half-finished
+// sign-ins, Google codes and links, Bunk Organizer passes, Claude connections.
+// What was given out before the account was made (that was someone else's,
+// removed since) or before its last forced sign-out no longer counts.
+export function isFromBefore(user: UserRecord, issuedAt: unknown): boolean {
+  return pastTime(issuedAt) < Math.max(pastTime(user.tokensValidAfter), pastTime(user.createdAt));
 }
 
 // Resolves identity from a signed room token (see signRoomToken/
@@ -184,7 +194,7 @@ export async function resolveUser(env: Env, token: string | null | undefined, lo
   const user = await lookup(payload.username as string);
   if (!user) return null;
   const issuedAt = typeof payload.iat === "number" ? payload.iat : payload.exp - DEFAULT_TOKEN_TTL_MS;
-  if (issuedAt < sessionsValidFrom(user)) return null;
+  if (isFromBefore(user, issuedAt)) return null;
   return user;
 }
 export async function resolveIdentityFromToken(env: Env, token: string | null | undefined, lookup?: (username: string) => Promise<UserRecord | null>): Promise<Identity | null> {

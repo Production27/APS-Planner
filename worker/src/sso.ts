@@ -40,7 +40,7 @@ import type { Call, OpenCall } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { base64UrlEncode, base64UrlDecode, signRoomToken } from './room-token.ts';
 import { recordAudit, clientIp } from './audit.ts';
-import { normalizeEmail, findUserByEmail } from './users.ts';
+import { normalizeEmail, findUserByEmail, isFromBefore } from './users.ts';
 import { changeAccount, currentUser } from './accounts.ts';
 import { issueSession, resolveTicket } from './auth.ts';
 import type { UserRecord } from './types.ts';
@@ -240,7 +240,7 @@ export const handleGoogleCallback = checks('public', async (request: Request, en
   const raw = state ? await env.USERS_KV.get('sso-state:' + state) : null;
   if (!raw) return new Response('This sign-in link has expired. Go back to TeamSync and try again.', { status: 400 });
   await env.USERS_KV.delete('sso-state:' + state); // single use
-  const saved = JSON.parse(raw) as { nonce: string; verifier: string; returnUrl: string; linkUsername?: string };
+  const saved = JSON.parse(raw) as { nonce: string; verifier: string; returnUrl: string; linkUsername?: string; createdAt?: number };
   const ip = clientIp(request);
   const fail = async function (reason: string, detail: string, who?: string): Promise<Response> {
     await recordAudit(env, { user: who || '', action: 'Failed Google sign-in', ip, details: detail });
@@ -280,8 +280,9 @@ export const handleGoogleCallback = checks('public', async (request: Request, en
     return fail('domain', email + ' is not in an allowed Google Workspace domain', email);
   }
   if (saved.linkUsername) {
-    const linked = await changeAccount(env, { op: 'change', username: saved.linkUsername, email: { address: email, confirmed: true } });
+    const linked = await changeAccount(env, { op: 'change', username: saved.linkUsername, expect: { since: saved.createdAt || 0 }, email: { address: email, confirmed: true } });
     if (linked.problem === 'missing') return fail('failed', 'account to connect no longer exists', saved.linkUsername);
+    if (linked.problem === 'changed') return fail('expired', 'the account was signed out or replaced since', saved.linkUsername);
     if (linked.problem === 'email') return fail('email_taken', email + ': ' + linked.error, saved.linkUsername);
     if (!linked.ok) return fail('failed', String(linked.error), saved.linkUsername);
     const target = linked.user!;
@@ -289,12 +290,13 @@ export const handleGoogleCallback = checks('public', async (request: Request, en
     return backToApp(saved.returnUrl, { sso_linked: email });
   }
 
+  const at = Date.now();
   const user = await findUserByEmail(env, email);
   if (!user) return fail('no_account', email + ' is not linked to a TeamSync account', email);
   if (!user.emailConfirmed) return fail('unconfirmed', email + ' is on @' + user.username + ' but not confirmed', email);
 
   const oneTime = randomToken(24);
-  await env.USERS_KV.put('sso-code:' + oneTime, JSON.stringify({ username: user.username, email }), { expirationTtl: CODE_TTL_SECONDS });
+  await env.USERS_KV.put('sso-code:' + oneTime, JSON.stringify({ username: user.username, email, at }), { expirationTtl: CODE_TTL_SECONDS });
   return backToApp(saved.returnUrl, { sso_code: oneTime });
 });
 
@@ -313,9 +315,9 @@ export async function redeemSsoCode(env: Env, code: unknown): Promise<{ user: Us
   const raw = c ? await env.USERS_KV.get('sso-code:' + c) : null;
   if (!raw) return 'expired';
   await env.USERS_KV.delete('sso-code:' + c);
-  const { username, email } = JSON.parse(raw) as { username: string; email: string };
+  const { username, email, at } = JSON.parse(raw) as { username: string; email: string; at?: number };
   const user = await currentUser(env, username);
-  if (!user || normalizeEmail(user.email) !== email || !user.emailConfirmed) return 'changed';
+  if (!user || normalizeEmail(user.email) !== email || !user.emailConfirmed || isFromBefore(user, at)) return 'changed';
   return { user, email };
 }
 

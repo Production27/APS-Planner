@@ -9,6 +9,8 @@ import { signedIn } from '../route-auth.ts';
 import type { Call } from '../route-auth.ts';
 import { jsonResponse } from '../http.ts';
 import { currentUser } from '../accounts.ts';
+import { isFromBefore } from '../users.ts';
+import type { UserRecord } from '../types.ts';
 import { recordAudit, clientIp } from '../audit.ts';
 import { oauthHelpers, grantUserId, LAST_USED_PREFIX } from './policy.ts';
 import type { GrantMetadata, OAuthHelpersLike } from './policy.ts';
@@ -23,7 +25,7 @@ export interface ConnectedApp {
 // A connection made before the account's last password reset (or before it
 // was re-created) no longer works (handler.ts refuses it); it is revoked
 // here when found, so it doesn't linger in the list.
-async function listApps(env: Env, helpers: OAuthHelpersLike, userId: string, validAfter: number): Promise<ConnectedApp[]> {
+async function listApps(env: Env, helpers: OAuthHelpersLike, userId: string, account: UserRecord | null): Promise<ConnectedApp[]> {
   const apps: ConnectedApp[] = [];
   let cursor: string | undefined;
   const now = Math.floor(Date.now() / 1000);
@@ -33,7 +35,7 @@ async function listApps(env: Env, helpers: OAuthHelpersLike, userId: string, val
       if (g.expiresAt && g.expiresAt < now) continue;
       const meta = (g.metadata || {}) as Partial<GrantMetadata>;
       const connectedAt = typeof meta.connectedAt === 'number' ? meta.connectedAt : g.createdAt * 1000;
-      if (connectedAt < validAfter) { await helpers.revokeGrant(g.id, userId); continue; }
+      if (account && isFromBefore(account, connectedAt)) { await helpers.revokeGrant(g.id, userId); continue; }
       const lastUsed = Number(await env.USERS_KV.get(LAST_USED_PREFIX + g.id)) || null;
       apps.push({
         grantId: g.id,
@@ -54,11 +56,10 @@ export const handleConnectedApps = signedIn('user', async ({ request, env, cors:
   if (!helpers) return jsonResponse({ available: false, apps: [] }, 200, corsHeaders);
   const userId = grantUserId(user.username);
   const account = await currentUser(env, user.username);
-  const validAfter = Math.max(account && typeof account.tokensValidAfter === 'number' ? account.tokensValidAfter : 0, account && typeof account.createdAt === 'number' ? account.createdAt : 0);
 
   if (body.action === 'disconnect') {
     const grantId = typeof body.grantId === 'string' ? body.grantId : '';
-    const mine = grantId ? (await listApps(env, helpers, userId, validAfter)).find((a) => a.grantId === grantId) : undefined;
+    const mine = grantId ? (await listApps(env, helpers, userId, account)).find((a) => a.grantId === grantId) : undefined;
     if (!mine) return jsonResponse({ error: 'That connection is already gone.' }, 404, corsHeaders);
     await helpers.revokeGrant(grantId, userId);
     try { await env.USERS_KV.delete(LAST_USED_PREFIX + grantId); } catch (e) { console.error('Connector last-used cleanup failed:', e); }
@@ -66,5 +67,5 @@ export const handleConnectedApps = signedIn('user', async ({ request, env, cors:
   } else if (body.action !== undefined && body.action !== 'list') {
     return jsonResponse({ error: 'Unknown action' }, 400, corsHeaders);
   }
-  return jsonResponse({ available: true, apps: await listApps(env, helpers, userId, validAfter) }, 200, corsHeaders);
+  return jsonResponse({ available: true, apps: await listApps(env, helpers, userId, account) }, 200, corsHeaders);
 });

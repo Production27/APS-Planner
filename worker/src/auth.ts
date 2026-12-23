@@ -23,7 +23,7 @@ import {
   normalizeUsername, verifyCredentials, resolveSignInName,
   AUTH_MAX_FAILURES_PER_USERNAME, AUTH_MAX_FAILURES_PER_IP,
   getAuthFailureCount, bumpAuthFailure, getAddressFailureCount, bumpAddressFailure, clearAuthFailures,
-  sessionsValidFrom,
+  isFromBefore,
 } from './users.ts';
 import { changeAccount, currentUser } from './accounts.ts';
 import type { AccountOp } from './accounts.ts';
@@ -73,7 +73,7 @@ export async function resolveTicket(env: Env, ticket: unknown, purpose: string):
   if (!payload || payload.purpose !== purpose || typeof payload.username !== "string") return null;
   const user = await currentUser(env, payload.username);
   if (!user) return null;
-  if (typeof payload.iat === "number" && payload.iat < sessionsValidFrom(user)) return null;
+  if (isFromBefore(user, payload.iat)) return null;
   return user;
 }
 
