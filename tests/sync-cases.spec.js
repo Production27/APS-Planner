@@ -259,6 +259,7 @@ test('the open project removed by someone else: forms close, nothing lands in th
 
 test('something this account isn’t allowed to change is put back and explained; the rest of the batch is saved', async ({ browser }) => {
   await start();
+  await room.addMember('carl', ['card-job1', 'card-job2', 'card-job3']);
   const carl = await room.join(browser, { username: 'carl', role: 'commenter' });
   await carl.page.evaluate(() => { findJob('job1').job.comments.push({ id: 'cc', author: 'carl', text: 'Looks good', when: 1 }); findJob('job2').job.name = 'Not mine to rename'; saveJobs(); });
   await push(carl.page);
@@ -348,6 +349,7 @@ test('tidying up old data on load never beats a teammate’s change', async ({ b
   await room.send({ type: 'setBoardColumns', projectId: PROJECT, msgId: 'old-colors', value: columns, baseFieldRevision: 1 });
   const old = (await storedJob('job1')).tasks.map((t) => { const { columnId, ...rest } = t; return Object.assign(rest, { color: '#1e88e5' }); });
   await remoteJob('job1', { tasks: old });
+  await room.addMember('alice', ['card-job1']);
   const alice = await room.join(browser, { username: 'alice', role: 'viewer' });   // can't send: stays tidied up here only
   const bob = await room.join(browser, { username: 'bob' });
   for (const c of [alice, bob]) expect(await c.page.evaluate(() => findJob('job1').job.tasks[0].columnId)).toBe('design');

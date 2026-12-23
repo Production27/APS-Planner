@@ -96,6 +96,15 @@ class TestRoom {
     return answers;
   }
 
+  // Puts someone on jobs: below project admin that is what gets them a job at all.
+  async addMember(username, cardIds, projectId = PROJECT) {
+    const { boardCards } = await this.project(projectId);
+    const cards = cardIds.map((id) => { const f = boardCards[id].customFields || {}; return Object.assign(boardCards[id], { customFields: Object.assign({}, f, { members: (f.members || []).concat(username) }) }); });
+    const base = {};
+    cards.forEach((c) => { base[c.id] = c.updatedAt || 0; });
+    await this.send({ type: 'upsertProjectBatch', projectId, msgId: 'member' + Math.random(), jobs: [], boardCards: cards, calendarEvents: [], base: { jobs: {}, boardCards: base, calendarEvents: {} } });
+  }
+
   async join(browser, { username, role = 'admin', context, assignedProjectId = null } = {}) {
     await this.start();
     const client = new TestClient(this, { username, role, assignedProjectId });

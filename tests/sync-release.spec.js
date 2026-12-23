@@ -297,6 +297,7 @@ test('two browsers that disagree on what day it is show the same stages and send
 
 test('someone who may only comment is not sending stages over and over', async ({ browser }) => {
   await oldRoom();
+  await room.addMember('carl', Object.keys((await room.project(PROJECT)).boardCards));
   const carl = await room.join(browser, { username: 'carl', role: 'commenter' });
   await carl.page.evaluate(() => switchTab('board'));
   await carl.page.evaluate(() => { const j = findJob('old1').job; j.comments = [{ id: 'cm1', text: 'Looks good', when: 5, author: 'carl' }]; saveJobs(); });
