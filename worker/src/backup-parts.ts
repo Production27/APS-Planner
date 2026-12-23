@@ -112,7 +112,7 @@ const KEEP = /^(sso-settings|security-policy|admin_notices|admin_notices_seen:.+
 // Sign-in state and tokens (all short-lived or made again), counters, the
 // email index (rebuilt from the accounts), and switches that must not come back
 // by themselves.
-const SKIP = /^(user:|email:|sso-email:|calfeed:|authfail|sso-state:|sso-code:|mcp-authreq:|mcp-used:|assistant-day\||client_errors$|maintenance_mode$|data-deletion-scheduled$|backup-status$|backup-retention$|attachment-cleanup$|saw-files-notice$)/;
+const SKIP = /^(user:|email:|sso-email:|calfeed:|authfail|sso-state:|sso-code:|mcp-authreq:|mcp-used:|assistant-day\||client_errors$|maintenance_mode$|data-deletion-scheduled$|backup-status$|backup-retention$|attachment-cleanup$|attachment-trash-emptied$|saw-files-notice$)/;
 
 export async function backupAccounts(env: Env, name: string): Promise<string> {
   bucketFor(env, ACCOUNT_BACKUPS);

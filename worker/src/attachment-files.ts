@@ -4,7 +4,8 @@
 // attachment" may never delete a file another card still uses. The room says
 // who uses what, over every project, archived jobs included, whoever asks.
 //
-//   removed, no card uses it      -> trash/attachments/... for 60 days
+//   removed, no card uses it      -> trash/attachments/... for 60 days, and
+//       for as long after that as a kept backup mentions it
 //   removed, a card still uses it -> stays. It may be only the card it is being
 //       removed from, whose own save is still on its way, so the request is
 //       remembered (attdel|<key>) and looked at again on each scheduled run.
@@ -101,18 +102,38 @@ export async function restoreFromTrash(env: Env, key: string): Promise<boolean> 
   return key.startsWith(ATTACHMENTS) && move(env, TRASH + key, key);
 }
 
-// Each scheduled run: finish removals, put back what is used, empty what is old.
+// Adds every id a kept project backup mentions. False if one can't be read.
+async function addBackupIds(env: Env, used: Set<string>, backups?: R2Object[]): Promise<boolean> {
+  for (const b of backups || await listAll(env.BACKUP_BUCKET, 'backups/')) {
+    const obj = await env.BACKUP_BUCKET.get(b.key);
+    const text = obj ? await obj.text() : '';
+    if (!text.includes('"projects"')) { console.error('Backup not readable, so no attached file is cleared:', b.key); return false; }
+    idsIn(text, used);
+  }
+  return true;
+}
+
+// Each scheduled run: finish removals and put back what is used. Once a week,
+// delete for good what has been in the trash for 60 days and no kept backup
+// mentions (restoring that backup would need the file again).
+const EMPTIED_KEY = 'attachment-trash-emptied';
 export async function tendTrash(env: Env, now = Date.now()): Promise<{ trashed: number; putBack: number; deleted: number }> {
   const out = { trashed: 0, putBack: 0, deleted: 0 };
   const { due, ids } = await askRoom<{ due: string[]; ids: string[] }>(env, { now });
-  const used = new Set(ids);
+  const used = new Set(ids), old: string[] = [];
   for (const key of due) if (await toTrash(env, key, 'removed')) out.trashed++;
   if (due.length) await askRoom(env, { settled: due });
   for (const o of await listAll(env.BACKUP_BUCKET, TRASH + ATTACHMENTS)) {
     const id = fileId(o.key);
     if (id && used.has(id)) { if (await move(env, o.key, o.key.slice(TRASH.length))) out.putBack++; }
-    else if (now - new Date(o.uploaded).getTime() > TRASH_DAYS * DAY) { await env.BACKUP_BUCKET.delete(o.key); out.deleted++; }
+    // A name without an id can't be looked for in the backups: it stays.
+    else if (id && now - new Date(o.uploaded).getTime() > TRASH_DAYS * DAY) old.push(o.key);
   }
+  if (!old.length || now - (Number(await env.USERS_KV.get(EMPTIED_KEY)) || 0) < 7 * DAY - 60 * 60 * 1000) return out;
+  const kept = new Set<string>();
+  if (!(await addBackupIds(env, kept))) return out;
+  for (const key of old) if (!kept.has(fileId(key) as string)) { await env.BACKUP_BUCKET.delete(key); out.deleted++; }
+  await env.USERS_KV.put(EMPTIED_KEY, String(now));
   return out;
 }
 
@@ -130,12 +151,7 @@ export async function findOrphans(env: Env, now = Date.now()): Promise<R2Object[
   const oldest = Math.min(...backups.filter((b) => b.key.startsWith('backups/teamsync-')).map((b) => new Date(b.uploaded).getTime()));
   if (!(now - oldest >= TRASH_DAYS * DAY)) return null;
   const used = new Set((await askRoom<{ ids: string[] }>(env, { now })).ids);
-  for (const b of backups) {
-    const obj = await env.BACKUP_BUCKET.get(b.key);
-    const text = obj ? await obj.text() : '';
-    if (!text.includes('"projects"')) return null;
-    idsIn(text, used);
-  }
+  if (!(await addBackupIds(env, used, backups))) return null;
   return files.filter((o) => !used.has(fileId(o.key) as string));
 }
 
