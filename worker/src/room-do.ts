@@ -8,6 +8,7 @@ import {
   filterRoomStateForAttachment, filterUpsertProjectBatchByTier, applyMessage,
   computeRoomDelta, filterRoomDeltaForAttachment, restoredState, needsCurrentApp, withAllProjectParts
 } from './room-state.ts';
+import { seesEverything } from './visibility.ts';
 import { readItemizedRoom, writeFullRoom, writeRoomChange, migrateLegacyRoom, LEGACY_KEY } from './room-storage.ts';
 import type { KvStorage } from './room-storage.ts';
 import { writeHub, readHub, hubFolders } from './hub.ts';
@@ -42,18 +43,18 @@ import type { AuditEntry } from './audit.ts';
 // (backgrounded tab, brief network hiccup) don't cause a false prune.
 const PRESENCE_STALE_MS = 180 * 1000;
 
-// Connections that see the same data share a scope: every admin and every
-// unrestricted account sees everything; a restricted account sees only its
-// assigned project (see filterRoomStateForAttachment()).
 function describeRoom(state: RoomState): string {
   const ps = Object.values(state.projects || {});
   const count = (k: 'jobs' | 'boardCards' | 'calendarEvents') => ps.reduce((n, p) => n + Object.keys(p[k] || {}).length, 0);
   return ps.length + ' projects, ' + count('jobs') + ' jobs, ' + count('boardCards') + ' cards, ' + count('calendarEvents') + ' events';
 }
 
+// Connections that get the same bytes: project admins of the same project(s)
+// see the same, everyone else has a view of their own (visibility.ts).
 function scopeKey(a: Attachment | null): string {
-  if (!a || a.role === 'admin' || !a.assignedProjectId) return '*';
-  return 'p:' + a.assignedProjectId;
+  if (!a) return '*';
+  const project = a.role === 'admin' ? '' : a.assignedProjectId || '';
+  return JSON.stringify([project, a.role, seesEverything(a) ? null : a.username]);
 }
 
 // What serializeAttachment()/deserializeAttachment() actually stores on
@@ -99,8 +100,8 @@ function snapshotPayload(state: RoomState, attachment: Attachment | null, wipedA
   Object.keys(scoped.projects).forEach((pid) => { projects[pid] = Object.assign({}, scoped.projects[pid], { recentMsgIds: undefined }); });
   return JSON.stringify({ type: 'snapshot', sync: SYNC_VERSION, restore: state.restoredAt || 0, wiped: wipedAt || undefined, projects });
 }
-function deltaPayload(delta: RoomDelta, attachment: Attachment | null): string | null {
-  const scoped = filterRoomDeltaForAttachment(delta, attachment);
+function deltaPayload(delta: RoomDelta, attachment: Attachment | null, prev: RoomState, next: RoomState): string | null {
+  const scoped = filterRoomDeltaForAttachment(delta, attachment, prev, next);
   if (!scoped) return null;
   const projects: RoomDelta['projects'] = {};
   Object.keys(scoped.projects).forEach((pid) => {
@@ -518,7 +519,7 @@ export class ApsRoom {
       let body: Record<string, unknown>;
       try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
       const today = centralDay(Date.now());
-      const res = await builtRequest(this.state.storage as unknown as KvStorage, await this.loadRoomState(), body, today);
+      const res = await builtRequest(this.state.storage as unknown as KvStorage, filterRoomStateForAttachment(await this.loadRoomState(), body.user as Attachment), body, today);
       return new Response(JSON.stringify(res.data), { status: res.status, headers: { 'Content-Type': 'application/json' } });
     }
 
@@ -543,7 +544,7 @@ export class ApsRoom {
         const hub = await readHub(this.state.storage as unknown as KvStorage, { plans: false });
         const today = centralDay(Date.now());
         const roomState = await this.loadRoomState();
-        const who = { username: 'saw-report', displayName: body.saw + ' (saw report)', role: 'editor', assignedProjectId: null, ip: 'saw-report', via: 'Saw report', view: null, projectId: null } as unknown as RoomAttachment;
+        const who = { username: 'saw-report', displayName: body.saw + ' (saw report)', role: 'editor', assignedProjectId: null, ip: 'saw-report', via: 'Saw report', seesAll: true, view: null, projectId: null } as unknown as RoomAttachment;
         for (const m of cutStarts(roomState.projects || {}, hub.jobs, today)) {
           m.job.updatedAt = Math.max(Date.now(), m.before + 1);
           const res = await this.commitAsUser([
@@ -904,7 +905,7 @@ export class ApsRoom {
           .catch((e) => console.error('Audit write failed:', e));
       }
       acknowledge();
-      if (delta) this.broadcastChange(this.roomState as RoomState, delta);
+      if (delta) this.broadcastChange(previousState as RoomState, this.roomState as RoomState, delta);
       return { ok: true, changed: true, ack: lastAck };
     }
     acknowledge();
@@ -951,10 +952,8 @@ export class ApsRoom {
     return { result };
   }
 
-  // Two connections can have different assignedProjectId scoping (see
-  // filterRoomStateForAttachment()), so what each may receive can differ —
-  // but every connection with the SAME scope gets the same bytes, so the
-  // payload is serialized once per scope rather than once per socket.
+  // What each connection gets is what its person may see; connections that see
+  // the same (scopeKey()) share one payload.
   broadcastSnapshot(): void {
     const cache = new Map<string, string>();
     for (const ws of this.state.getWebSockets()) {
@@ -975,7 +974,7 @@ export class ApsRoom {
   // how its own edit is confirmed back into its view, same as the old
   // snapshot echo. A connection that can see none of the change (a
   // project-restricted user, edit in another project) gets nothing.
-  broadcastChange(next: RoomState, delta: RoomDelta): void {
+  broadcastChange(prev: RoomState, next: RoomState, delta: RoomDelta): void {
     const snapshotCache = new Map<string, string>();
     const deltaCache = new Map<string, string | null>();
     for (const ws of this.state.getWebSockets()) {
@@ -985,7 +984,7 @@ export class ApsRoom {
       if (attachment && attachment.proto === 2) {
         payload = deltaCache.get(key);
         if (payload === undefined) {
-          payload = deltaPayload(delta, attachment);
+          payload = deltaPayload(delta, attachment, prev, next);
           deltaCache.set(key, payload);
         }
       } else {

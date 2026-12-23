@@ -11,8 +11,10 @@ import { makeFakeState, makeFakeWs } from './test-fakes.mjs';
 
 const admin = { username: 'a', displayName: 'Ann', role: 'admin', assignedProjectId: null };
 const as = (role) => ({ username: role, displayName: role, role, assignedProjectId: null });
+// Everyone here is on the job: only members get a job (visibility.test.mjs).
+const onIt = { customFields: { members: ['viewer', 'commenter', 'editor'] } };
 const project = (extra = {}) => ({
-  name: 'P1', jobs: { j1: { id: 'j1', name: 'Job 1', comments: [], updatedAt: 100 } }, boardCards: { c1: { id: 'c1', jobId: 'j1', updatedAt: 50 } }, calendarEvents: {},
+  name: 'P1', jobs: { j1: { id: 'j1', name: 'Job 1', comments: [], updatedAt: 100 } }, boardCards: { c1: { id: 'c1', jobId: 'j1', updatedAt: 50, ...onIt } }, calendarEvents: {},
   boardColumns: [{ id: 'x' }], fieldOptions: {}, workflowItems: [], deletedIds: {}, header: { title: 'P1' }, activityLog: [], rev: 0,
   fieldRevisions: { boardColumns: 2, fieldOptions: 0, header: 0, workflowItems: 0 }, ...extra,
 });
@@ -395,7 +397,7 @@ test('when the connector changes a job\'s dates, its card follows in the same sa
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
   const ws = makeFakeWs({ ...admin, proto: 2 });
   const r = new ApsRoom(makeFakeState([ws]), {});
-  r.roomState = room({ boardColumns: [{ id: 'design', label: 'Design' }, { id: 'cut', label: 'Cut' }], boardCards: { c1: { id: 'c1', jobId: 'j1', phaseId: null, column: 'design', updatedAt: 50 } } });
+  r.roomState = room({ boardColumns: [{ id: 'design', label: 'Design' }, { id: 'cut', label: 'Cut' }], boardCards: { c1: { id: 'c1', jobId: 'j1', phaseId: null, column: 'design', updatedAt: 50, ...onIt } } });
   const job = { id: 'j1', name: 'Job 1', comments: [], tasks: [{ id: 't', columnId: 'cut', start: day, finish: day }], updatedAt: Date.now() };
   await r.applyMcpMessages({ ...as('editor'), view: null, projectId: null }, [{ type: 'upsertJob', projectId: 'p1', job, expect: { projectId: 'p1', jobId: 'j1', updatedAt: 100 } }]);
   assert.equal(r.roomState.projects.p1.boardCards.c1.column, 'cut');

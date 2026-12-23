@@ -15,7 +15,7 @@ const admin = { username: 'a', displayName: 'Admin', role: 'admin', assignedProj
 function room() {
   const p1 = blankProject('One');
   p1.jobs = { j1: { id: 'j1', name: 'Job 1', updatedAt: 1 }, j2: { id: 'j2', name: 'Job 2', updatedAt: 1 } };
-  p1.boardCards = { c1: { id: 'c1', jobId: 'j1', column: 'bid', updatedAt: 1 } };
+  p1.boardCards = { c1: { id: 'c1', jobId: 'j1', column: 'bid', updatedAt: 1, customFields: { members: ['m', 'l'] } } };
   const p2 = blankProject('Two');
   p2.jobs = { k1: { id: 'k1', name: 'Other', updatedAt: 1 } };
   return { projects: { p1, p2, p3: blankProject('Empty') } };
@@ -97,10 +97,13 @@ test('delta: nothing changed → null; an identical re-send is not a change at a
 });
 
 test('delta scoping: a project-restricted user only sees their own project', () => {
-  const d = { projects: { p1: { jobs: {} }, p2: { jobs: {} } } };
-  assert.deepEqual(Object.keys(filterRoomDeltaForAttachment(d, { role: 'editor', assignedProjectId: 'p2' }).projects), ['p2']);
-  assert.equal(filterRoomDeltaForAttachment({ projects: { p1: {} } }, { role: 'editor', assignedProjectId: 'p2' }), null);
-  assert.equal(filterRoomDeltaForAttachment(d, { role: 'admin', assignedProjectId: 'p2' }), d);
+  const prev = room();
+  const next = { projects: { ...prev.projects, p1: { ...prev.projects.p1, name: 'One+' }, p2: { ...prev.projects.p2, name: 'Two+' } } };
+  const d = computeRoomDelta(prev, next);
+  const names = (who, delta = d) => { const r = filterRoomDeltaForAttachment(delta, { username: 'x', ...who }, prev, next); return r && Object.entries(r.projects).map(([id, p]) => id + ':' + p.name); };
+  assert.deepEqual(names({ role: 'editor', assignedProjectId: 'p2' }), ['p2:Two+']);
+  assert.equal(names({ role: 'editor', assignedProjectId: 'p2' }, { projects: { p1: d.projects.p1 } }), null);
+  assert.deepEqual(names({ role: 'admin', assignedProjectId: 'p2' }), ['p1:One+', 'p2:Two+']);
 });
 
 // ── ApsRoom broadcast ──
@@ -123,7 +126,8 @@ test('broadcast: protocol-2 clients get a delta, older clients a full snapshot, 
   const snap = legacy._sent.find((m) => m.type === 'snapshot');
   assert.ok(snap, 'legacy client receives a full snapshot');
   assert.equal(snap.projects.p1.jobs.j1.name, 'Changed');
-  assert.ok(snap.projects.p1.jobs.j2, 'snapshot still contains everything');
+  assert.equal(snap.projects.p1.jobs.j2, undefined, 'nor does it contain a job this person is not on');
+  assert.ok(snap.projects.p2, 'snapshot still contains every project');
 
   assert.equal(otherProject._sent.length, 0, 'a p2-only user hears nothing about a p1 edit');
 });

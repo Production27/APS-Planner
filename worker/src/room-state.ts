@@ -1,9 +1,12 @@
 // --- ROOM STATE REDUCER (pure logic for applying messages to a room's
 // synced state) ---
 import { tierAtLeast } from './tiers.ts';
-import type { RoomState, Project, Job, BoardCard, CalendarEvent, Attachment, RoomMessage, ActivityLogEntry } from './types.ts';
+import type { RoomState, Project, Job, BoardCard, CalendarEvent, Attachment, RoomMessage } from './types.ts';
 import { SYNC_KINDS, TOMBSTONE_TTL_MS } from './sync-wire.ts';
 import type { ItemResult, SyncKind, WireItem, AckMessage, DeletedWith } from './sync-wire.ts';
+
+import { projectFor, projectDeltaFor, isHiddenFrom, maySee, keepLogReaders } from './visibility.ts';
+import type { StoredLogEntry } from './visibility.ts';
 
 export { TOMBSTONE_TTL_MS };
 export const ACTIVITY_LOG_CAP = 50;
@@ -220,13 +223,16 @@ export function computeRoomDelta(prev: RoomState, next: RoomState): RoomDelta | 
   return any ? out : null;
 }
 
-// Read-side scoping for a delta, same rule as filterRoomStateForAttachment():
-// a project-restricted (non-admin) connection only ever hears about its own
-// project. Returns null when nothing in the delta is visible to it.
-export function filterRoomDeltaForAttachment(delta: RoomDelta, attachment: Attachment | null | undefined): RoomDelta | null {
-  if (!attachment || attachment.role === 'admin' || !attachment.assignedProjectId) return delta;
-  const own = delta.projects[attachment.assignedProjectId];
-  return own ? { projects: { [attachment.assignedProjectId]: own } } : null;
+// The part of a change one connection gets (visibility.ts), `prev` and `next`
+// being the room before and after it. null when there is nothing in it for them.
+export function filterRoomDeltaForAttachment(delta: RoomDelta, attachment: Attachment | null | undefined, prev: RoomState, next: RoomState): RoomDelta | null {
+  const out: RoomDelta = { projects: {} };
+  Object.keys(delta.projects).forEach(function (pid) {
+    if (attachment && attachment.role !== 'admin' && attachment.assignedProjectId && pid !== attachment.assignedProjectId) return;
+    const d = projectDeltaFor(prev.projects[pid], next.projects[pid], delta.projects[pid], attachment);
+    if (d) out.projects[pid] = d;
+  });
+  return Object.keys(out.projects).length ? out : null;
 }
 
 export function ensureProject(state: RoomState, projectId: string, seedName?: string | null): RoomState {
@@ -238,6 +244,7 @@ export function emptyRoomState(): RoomState {
   return { projects: {} };
 }
 
+// Everything one person gets: only what they may see (visibility.ts).
 // Read-side counterpart to the write-side project-scoping check in
 // ApsRoom.webSocketMessage() — that check already exempts role==='admin'
 // and an unset assignedProjectId the same way this does, so a restricted
@@ -248,11 +255,12 @@ export function emptyRoomState(): RoomState {
 // FIXED_PROJECT_NAMES/enforceFixedProjectSet() in src/app/project.ts) —
 // omitting the key would exercise that create-if-missing path instead.
 export function filterRoomStateForAttachment(roomState: RoomState, attachment: Attachment | null | undefined): RoomState {
-  if (!attachment || attachment.role === "admin" || !attachment.assignedProjectId) return roomState;
+  if (!attachment) return roomState;
+  const only = attachment.role !== 'admin' && attachment.assignedProjectId;
   const filtered: RoomState = { projects: {} };
   Object.keys(roomState.projects).forEach(function (pid) {
-    filtered.projects[pid] = pid === attachment.assignedProjectId
-      ? roomState.projects[pid]
+    filtered.projects[pid] = !only || pid === only
+      ? projectFor(roomState.projects[pid], attachment)
       : blankProject(roomState.projects[pid].name);
   });
   return filtered;
@@ -463,7 +471,10 @@ export function handleUpsertProjectBatch(project: Project, msg: UpsertProjectBat
     };
     const map = next[kind] as unknown as Record<string, WireItem>;
     const existing = Object.prototype.hasOwnProperty.call(map, id) ? map[id] : undefined;
+    // First of all, so that no answer says anything about it.
+    if (isHiddenFrom(project, kind, id, attachment)) return result('refused', undefined, 'hidden');
     if (!isValidItem(kind, item)) return result('refused', existing, 'invalid');
+    if (kind === 'boardCards' && isHiddenFrom(project, 'jobs', item.jobId, attachment)) return result('refused', existing, 'hidden');
     if (next.deletedIds[id]) return result('deleted');
     // An identical re-send is a no-op: no re-save, no broadcast.
     if (existing && sameContent(item, existing)) return result('same', existing);
@@ -510,6 +521,11 @@ export function handleUpsertProjectBatch(project: Project, msg: UpsertProjectBat
   }
 
   if (!changed) return { project, changed: false, items };
+  // An event made for others only, say: it is in, but not for this person.
+  if (attachment) items.forEach(function (r) {
+    const stored = r.status === 'saved' && (next[r.kind] as unknown as Record<string, WireItem>)[r.id];
+    if (stored && !maySee(next, r.kind, stored, attachment)) r.hidden = true;
+  });
   next.rev++;
   return { project: next, changed: true, items };
 }
@@ -700,10 +716,12 @@ export function handleRecordTombstone(project: Project, msg: { id: string | numb
 // teammate. Same reasoning for `when`: Date.now() is always server time,
 // never the client's claim, since a log a caller can backdate isn't much
 // of an audit trail.
-export function handleLogActivity(project: Project, msg: { who?: string; what?: string }, attachment?: Attachment | null): HandlerResult {
+export function handleLogActivity(project: Project, msg: { who?: string; what?: string; eventId?: unknown }, attachment?: Attachment | null): HandlerResult {
   const next = copyProjectForWrite(project);
   const who = (attachment && attachment.displayName) || msg.who || 'Someone';
-  const entry: ActivityLogEntry = { who: who, what: msg.what || '', when: Date.now() };
+  const entry: StoredLogEntry = { who: who, what: msg.what || '', when: Date.now() };
+  if (attachment && attachment.username) entry.by = attachment.username;
+  if (isSafeIdValue(msg.eventId)) entry.eventId = String(msg.eventId);
   next.activityLog.push(entry);
   while (next.activityLog.length > ACTIVITY_LOG_CAP) next.activityLog.shift();
   next.rev++;
@@ -745,6 +763,22 @@ export function needsCurrentApp(msg: RoomMessage): boolean {
     case 'upsertProjectBatch': return !msg.base;
     case 'setBoardColumns': case 'setFieldOptions': case 'setHeader': case 'setWorkflowItems': return !msg.exact;
     case 'deleteFromMap': case 'recordTombstone': return msg.base === undefined;
+    default: return false;
+  }
+}
+
+// Does this message change or delete something the sender can't see? (Batches
+// are checked item by item, in handleUpsertProjectBatch().)
+function touchesHidden(project: Project, msg: RoomMessage, attachment: Attachment): boolean {
+  const hidden = function (kind: SyncKind, id: unknown): boolean { return isHiddenFrom(project, kind, id, attachment); };
+  const item = (msg.job || msg.card || msg.event || {}) as WireItem;
+  switch (msg.type) {
+    case 'upsertJob': return hidden('jobs', item.id);
+    case 'upsertCard': return hidden('boardCards', item.id) || hidden('jobs', item.jobId);
+    case 'upsertCalendarEvent': return hidden('calendarEvents', item.id);
+    case 'deleteFromMap': case 'recordTombstone':
+      return SYNC_KINDS.some(function (kind) { return hidden(kind, msg.id); }) || hidden('jobs', msg.jobId)
+        || (Array.isArray(msg.also) && (msg.also as DeletedWith[]).some(function (a) { return a && SYNC_KINDS.indexOf(a.kind) !== -1 && hidden(a.kind, a.id); }));
     default: return false;
   }
 }
@@ -829,6 +863,12 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
   const project = working.projects[msg.projectId];
   let result: HandlerResult;
 
+  if (attachment && touchesHidden(project, msg, attachment)) {
+    if (RUN_ONCE.indexOf(msg.type) === -1) return { state, changed: false, error: 'That isn’t available to your account' };
+    // A delete: nothing happened, and why is all it says.
+    return { state, changed: false, ack: { type: 'ack', msgId: msg.msgId, items: [{ kind: (msg.mapKey as SyncKind) || 'jobs', id: String(msg.id), status: 'refused', reason: 'hidden' }] } };
+  }
+
   switch (msg.type) {
     case 'upsertJob': result = handleUpsertJob(project, msg as { job?: Job }, attachment); break;
     case 'upsertCard': result = handleUpsertCard(project, msg as { card?: BoardCard }); break;
@@ -862,6 +902,7 @@ export function applyMessage(state: RoomState, msg: RoomMessage, attachment?: At
     };
   }
 
+  if (msg.type === 'deleteFromMap') result.project = keepLogReaders(project, result.project);
   if (runOnce && typeof msg.msgId === 'string') {
     result.project.recentMsgIds = (project.recentMsgIds || []).concat(rememberedAs(msg.msgId, Date.now())).slice(-RECENT_MSG_IDS_CAP);
   }

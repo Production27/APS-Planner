@@ -25,7 +25,7 @@ import { checks, signedIn } from './route-auth.ts';
 import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { bytesToHex, isFromBefore } from './users.ts';
-import { tierAtLeast } from './tiers.ts';
+import { isJobVisibleTo, isEventVisibleTo } from './visibility.ts';
 import { getRoomStub } from './room-stub.ts';
 import { changeAccount, currentUser } from './accounts.ts';
 import { accountProblem } from './users-admin.ts';
@@ -170,23 +170,6 @@ function phaseSubUnits(phase: AnyObj): AnyObj[] {
 }
 function realTasks(tasks: unknown): AnyObj[] {
   return (Array.isArray(tasks) ? tasks : []).filter((t: AnyObj) => t && !t.isDueMarker && !t.isJobSpan);
-}
-
-export function isJobVisibleTo(job: AnyObj, cards: AnyObj[], user: UserRecord): boolean {
-  if (tierAtLeast(user.role, 'projectAdmin')) return true;
-  const firstPhaseId = jobPhases(job)[0].id || null;
-  const card = cards.find((c) => c.jobId === job.id && (c.phaseId || null) === firstPhaseId);
-  const members = (card && card.customFields && card.customFields.members) || [];
-  return Array.isArray(members) && members.indexOf(user.username) !== -1;
-}
-
-export function isEventVisibleTo(evt: AnyObj, user: UserRecord): boolean {
-  const visibility = evt.visibility || 'all';
-  if (visibility === 'all') return true;
-  if (tierAtLeast(user.role, 'projectAdmin')) return true;
-  if (visibility === 'private') return evt.createdBy === user.username;
-  if (visibility === 'members') return (evt.visibleMembers || []).indexOf(user.username) !== -1;
-  return true;
 }
 
 // Same expansion as getCalendarEventOccurrences() in src/views/calendar.ts.

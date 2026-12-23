@@ -11,7 +11,7 @@
 //     never shown or edited here.
 import { tierAtLeast } from '../tiers.ts';
 import { centralDay } from '../central-day.ts';
-import { isJobVisibleTo } from '../calendar-feed.ts';
+import { isJobVisibleTo } from '../visibility.ts';
 import type { RoomState, Project, Job, BoardCard, UserRecord } from '../types.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */

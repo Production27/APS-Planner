@@ -108,6 +108,11 @@ test('feed: a project admin sees every job; restricted accounts only their proje
   assert.match(project, /Private Job/);
   assert.match(project, /Boss only/);
 
+  // As in the app: an admin has every job, but not other people's private events.
+  const admin = buildFeedIcs(PROJECT, user('ad', 'admin'), new Date('2026-10-07T12:00:00Z'));
+  assert.match(admin, /Private Job/);
+  assert.doesNotMatch(admin, /Boss only/);
+
   const env = makeEnv([user('r', 'editor', { assignedProjectId: 'p2' })]);
   const { body } = await link(env, user('r', 'editor', { assignedProjectId: 'p2' }), 'get');
   assert.equal((await feed(env, body.feedToken, 'p1')).status, 404);

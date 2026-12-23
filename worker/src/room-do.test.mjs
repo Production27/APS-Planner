@@ -98,7 +98,7 @@ test('an admin bypasses project scoping even with a stale assignedProjectId', as
 
 test('a valid, authorized write persists to storage and broadcasts a scoped snapshot to all connections', async () => {
   const writerWs = makeFakeWs({ username: 'e', role: 'editor', assignedProjectId: null });
-  const observerWs = makeFakeWs({ username: 'o', role: 'viewer', assignedProjectId: null });
+  const observerWs = makeFakeWs({ username: 'o', role: 'projectAdmin', assignedProjectId: null });
   const state = makeFakeState([writerWs, observerWs]);
   const room = new ApsRoom(state, {});
 

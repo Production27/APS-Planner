@@ -23,6 +23,10 @@
 // Deletes work like saves: they carry the version of what was deleted, and
 // the server keeps (and sends back) anything that has changed since.
 //
+// Everyone only gets what they may see (visibility.ts). When that changes, the
+// item is sent, or taken away (WireProjectDelta.hidden), without it being
+// deleted.
+//
 // Mixed versions: a server that understands this says `sync: 3` in every
 // snapshot, and the app says `sync=3` when it connects. An older server says
 // nothing and ignores `base`/`exact`; an older app sends no `base`, and its
@@ -76,7 +80,8 @@ interface Deleting extends Outgoing { id: string | number; base?: number | null;
 export interface DeleteItemMessage extends Deleting { type: 'deleteFromMap'; mapKey: SyncKind }
 // A phase that was taken out of job `jobId`; `base` is that job's version.
 export interface RecordTombstoneMessage extends Deleting { type: 'recordTombstone'; jobId?: string }
-export interface LogActivityMessage extends Outgoing { type: 'logActivity'; who: string; what: string; when: number }
+export interface LogActivityMessage extends Outgoing { type: 'logActivity'; who: string; what: string; when: number;
+  eventId?: string } // the calendar event the line is about: only for people who can see that one
 export interface RenameProjectMessage extends Outgoing { type: 'renameProject'; name: string }
 export interface RemoveProjectMessage extends Outgoing { type: 'removeProject' }
 export type ClientMessage =
@@ -91,7 +96,8 @@ export type ClientMessage =
 //           (the answer to a delete: it was changed since, so it is kept)
 // deleted:  it no longer exists
 // refused:  not allowed for this account ('role') or malformed ('invalid');
-//           `item` is what the server has, if anything
+//           `item` is what the server has, if anything. 'hidden': not for
+//           this person to see; nothing about it is said
 // stale:    refused by timestamp (apps older than sync version 3 only)
 export type ItemStatus = 'saved' | 'same' | 'conflict' | 'deleted' | 'refused' | 'stale';
 export interface ItemResult {
@@ -100,7 +106,8 @@ export interface ItemResult {
   status: ItemStatus;
   version?: number;
   item?: WireItem;
-  reason?: 'role' | 'invalid';
+  reason?: 'role' | 'invalid' | 'hidden';
+  hidden?: true; // saved, and this person can't see it
 }
 export interface AckMessage { type: 'ack'; msgId?: string | number; newFieldRevision?: number; items?: ItemResult[] }
 export interface RejectedMessage { type: 'rejected'; msgId?: string | number; reason: string; currentFieldRevision?: number }
@@ -122,6 +129,7 @@ export interface WireProject {
 }
 export interface WireProjectDelta extends WireProject {
   removedIds?: Partial<Record<SyncKind, string[]>>;
+  hidden?: Partial<Record<SyncKind, string[]>>; // those of removedIds that still exist, but not for this person any more
   replace?: WireProject;
   projectRemoved?: boolean;
 }
