@@ -563,7 +563,7 @@ const bothThemes = async (page, sel, shot) => {
   expect(await scan(page, sel)).toEqual([]);
   if (SHOTS && shot) { await page.waitForTimeout(400); await page.screenshot({ path: SHOTS + '/' + shot + '.png' }); }
   await page.evaluate(() => toggleDarkMode());
-  await page.waitForTimeout(300);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished)));
   expect(await scan(page, sel)).toEqual([]);
   if (SHOTS && shot) await page.screenshot({ path: SHOTS + '/' + shot + '-dark.png' });
   await page.evaluate(() => toggleDarkMode());
@@ -1355,7 +1355,7 @@ test('header: three areas fit at 1366 and at 1000 wide; Deliver and Panel have s
   await expect(page.locator('#stepPages button:visible')).toHaveText(['Panel', 'Built', 'Bunk Organizer']);
   await expect(page.locator('#appNavPage')).toHaveText('Panel');
   await page.setViewportSize({ width: 1000, height: 760 });
-  await page.waitForTimeout(200);
+  await expect.poll(fits).toBe(true);
   if (SHOTS) await page.screenshot({ path: SHOTS + '/header-1000.png', clip: { x: 0, y: 0, width: 1000, height: 120 } });
   expect(await fits()).toBe(true);
   expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
@@ -1480,3 +1480,45 @@ test('phone puts Jobs and Job Chat before Scheduling and gives each area its own
     expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
   }
 });
+
+for (const device of ['phone','save data','weak tablet']) {
+  test('home: simple by default on ' + device + ', remembers 3D', async ({page}) => {
+    const requests = [];
+    page.on('request', r => { if (r.url().includes('/dist/home3d.js')) requests.push(r.url()); });
+    if (device === 'weak tablet') {
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator,'maxTouchPoints',{value:5});
+        Object.defineProperty(navigator,'deviceMemory',{value:2});
+        const media = window.matchMedia.bind(window);
+        window.matchMedia = q => media(q === '(pointer: coarse)' ? 'all' : q);
+      });
+    }
+    await setup(page, {width:device === 'phone' ? 390 : 1024,
+      before:device === 'phone' ? () => Object.defineProperty(navigator,'userAgent',{value:'iPhone'}) :
+        device === 'save data' ? () => Object.defineProperty(navigator,'connection',{value:{saveData:true}}) : undefined});
+    await apsBoard(page);
+    if (device === 'phone') {
+      await expect(page.locator('#jobList')).toBeVisible();
+      await page.locator('#brandHomeBtn').click();
+      await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'home');
+    }
+    await expect(stations(page).first()).toBeVisible();
+    await expect(stations(page)).toHaveCount(7);
+    await expect(page.locator('#homeGuideBody canvas')).toHaveCount(0);
+    await expect(page.locator('#home3dChoice')).not.toBeChecked();
+    expect(requests).toEqual([]);
+    await page.evaluate(() => toggleSettingsMenu());
+    await page.locator('#home3dChoice').check();
+    await expect(stops(page)).toHaveCount(7);
+    await expect.poll(() => requests.length).toBeGreaterThan(0);
+    await page.reload();
+    await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+    await apsBoard(page);
+    if (device === 'phone') {
+      await page.locator('#brandHomeBtn').click();
+    }
+    await expect(stops(page).first()).toBeVisible();
+    await expect(stops(page)).toHaveCount(7);
+    await expect(page.locator('#home3dChoice')).toBeChecked();
+  });
+}
