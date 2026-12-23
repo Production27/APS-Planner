@@ -15,9 +15,8 @@
 // unsplitJobFromPhases/splitPhaseIntoSubPhases/addPhaseSubUnit/
 // removePhaseSubUnit/unsplitPhaseFromSubPhases/ensureJobHasCards/
 // ensureJobTasksMatchColumns/isJobVisibleToMe) is a real import from
-// src/core/jobs.ts. The linked-job data model (getOtherFixedProjectId/
-// isLinkEnabledLocally/linkJobs/setJobLinkEnabled/unlinkJobById), real in
-// src/app/project.ts, is referenced here as an ambient global instead.
+// src/core/jobs.ts. The linked-job data model (isLinkEnabledLocally/
+// linkJobs/setJobLinkEnabled/unlinkJobById) is in src/app/project.ts.
 import type { Job, Phase, SubPhase, Task, BoardCard } from '../core/types';
 import { offerUndo } from '../app/undo';
 import { findJob, getJobPhases, getPhaseSubUnits, getPhaseCard, getPrimaryPhaseCard } from '../core/models';
@@ -27,10 +26,13 @@ import { getBusinessDaysDiff, addBusinessDays, toIsoDate } from '../utils/date';
 import { createAutosaveController, newFieldEdits, noteFieldEdit, applyFieldEdits } from '../utils/autosave';
 import { showToast, isPanelActive } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
-import { queueSharedSync } from '../sync/outbound';
+import { queueSharedSync, logActivity } from '../sync/outbound';
 import { renderGantt } from './gantt';
 import { renderCalendar } from './calendar';
-import { renderBoard, renderFieldDefHtml, renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem, type AttachmentTarget } from './board';
+import {
+  renderBoard, renderFieldDefHtml, renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem,
+  type AttachmentTarget, DEFAULT_TASK_DURATION_DAYS, CUSTOM_FIELD_DEFS, TEAM_FIELD_KEYS,
+} from './board';
 import { renderJobList, archiveJob, restoreJob } from './job-list';
 import { renderJobComments } from './job-comments';
 import { refreshFolderButtons } from './job-folder';
@@ -39,16 +41,12 @@ import {
   unsplitJobFromPhases, splitPhaseIntoSubPhases, addPhaseSubUnit, removePhaseSubUnit,
   unsplitPhaseFromSubPhases, isJobVisibleToMe, syncCardColumns,
 } from '../core/jobs';
+import { applyPermissionGating, saveJobs, saveBoardCards, isLinkEnabledLocally, getOtherProjectIds, linkJobs, setJobLinkEnabled, unlinkJobById } from '../app/project';
+import { COLOR_PRESETS } from '../core/constants';
 
 declare global {
   // eslint-disable-next-line no-var
   var jmDraftAttachments: unknown[];
-  function getOtherFixedProjectId(projectId: string | null): string | null;
-  function getOtherProjectIds(projectId: string | null): string[];
-  function isLinkEnabledLocally(jobId: string): boolean;
-  function linkJobs(jobA: Job, projectAId: string | null, jobBId: string, projectBId: string): boolean;
-  function setJobLinkEnabled(jobId: string, projectId: string | null, enabled: boolean): void;
-  function unlinkJobById(jobId: string, projectId: string | null): void;
 }
 
 // ===== Fixed task grid =====

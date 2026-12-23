@@ -5,6 +5,7 @@
 // rules are explained in worker/src/users.ts.
 import { openModal, closeModal, showToast } from '../utils/ui';
 import { postUsersEndpoint } from './worker-client';
+import { API_BASE_URL } from '../core/constants';
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;

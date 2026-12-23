@@ -11,6 +11,7 @@ import { openEditCard } from '../views/board';
 import { refreshBuilt } from './built';
 import { isPanelActive } from '../utils/ui';
 import { refreshAreas } from './areas';
+import { isJobVisibleToMe } from '../core/jobs';
 
 export const stage = (re: RegExp): BoardColumn | undefined => BOARD_COLUMNS.find((c) => re.test(String(c.label || '').trim().toLowerCase()));
 export const day10 = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : '');

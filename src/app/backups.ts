@@ -3,6 +3,9 @@
 // and the Worker itself additionally requires that account be Admin-tier.
 import { openModal, closeModal, showToast } from '../utils/ui';
 import { postUsersEndpoint, fetchWithReauth } from './worker-client';
+import { applyPermissionGating } from './project';
+import { API_BASE_URL } from '../core/constants';
+import { logActivity } from '../sync/outbound';
 
 // What the window is listing. Projects unless changed with the picker in the
 // status line, which only a server that keeps the other parts gets.

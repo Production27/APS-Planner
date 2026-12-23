@@ -8,6 +8,7 @@ import { renderAll } from './project';
 import { reloadUserRoster } from './user-roster';
 import { redrawJobTeamFields } from '../views/job-form';
 import { redrawCardTeamFields } from '../views/board';
+import { logActivity } from '../sync/outbound';
 
 function redrawAfterRosterChange(): void {
   renderAll();

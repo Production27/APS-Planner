@@ -18,17 +18,7 @@
 // part of this file despite living right next to functions that are —
 // they depend on getHiddenTaskOrders()/forEachVisibleSubUnit()/
 // buildSubUnitClusters(), which are really Gantt's own task-clustering
-// logic reused here, not Calendar-specific. Declared as ambient globals
-// below since this file's render functions call them directly.
-//
-// saveCalendarEvents()/logActivity()/deleteCalendarEventFromShared()/
-// getVisibleJobs()/flattenJobs()/buildCalendarJobRows()/isTaskFinished()/
-// isDarkColor()/editJob() are all real functions elsewhere in src/, but
-// referenced below as ambient globals rather than imported — getVisibleJobs()/
-// flattenJobs()/buildCalendarJobRows()/isTaskFinished() specifically because
-// this file types them with its own CalJob/CalRow shapes rather than the
-// real functions' Job/Task ones (see the declare block's own comment
-// below); the rest are just not yet converted to real imports.
+// logic reused here, not Calendar-specific.
 import type { CalendarEvent, CalendarEventOccurrence, Job } from '../core/types';
 import { addMonths, toIsoDate, formatTimeLabel, timeToMinutes, getDaysDiff } from '../utils/date';
 import { genId } from '../utils/id';
@@ -43,10 +33,17 @@ import { whenUserRosterLoads } from '../app/user-roster';
 import { renderCalBarsInto, type CalBarProps, type CalBarContent, type CalBarSegmentBlock } from './calendar-bar';
 import { renderWeekHourLabelsInto, renderWeekHourColsInto, type HourLabel, type WeekHourColumn, type WeekTimedEvent } from './calendar-hourgrid';
 import { getCalendarViewOptions, filterCalendarJobs, renderCalendarFilterBar } from './calendar-filters';
+import { renderBoard, isDarkColor } from './board';
+import { getVisibleJobs, isTaskFinished } from '../core/jobs';
+import { saveJobs, saveCalendarEvents, getLinkedReferenceJobs, jumpToLinkedJobReference } from '../app/project';
+import { COLOR_PRESETS, CAL_BAR_H, CAL_BAR_GAP, CAL_DAYNUM_H } from '../core/constants';
+import { renderJobList } from './job-list';
+import { editJob, refreshJobFormIfOpen } from './job-form';
+import { renderGantt, DUE_MARKER_TASK_ID, getJobDueMarkerTask, flattenJobs, isCalendarJobSpanTaskId, buildCalendarJobRows } from './gantt';
+import { deleteCalendarEventFromShared, logActivity } from '../sync/outbound';
 
 // Ambient globals this file shares verbatim with other src/ files
-// (BOARD_COLUMNS-style shared state, saveJobs()-style shared functions,
-// etc.) are declared once in src/shared-globals.d.ts, not repeated here.
+// (BOARD_COLUMNS-style shared state) are declared once in src/shared-globals.d.ts, not repeated here.
 declare global {
   // eslint-disable-next-line no-var
   var calendarEvents: CalendarEvent[];
@@ -58,25 +55,6 @@ declare global {
   var calendarViewDate: Date;
   // eslint-disable-next-line no-var
   var calDragState: CalDragState | null;
-  function saveCalendarEvents(): void;
-  function deleteCalendarEventFromShared(projectId: string | null, eventId: string): void;
-  // getVisibleJobs/buildCalendarJobRows/isTaskFinished/editJob/
-  // getLinkedReferenceJobs/jumpToLinkedJobReference are declared here
-  // (rather than in shared-globals.d.ts) because this file types them
-  // with its own CalJob/CalRow/CalTask shapes — src/views/gantt.ts
-  // declares the same index.html functions with its own, differently
-  // named types. TypeScript allows an ambient `function` (unlike `var`)
-  // to be re-declared with a different signature per file — each file
-  // gets its own narrower view of the same real function.
-  function getVisibleJobs(): CalJob[];
-  function flattenJobs(jobsArr: CalJob[]): CalRow[];
-  function buildCalendarJobRows(jobsArr: CalJob[], opts?: { onlyColumnId?: string; perJob?: boolean }): CalRow[];
-  function isTaskFinished(job: CalJob, task: CalTask): boolean;
-  function isDarkColor(hex: string): boolean;
-  function editJob(jobId: string, phaseId?: string | null): void;
-  function isCalendarJobSpanTaskId(taskId: unknown): boolean;
-  function getLinkedReferenceJobs(): CalJob[];
-  function jumpToLinkedJobReference(job: CalJob): void;
 }
 
 // Everything a bar-drag (handleCalBarMouseDown/Move/Up) needs to carry
@@ -1309,7 +1287,7 @@ function resolveCalBarTarget(bar: HTMLElement): CalBarTarget | null {
     job = jf.job;
     const dueTask = getJobDueMarkerTask(job, phaseId);
     if (!dueTask) return null;
-    task = dueTask;
+    task = dueTask as CalTask;
   } else if (isCalendarEventTaskId(taskId)) {
     const parsed = parseCalendarEventTaskId(taskId);
     const evt = calendarEvents.find((e) => e.id === parsed.eventId);

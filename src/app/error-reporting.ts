@@ -5,6 +5,7 @@
 // reportClientError() is what makes that safe even if something inside
 // it throws: reporting an error must never itself throw a second one.
 import { getStoredSessionToken } from '../auth/session';
+import { API_BASE_URL } from '../core/constants';
 
 let clientErrorReportCount = 0;
 const MAX_CLIENT_ERROR_REPORTS_PER_LOAD = 20; // bounds a tight error loop, not normal use

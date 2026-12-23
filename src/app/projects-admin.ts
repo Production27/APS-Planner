@@ -17,6 +17,7 @@ import {
 import { pushProjectToShared, pushBoardColumnsToShared, pushFieldOptionsToShared, pushWorkflowItemsToShared, logActivity } from '../sync/outbound';
 import { isSyncLive } from '../sync/connection';
 import { DEFAULT_THEME_COLOR, normalizeThemeColor, projectLogoUrl, applyProjectBgVisual } from './theme';
+import { DEFAULT_BOARD_COLUMNS } from '../core/constants';
 
 const MODAL_ID = 'projectsModal';
 const SEARCH_FROM = 6;          // the search box shows once there are this many projects

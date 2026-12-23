@@ -4,14 +4,8 @@
 // tint in sync with whichever mode is active.
 import { darkenColor } from '../utils/color';
 import { openModal, closeModal, showToast } from '../utils/ui';
-import { pushHeaderToShared } from '../sync/outbound';
-
-declare global {
-  // logActivity() is declared once in src/shared-globals.d.ts instead
-  // (every src/ file sees it automatically) — not repeated here.
-  function getActiveProject(): any;
-  function saveActiveProject(): void;
-}
+import { pushHeaderToShared, logActivity } from '../sync/outbound';
+import { getActiveProject, saveActiveProject } from './project';
 
 // ===== DARK MODE =====
 export function applyDarkMode(on: boolean): void {

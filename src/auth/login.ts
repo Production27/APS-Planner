@@ -11,6 +11,7 @@ import { getStoredUsername, getStoredSessionToken, setStoredSessionToken, isSess
 import { applyIdentityFromTokenPayload } from './permissions';
 import { renderQrInto, renderRecoveryCodesInto, formatSecret } from './two-step-render';
 import { showToast } from '../utils/ui';
+import { API_BASE_URL } from '../core/constants';
 
 let loginFormSubmit: (() => void) | null = null;
 

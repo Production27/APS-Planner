@@ -3,9 +3,7 @@
 // Archived Jobs modal), duplicateJob(), and the delete-job confirmation
 // flow. The rest of Job Manager — the actual job/phase/task editing form
 // and autosave (src/views/job-form.ts), comments (src/views/job-comments.ts) —
-// lives elsewhere; this file calls that (editJob/addNewJob/cancelEdit/
-// isJobFinished/getVisibleJobs/ensureJobHasCards/syncCardColumns and
-// friends) as ambient globals rather than importing it.
+// lives elsewhere.
 import { formatDate } from '../utils/date';
 import type { Job } from '../core/types';
 import { findJob, getJobPhases, getPhaseCard, getJobCards, getPrimaryPhaseCard } from '../core/models';
@@ -23,22 +21,12 @@ import { getVisibleJobs, isJobFinished, ensureJobHasCards, syncCardColumns } fro
 import { renderJobListInto, type JobCardProps, type JobBoardDotProps, type JobGroupProps } from './job-list-card';
 import { renderArchivedJobsListInto } from './job-list-archived';
 import { safeFolderLink, openFolderPicker } from './job-folder';
+import { applyPermissionGating, saveJobs, saveBoardCards } from '../app/project';
+import { closeJobDrawer, addNewJob, editJob, cancelPendingJobAutosave, setJobNameHint, showTaskRowWarnings, cancelEdit } from './job-form';
 
-// editJob()/cancelEdit() are already declared ambient (identically) by
-// gantt.ts/home.ts — not repeated here (TypeScript's ambient declaration
-// merging is global, not per-file, so redeclaring them here would just
-// be a duplicate, and one with the wrong overload ordering has actually
-// broken cross-file type resolution before — see gantt.ts's own
-// getVisibleJobs()/getLinkedReferenceJobs() calls if this ever needs
-// revisiting).
 declare global {
   // eslint-disable-next-line no-var
   var editingTaskId: string | null;
-  function addNewJob(): void;
-  function setJobNameHint(show: boolean): void;
-  function showTaskRowWarnings(labels: string[]): void;
-  function closeJobDrawer(): void;
-  function cancelPendingJobAutosave(): void;
 }
 
 // Teammates' changes skip redrawing the Jobs list while it isn't on

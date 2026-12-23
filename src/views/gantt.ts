@@ -46,17 +46,17 @@ import { updateGanttPinnedNames } from './gantt-pinned-names';
 import { showToast, moveTooltip, hideTooltip } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
 import { taskProgress, cardProgress, stagePct, designPct } from '../app/progress';
+import { renderBoard } from './board';
+import { getVisibleJobs, isTaskFinished } from '../core/jobs';
+import { saveJobs, getLinkedReferenceJobs, jumpToLinkedJobReference } from '../app/project';
+import { ARCHIVE_CUTOFF_DAYS } from '../core/constants';
+import { renderJobList } from './job-list';
+import { editJob, refreshJobFormIfOpen } from './job-form';
+import { logActivity } from '../sync/outbound';
 
 // Ambient globals this file shares verbatim with other src/ files
-// (BOARD_COLUMNS, saveJobs(), showToast(), etc.) are declared once in
-// src/shared-globals.d.ts, not repeated here. DUE_MARKER_TASK_ID/
-// getJobDueMarkerTask() are real exports of THIS file now (see near the
-// bottom) — src/shared-globals.d.ts still ambiently declares them too,
-// for src/views/calendar.ts's own bare references to keep resolving;
-// that central declaration is intentionally left alone rather than
-// converted, since calendar.ts and this file would otherwise need to
-// agree on one exact shared type for a value each already types its own
-// way (GanttTask vs CalTask).
+// (BOARD_COLUMNS etc.) are declared once in src/shared-globals.d.ts, not
+// repeated here.
 declare global {
   // eslint-disable-next-line no-var
   var dayWidth: number;
@@ -66,16 +66,6 @@ declare global {
   var tickResizeState: TickResizeState | null;
   // eslint-disable-next-line no-var
   var barMoveState: BarMoveState | null;
-  // getVisibleJobs/getLinkedReferenceJobs/editJob/jumpToLinkedJobReference/
-  // isTaskFinished are declared here (rather than in shared-globals.d.ts)
-  // because this file types them with its own Job/GanttTask shapes —
-  // src/views/calendar.ts declares the same index.html functions with
-  // its own, differently named/shaped types. TypeScript allows an
-  // ambient `function` (unlike `var`) to be re-declared with a different
-  // signature per file — each file gets its own narrower view of the
-  // same real function.
-  function getVisibleJobs(): Job[];
-  function getLinkedReferenceJobs(): Job[];
   // A phase's own id can be null (an unphased job's synthetic default
   // phase — see getJobPhases()), so this has to accept null keys too.
   // eslint-disable-next-line no-var
@@ -92,19 +82,11 @@ declare global {
   var endDate: Date;
   // eslint-disable-next-line no-var
   var ganttFirstRender: boolean;
-  // How far back the chart always leaves room to scroll (src/core/constants.ts).
-  const ARCHIVE_CUTOFF_DAYS: number;
-  function editJob(jobId: string, phaseId?: string | null, subPhaseId?: string | null): void;
-  function jumpToLinkedJobReference(job: Job): void;
-  function isTaskFinished(job: Job, task: GanttTask): boolean;
 }
 
 // Gantt row/bar sizing — threaded through renderGantt(), the drag/resize
 // handlers, and the SVG connector lines between split job-span segments.
-// Real module-owned values now (used only in this file — no other src/
-// file or test ever reads or reassigns them), moved out of index.html's
-// inline script where they used to live as ambient `window` globals for
-// no reason beyond history. The matching CSS (.task-row, .task-bar,
+// The matching CSS (.task-row, .task-bar,
 // .row-bg, .job-span-*) is hand-kept in sync with these since plain CSS
 // can't reference JS constants — search for GANTT_ROW_H/GANTT_BAR_H in a
 // comment there if these ever change again.
@@ -3420,11 +3402,9 @@ function setupGanttColumnResize(): void {
 }
 
 // ===== Row builders shared with Calendar (src/views/calendar.ts consumes
-// flattenJobs()/buildCalendarJobRows()/isCalendarJobSpanTaskId() as
-// ambient globals — its own comment explains why: they're really this
-// file's own task-clustering logic reused there, not Calendar-specific,
-// so this is their real home despite Calendar being the only render
-// surface for some of them) =====
+// flattenJobs()/buildCalendarJobRows()/isCalendarJobSpanTaskId() — they're
+// really this file's own task-clustering logic reused there, not
+// Calendar-specific) =====
 
 // A job's due date (card.due) isn't a task — it doesn't live in job.tasks
 // and Job Manager never shows it as one — but it still needs to appear on
@@ -3434,8 +3414,8 @@ function setupGanttColumnResize(): void {
 // Calendar drag handlers special-case by id instead of writing through
 // findTask()/job.tasks.
 const DUE_MARKER_TASK_ID = '__due__';
-function getJobDueMarkerTask(job: Job, phaseId: string | null): GanttTask | null {
-  const card = getPhaseCard(job, phaseId);
+function getJobDueMarkerTask(job: { id: string; color?: string }, phaseId: string | null): GanttTask | null {
+  const card = getPhaseCard(job as Job, phaseId);
   if (!card || !card.due) return null;
   if (isNaN(new Date(card.due + 'T00:00:00').getTime())) return null;
   return { id: DUE_MARKER_TASK_ID, name: 'Due Date', start: card.due, finish: card.due, notes: '', color: job.color, order: -1, isDueMarker: true };

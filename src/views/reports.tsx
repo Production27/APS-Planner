@@ -9,6 +9,7 @@ import { getVisibleJobs, syncCardColumns } from '../core/jobs';
 import { buildHomeOverdueRows, buildHomeStalledRows } from './home';
 import { displayNameForUsername } from '../app/user-roster';
 import { realTasks, validDate } from '../app/export';
+import { editJob } from './job-form';
 
 // Reports tab (#panel-reports). Laid out the way the easiest-to-read
 // finance and analytics apps are: pick a period (month / quarter / year,

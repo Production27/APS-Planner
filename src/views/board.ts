@@ -26,38 +26,14 @@
 // ensureCardChecklists()/isChecklistStageVisibleToMe()/
 // confirmChecklistBeforeMove() from.
 //
-// isDarkColor() is a real function here; src/views/calendar.ts still
-// declares it as an ambient global rather than importing it from here.
-//
 // Custom fields (renderCustomFieldsGrid/renderTeamFieldsGrid/
-// renderFieldDefHtml) and attachments
-// (renderAttachmentPanel and friends) live here because the card modal
-// above owns the "real" implementation both surfaces share — Job
-// Manager's own mirrored grids/attachment panel (renderJobCustomFieldsGrid/
-// renderJobTeamFieldsGrid/
-// JM_ATTACHMENT_PANEL_CONFIG, in src/views/job-form.ts) call these as
-// ambient globals rather than importing them.
-//
-// Several functions this file calls but does NOT define — setCardColumn(),
-// isJobVisibleToMe(), renderGantt(), renderJobList(), renderCalendar(),
-// saveWorkflowItems(), hasMinTier(), saveFieldOptions(),
-// renderJobCustomFieldsGrid(), renderJobTeamFieldsGrid(),
-// deleteCardFromShared(),
-// refreshJobFormIfOpen(), syncCardColumns(), isFinishedColumn(),
-// isFinishedColumnId(), applyPermissionGating(),
-// saveJobs(), renderHomeDashboard(),
-// renderFixedTaskGrid() — stay in index.html on purpose (checklist
-// business rules, modal-chrome/permission plumbing shared across many
-// modals, Job Manager's own still-inline mirror functions, or genuinely
-// separate concerns like the Gantt/Calendar/Job List re-renders a rename
-// triggers). Referenced below as ambient globals: an ordinary top-level
-// `function` declaration already attaches to `window` on its own (unlike
-// `let`/`const`), so none of those needed any change to stay visible here
-// — only genuinely mutated DATA globals do.
+// renderFieldDefHtml) and attachments (renderAttachmentPanel and friends)
+// live here because the card modal above owns the implementation both
+// surfaces share; the job form (src/views/job-form.ts) imports them.
 import { formatDate } from '../utils/date';
 import type { BoardCard, BoardColumn, Job, Phase, CustomFieldDef } from '../core/types';
 import { findJob } from '../core/models';
-import { ensureJobTasksMatchColumns, setCardColumn, syncCardColumns } from '../core/jobs';
+import { ensureJobTasksMatchColumns, setCardColumn, syncCardColumns, isJobVisibleToMe } from '../core/jobs';
 import { escapeHtml } from '../utils/html';
 import { refreshFolderButtons, safeFolderLink } from './job-folder';
 import { genId } from '../utils/id';
@@ -69,14 +45,18 @@ import { getStoredSessionToken } from '../auth/session';
 import { fetchWithReauth } from '../app/worker-client';
 import { cardProgress, stagePct, designPct } from '../app/progress';
 import { offerUndo } from '../app/undo';
-import { pushProjectToShared } from '../sync/outbound';
-import { archiveJob } from './job-list';
-import { redrawJobFormFields, refreshJobAttachmentsIfOpen } from './job-form';
-import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove } from './checklist';
-import { buildHomeStageSummary, buildHomeStalledRows, computeColumnStalledFloors } from './home';
+import { pushProjectToShared, deleteCardFromShared, logActivity } from '../sync/outbound';
+import { archiveJob, renderJobList } from './job-list';
+import { redrawJobFormFields, refreshJobAttachmentsIfOpen, refreshJobFormIfOpen } from './job-form';
+import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove, openManageColumnChecklist } from './checklist';
+import { buildHomeStageSummary, buildHomeStalledRows, computeColumnStalledFloors, renderHomeDashboard } from './home';
 import { displayNameForUsername, getLeadRoster, whenUserRosterLoads } from '../app/user-roster';
 import { renderBoardCardsInto, type BoardCardProps, type CardMetaLine, type CardDueBadge, type CardStalledBadge, type CardChecklistBadge } from './board-card';
 import { renderBoardColumnsChromeInto, type BoardColumnChromeProps, type SelectOption, type ColorSwatch, type AddColumnFormProps } from './board-column-chrome';
+import { saveProjects, applyPermissionGating, saveJobs, saveBoardColumns, saveWorkflowItems, saveBoardCards, saveFieldOptions } from '../app/project';
+import { API_BASE_URL, DEFAULT_STALLED_AFTER_DAYS } from '../core/constants';
+import { renderCalendar } from './calendar';
+import { renderGantt } from './gantt';
 
 // Ambient globals this file shares verbatim with other src/ files
 // (BOARD_COLUMNS, jobs, saveJobs(), hasMinTier(), etc.) are
@@ -88,13 +68,7 @@ declare global {
   var draftAttachments: unknown[];
   // eslint-disable-next-line no-var
   var fieldOptions: Record<string, string[]>;
-  function saveBoardCards(): void;
-  function saveWorkflowItems(): void;
-  function saveFieldOptions(): void;
-  function renderCalendar(): void;
-  function deleteCardFromShared(projectId: string | null, cardId: string): void;
   function isFinishedColumn(col: BoardColumn): boolean;
-  function openManageColumnChecklist(colId: string, event?: Event): void;
 }
 
 // The Board's column colors are Trello's list palette (BOARD_COLORS in
@@ -106,13 +80,11 @@ const BOARD_CARD_DARK_BG = '#303030';
 
 // Fallback only — per-board default lives on col.defaultDuration, set from
 // each board's ⋮ settings menu (see setColumnDefaultDuration). Read by
-// src/views/job-form.ts too — see its own ambient declaration of this in
-// src/shared-globals.d.ts.
+// src/views/job-form.ts too.
 export const DEFAULT_TASK_DURATION_DAYS = 5;
 
 // job.customFields is the store; this defines what fields exist, in what
-// order, and how each renders. Read by src/views/job-form.ts too — see
-// its own ambient declaration of this in src/shared-globals.d.ts.
+// order, and how each renders. Read by src/views/job-form.ts too.
 export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
   // Real-account single-select, same source as Members (cachedUserRoster)
   // just one value instead of an array — see renderCustomFieldsGrid()'s
@@ -145,8 +117,7 @@ export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
 // still defined in CUSTOM_FIELD_DEFS above and stored under the same
 // card.customFields keys, just filtered into a different grid at render
 // time. Nothing about storage/collection/visibility logic changes. Read
-// by src/views/job-form.ts too — see its own ambient declaration of this
-// in src/shared-globals.d.ts.
+// by src/views/job-form.ts too.
 export const TEAM_FIELD_KEYS = ['pm', 'foreman', 'members'];
 
 // ===== BOARD: COLUMN DRAG & DROP =====

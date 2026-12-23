@@ -7,13 +7,10 @@
 // Core primitives: ensureCardChecklists/normalizeChecklistAssignees/
 // isChecklistStageVisibleToMe — pure data-shape helpers with no
 // rendering and minimal mutation (a one-time legacy-data migration).
-// src/views/board.ts declares ambient `declare function` signatures for
-// all three and calls into these real implementations, which must stay
-// structurally identical to those signatures.
+// src/views/board.ts uses all three.
 //
 // Board's card-move gate: getOpenChecklistItemsForCard/
-// confirmChecklistBeforeMove. board.ts's own ambient signature for
-// confirmChecklistBeforeMove() must match this file's real one exactly.
+// confirmChecklistBeforeMove.
 //
 // canAssignChecklistStages() (standalone one-liner), the "Manage Column
 // Checklist" modal (managingChecklistColumnId/openManageColumnChecklist/
@@ -34,14 +31,13 @@ import { getStoredUsername } from '../auth/session';
 import { whenUserRosterLoads } from '../app/user-roster';
 import { renderMyChecklistListInto, renderMyChecklistAssigneeDropdownInto, type MyChecklistItemRowProps, type MyChecklistAssigneeDropdownProps, type MyChecklistAssigneeOptionProps } from './checklist-mylist';
 import { renderManageColumnChecklistBodyInto } from './checklist-manage-column';
+import { isJobVisibleToMe } from '../core/jobs';
+import { saveProjects, switchProject, applyPermissionGating, saveJobs, saveBoardColumns } from '../app/project';
+import { DEFAULT_BOARD_COLUMNS } from '../core/constants';
 
 // Ambient globals this file shares verbatim with other src/ files
-// (BOARD_COLUMNS, activeProjectId, saveJobs(), etc.) are declared once
+// (BOARD_COLUMNS, activeProjectId, etc.) are declared once
 // in src/shared-globals.d.ts, not repeated here.
-declare global {
-  function switchProject(projectId: string): void;
-}
-
 // card.checklists (one array per board-column stage, keyed by column id)
 // replaced a single flat card.checklist array — see BOARD_COLUMNS'
 // defaultChecklist and getChecklistForStageInProject() (the My Checklist

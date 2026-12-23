@@ -33,20 +33,13 @@ import { sendPresenceUpdate } from '../sync/presence';
 import { renderReports } from './reports';
 import { realTasks, validDate } from '../app/export';
 import { setRail, railShowing } from './job-chat';
+import { isJobVisibleToMe } from '../core/jobs';
+import { DEFAULT_STALLED_AFTER_DAYS } from '../core/constants';
+import { cancelEdit } from './job-form';
 
 // Ambient globals this file shares verbatim with other src/ files
-// (BOARD_COLUMNS, jobs, activeProjectId, applyPermissionGating(), etc.)
+// (BOARD_COLUMNS, jobs, activeProjectId, etc.)
 // are declared once in src/shared-globals.d.ts, not repeated here.
-declare global {
-  function cancelEdit(): void;
-  // Loose `any` shapes kept from when the Home widgets laid out Calendar
-  // bars: TypeScript merges every file's ambient declarations of the same
-  // function, and gantt.ts/calendar.ts typecheck against these loose
-  // overloads alongside their own stricter ones.
-  function getVisibleJobs(): any[];
-  function buildCalendarJobRows(jobsArr: any[]): any[];
-  function jumpToLinkedJobReference(job: any): void;
-}
 
 // Reads whichever tab is currently showing straight off the DOM (the one
 // source of truth switchTab() itself already maintains via

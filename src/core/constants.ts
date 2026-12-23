@@ -1,11 +1,6 @@
-// App-wide constants read by more than one src/ file. Real module-owned
-// values now, moved out of index.html's inline script where they used to
-// live as ambient `window` globals purely because that inline script and
-// the bundled dist/app.bundle.js were two separate <script> tags — see
-// src/shared-globals.d.ts for how these stay visible to every other file
-// as bare ambient globals (unchanged by this move; only where the real
-// value lives changed). None of these are ever reassigned anywhere in the
-// app or its tests — only ever read.
+// App-wide constants read by more than one src/ file. Import them; the
+// sync files still read two of them by bare name (see src/main.ts). Never
+// reassigned, only read.
 
 // The Worker's base URL — every fetch()/fetchWithReauth() call in the app
 // appends its own path onto this.
