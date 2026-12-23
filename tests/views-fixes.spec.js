@@ -41,7 +41,7 @@ async function open(page, data, tab, role = 'admin', reply = () => ({})) {
     socket = ws;
     ws.send(JSON.stringify({ type: 'snapshot', projects: { p1: data } }));
     ws.onMessage(raw => {
-      if (raw === 'ping') { ws.send('pong'); return; }
+      if (raw === 'ping') { ws.send('pong'); return; } // what the real server answers a hidden tab
       const msg = JSON.parse(raw);
       sent.push(msg);
       if (msg.msgId) ws.send(JSON.stringify({ type: 'ack', msgId: msg.msgId }));
@@ -327,3 +327,280 @@ for (const tab of ['calendar', 'board']) {
     await expect(current('2026-09-10', 'sold')).toHaveCount(1);
   });
 }
+
+test('the once-a-minute Gantt redraw waits while a bar or stage line is being resized', async ({ page }) => {
+  await page.clock.install();
+  await open(page, project(), 'gantt');
+  const redrawn = async (state) => {
+    await page.evaluate((s) => { if (s) window[s] = {}; document.querySelector('#panel-gantt [data-job-id]').setAttribute('data-mark', '1'); }, state);
+    await page.clock.fastForward(61000);
+    return page.evaluate((s) => { if (s) window[s] = null; return !document.querySelector('#panel-gantt [data-mark]'); }, state);
+  };
+  expect(await redrawn('barResizeState')).toBe(false);
+  expect(await redrawn('tickResizeState')).toBe(false);
+  expect(await redrawn(null)).toBe(true);
+});
+
+// The pages that say "today", or show the stage a job is in now.
+for (const [tab, before, after] of [['home', '1Bid, 2 jobs', '2Sold, 1 job'], ['checklist', 'Bid item', 'Sold item'], ['dtoday', 'Cut starts Thu', 'Cut starts today']]) {
+  test('9 local midnight updates ' + tab, async ({ page }) => {
+    await page.clock.install({ time: new Date(2026, 8, 9, 23, 59, 30) });
+    const data = project(2);
+    Object.assign(data.jobs.j0.tasks[0], { start: '2026-09-09', finish: '2026-09-09' });
+    Object.assign(data.jobs.j0.tasks[1], { start: '2026-09-10', finish: '2026-09-10' });
+    if (tab === 'checklist') data.boardCards.c0.checklists = { bid: [{ id: 'Bid', text: 'Bid item', done: false, assignee: ['testadmin'] }], sold: [{ id: 'Sold', text: 'Sold item', done: false, assignee: ['testadmin'] }] };
+    if (tab === 'dtoday') {
+      Object.assign(data.boardCards.c1, { column: 'design', manualColumn: 'design', manualColumnUntil: new Date(2026, 8, 20).getTime() });
+      Object.assign(data.jobs.j1.tasks[3], { start: '2026-09-10', finish: '2026-09-11' });
+    }
+    await open(page, data, tab);
+    const panel = page.locator('#panel-' + tab);
+    await expect(panel).toContainText(before);
+    await page.clock.fastForward(61000);
+    await expect(panel).toContainText(after);
+  });
+}
+
+// A calendar event dragged while a teammate changes it: `change` edits the
+// event between the press and the drop.
+async function dragEvent(page, evt, sourceDate, kind, days, change) {
+  const data = project();
+  data.calendarEvents.ev = Object.assign({ id: 'ev', title: 'Pour', duration: 1, repeat: 'none',
+    exceptions: {}, color: '#0c66e4', visibility: 'all' }, evt);
+  const room = await open(page, data, 'calendar');
+  await page.evaluate(({ sourceDate, kind, days }) => {
+    const bar = document.createElement('div');
+    bar.className = 'cal-event-bar';
+    bar.style.cssText = 'left:0px;width:100px';
+    bar.dataset.drag = kind;
+    Object.assign(bar.dataset, { calJobId: 'calevt-job-ev', calTaskId: 'calevt|ev|' + sourceDate });
+    handleCalBarMouseDown({ target: bar, preventDefault() {}, clientX: 0, clientY: 0 });
+    window.__up = { clientX: calDragState.cellWidth * days, clientY: 0 };
+    applyCalBarMouseMove(window.__up);
+  }, { sourceDate, kind, days });
+  room.sent.length = 0;
+  if (change === null) room.delta({ removedIds: { calendarEvents: ['ev'] }, deletedIds: { ev: Date.now() } });
+  else room.delta({ calendarEvents: { ev: Object.assign({}, data.calendarEvents.ev, change) } });
+  await page.waitForFunction(c => {
+    const e = calendarEvents.find(x => x.id === 'ev');
+    return c ? e && Object.keys(c).every(k => JSON.stringify(e[k]) === JSON.stringify(c[k])) : !e;
+  }, change);
+  return page.evaluate(() => {
+    handleCalBarMouseUp(window.__up);
+    return calendarEvents.find(e => e.id === 'ev') || null;
+  });
+}
+
+test('B1 event moved by a teammate mid-drag: the movement is added to where it is now', async ({ page }) => {
+  const evt = await dragEvent(page, { start: '2026-09-09' }, '2026-09-09', 'move', 2, { start: '2026-09-15', duration: 3, title: 'Pour 2' });
+  expect(evt).toMatchObject({ start: '2026-09-17', duration: 3, title: 'Pour 2' });
+});
+
+test('B1 event moved by a teammate mid-resize', async ({ page }) => {
+  const evt = await dragEvent(page, { start: '2026-09-09', duration: 2 }, '2026-09-09', 'right', 1, { start: '2026-09-15', duration: 4 });
+  expect(evt).toMatchObject({ start: '2026-09-15', duration: 5 });
+});
+
+test('B1 one day of a repeating event moved by a teammate mid-drag', async ({ page }) => {
+  const evt = await dragEvent(page, { start: '2026-09-07', repeat: 'weekly', repeatUntil: '2026-10-30' }, '2026-09-14', 'move', 1,
+    { exceptions: { '2026-09-14': { start: '2026-09-17', duration: 2 } } });
+  expect(evt.start).toBe('2026-09-07');
+  expect(evt.exceptions).toMatchObject({ '2026-09-14': { start: '2026-09-18', duration: 2 } });
+});
+
+test('B1 a repeating event whose days changed mid-drag is left alone, and says so', async ({ page }) => {
+  const evt = await dragEvent(page, { start: '2026-09-07', repeat: 'weekly', repeatUntil: '2026-10-30' }, '2026-09-14', 'move', 1, { start: '2026-09-08' });
+  expect(evt).toMatchObject({ start: '2026-09-08', exceptions: {} });
+  await expect(page.locator('.toast.error')).toContainText('no longer on that day');
+  await expect(page.locator('.toast.success')).toHaveCount(0);
+});
+
+test('B2 event deleted mid-drag says so', async ({ page }) => {
+  expect(await dragEvent(page, { start: '2026-09-09' }, '2026-09-09', 'move', 2, null)).toBeNull();
+  await expect(page.locator('.toast.error')).toContainText('This event was deleted. Nothing changed.');
+  await expect(page.locator('.toast.success')).toHaveCount(0);
+});
+
+// Whole-job bars and due markers, on both views.
+for (const [kind, change, text] of [
+  ['span', 'deleted', 'deleted'], ['span', 'undated', 'no longer have dates'], ['span', 'moved', ''],
+  ['due', 'deleted', 'deleted'], ['due', 'undated', 'due date was removed'], ['due', 'moved', ''],
+  ['caldue', 'deleted', 'deleted'], ['caldue', 'undated', 'due date was removed'], ['caldue', 'moved', ''],
+]) {
+  test('B2 ' + kind + ' ' + change + ' mid-drag', async ({ page }) => {
+    const data = project();
+    Object.assign(data.jobs.j0.tasks[2], { start: '2026-09-10', finish: '2026-09-14' });
+    data.boardCards.c0.due = '2026-09-20';
+    const room = await open(page, data, kind === 'caldue' ? 'calendar' : 'gantt');
+    await page.evaluate(k => {
+      const bar = document.createElement('div');
+      bar.style.cssText = 'left:0px;width:100px';
+      if (k === 'caldue') {
+        bar.className = 'cal-event-bar';
+        Object.assign(bar.dataset, { calJobId: 'j0', calTaskId: DUE_MARKER_TASK_ID });
+        handleCalBarMouseDown({ target: bar, preventDefault() {}, clientX: 0, clientY: 0 });
+        window.__up = { clientX: calDragState.cellWidth * 2, clientY: 0 };
+        applyCalBarMouseMove(window.__up);
+      } else {
+        startBarMove(new MouseEvent('mousedown'), 'j0', k === 'due' ? DUE_MARKER_TASK_ID : 'span', bar, k === 'span', null, null);
+        Object.assign(barMoveState, { moved: true, deltaDays: 2 });
+      }
+    }, kind);
+    const { job, card } = await page.evaluate(() => ({ job: findJob('j0').job, card: boardCards.find(c => c.id === 'c0') }));
+    if (change === 'deleted') room.delta({ removedIds: { jobs: ['j0'], boardCards: ['c0'] }, deletedIds: { j0: Date.now(), c0: Date.now() } });
+    else {
+      job.notes = 'changed';
+      const day = change === 'moved' ? '2026-09-25' : '';
+      job.tasks[2].start = job.tasks[2].finish = day;
+      card.due = day;
+      room.delta({ jobs: { j0: job }, boardCards: { c0: card } });
+    }
+    await page.waitForFunction(c => c === 'deleted' ? !findJob('j0') : findJob('j0').job.notes === 'changed', change);
+    const got = await page.evaluate(k => {
+      if (k === 'caldue') handleCalBarMouseUp(window.__up); else onBarMoveEnd({});
+      const c = boardCards.find(x => x.id === 'c0');
+      return { start: findTask('j0', 'j0design')?.task.start, due: c?.due };
+    }, kind);
+    if (change === 'moved') {
+      expect(got).toEqual({ start: kind === 'span' ? '2026-09-27' : '2026-09-25', due: kind === 'span' ? '2026-09-25' : '2026-09-27' });
+      return;
+    }
+    await expect(page.locator('.toast.error')).toContainText(text);
+    await expect(page.locator('.toast.success')).toHaveCount(0);
+    expect(got.start || '').toBe('');
+    expect(got.due || '').toBe('');
+  });
+}
+
+test('A a Gantt bar let go before the next frame lands where it was dropped', async ({ page }) => {
+  const data = project();
+  Object.assign(data.jobs.j0.tasks[2], { start: '2026-09-10', finish: '2026-09-14' });
+  await open(page, data, 'gantt');
+  const start = await page.evaluate(() => {
+    const bar = document.createElement('div');
+    bar.style.cssText = 'left:0px;width:100px';
+    startBarMove(new MouseEvent('mousedown', { clientX: 0 }), 'j0', 'j0design', bar);
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: dayWidth * 3 }));
+    document.dispatchEvent(new MouseEvent('mouseup', { clientX: dayWidth * 3 }));
+    return findTask('j0', 'j0design').task.start;
+  });
+  expect(start).toBe('2026-09-13');
+});
+
+async function dragColumn(page, from, over, drop) {
+  return page.evaluate(async ({ from, over, drop }) => {
+    const header = document.querySelector('[data-col-header="' + from + '"]');
+    const target = document.querySelector('[data-col-header="' + over + '"]');
+    const box = target.getBoundingClientRect();
+    const init = { bubbles: true, cancelable: true, dataTransfer: new DataTransfer(), clientX: box.left + 2, clientY: box.top + 2 };
+    const fire = (el, type) => el.dispatchEvent(new DragEvent(type, init));
+    fire(header, 'dragstart');
+    await new Promise(r => setTimeout(r, 20));
+    fire(target, 'dragover');
+    const order = () => [...document.querySelectorAll('.board-column')].map(c => c.dataset.column);
+    const during = order();
+    if (drop) fire(document.getElementById('col-body-' + over), 'drop');
+    fire(header, 'dragend');
+    return { during, after: order(), saved: BOARD_COLUMNS.map(c => c.id) };
+  }, { from, over, drop });
+}
+
+test('A a cancelled board move puts the board back; a drop on a board\'s cards counts', async ({ page }) => {
+  await open(page, project(), 'board');
+  const was = ['bid', 'sold', 'design', 'cut', 'panel', 'deliver'];
+  const moved = ['bid', 'panel', 'sold', 'design', 'cut', 'deliver'];
+  expect(await dragColumn(page, 'panel', 'sold', false)).toEqual({ during: moved, after: was, saved: was });
+  expect(await dragColumn(page, 'panel', 'sold', true)).toEqual({ during: moved, after: moved, saved: moved });
+  expect(await page.evaluate(() => draggedColId)).toBeNull();
+});
+
+test('A the team list arriving mid-drag does not redraw the board under the card', async ({ page }) => {
+  await open(page, project(), 'board');
+  await page.evaluate(() => {
+    cachedUserRoster = null;
+    renderBoard(); // asks for the list; it can't answer before this returns
+    const card = document.querySelector('.board-card[data-id="c1"]');
+    const init = { bubbles: true, cancelable: true, dataTransfer: new DataTransfer(), clientY: 0 };
+    card.dispatchEvent(new DragEvent('dragstart', init));
+    boardCards.find(c => c.id === 'c2').title = 'Redrawn';
+  });
+  await page.waitForFunction(() => !!cachedUserRoster);
+  await page.waitForTimeout(100);
+  await expect(page.locator('.board-card[data-id="c2"]')).not.toContainText('Redrawn');
+  await page.evaluate(() => document.querySelector('.board-card[data-id="c1"]').dispatchEvent(new DragEvent('dragend', { bubbles: true })));
+  await expect(page.locator('.board-card[data-id="c2"]')).toContainText('Redrawn');
+});
+
+test('A a waiting redraw does not swallow the next tick on a step page', async ({ page }) => {
+  const data = project();
+  for (const c of Object.values(data.boardCards)) c.column = 'design';
+  const room = await open(page, data, 'dtoday');
+  await page.locator('#dtodayBody [data-toggle]').first().click();
+  await page.locator('#dtodayBody [data-toggle]').first().focus();
+  await rename(page, room);
+  const text = page.locator('#dtodayBody label:has(input[type="checkbox"]) span').first();
+  await text.scrollIntoViewIfNeeded();
+  const box = await text.boundingBox();
+  await page.mouse.move(box.x + 5, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(120);
+  await page.mouse.up();
+  await expect(page.locator('#dtodayBody')).toContainText('Teammate rename');
+  await expect.poll(() => page.evaluate(() => boardCards.some(c => (c.checklists.design || []).some(i => i.done)))).toBe(true);
+});
+
+test('A a refresh does not swallow a tap on the Built page', async ({ page }) => {
+  const job = { projectId: 'p1', jobId: 'j0', name: 'House 0' };
+  const sets = [];
+  const view = built => ({ job, canMark: true, today: '2026-12-11', days: [], built, total: 50, floors: [{ id: 'f', label: 'Floor', hub: 'h', files: ['a'], built, total: 50,
+    groups: [{ name: 'Bunk 1', kind: 'ext', panels: [{ id: 'P1', f: 0, in: 120, k: 'ext', d: built ? '2026-12-11' : '' }] }] }] });
+  let hits = 0;
+  const room = await open(page, project(), 'home', 'admin', (path, body) => {
+    if (path !== '/hub/built') return {};
+    if (body.action === 'jobs') { hits++; return { jobs: [job] }; }
+    if (body.action === 'today') return { days: [] };
+    if (body.action === 'set') { sets.push(body.panels); return view(10); }
+    return view(0);
+  });
+  await page.waitForFunction(() => document.getElementById('tab-built').dataset.enabled === 'true');
+  await page.evaluate(() => switchTab('built'));
+  const chip = page.locator('.built-chip');
+  await expect(chip).toHaveCount(1);
+  await page.waitForTimeout(300);
+  const box = await chip.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  const before = hits;
+  await rename(page, room);
+  await expect.poll(() => hits).toBeGreaterThan(before);
+  await page.waitForTimeout(300);
+  await page.mouse.up();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  expect(sets.length).toBe(1);
+});
+
+test('A typing in the job form is not redrawn when a Gantt move settles', async ({ page }) => {
+  const data = project();
+  Object.assign(data.jobs.j0.tasks[2], { start: '2026-09-10', finish: '2026-09-14' });
+  await open(page, data, 'gantt');
+  await page.evaluate(() => {
+    editJob('j0');
+    const bar = document.createElement('div');
+    bar.style.cssText = 'left:0px;width:100px';
+    startBarMove(new MouseEvent('mousedown'), 'j0', 'j0design', bar);
+    Object.assign(barMoveState, { moved: true, deltaDays: 2 });
+    onBarMoveEnd({});
+  });
+  const finish = page.locator('#taskRows .task-fixed-row[data-index="2"] .task-fixed-duration');
+  await finish.focus();
+  await page.waitForTimeout(1400);
+  await expect(finish).toBeFocused();
+  // The form still shows the dates from before the move. Changing the finish
+  // must not bring the old start back with it.
+  await page.locator('#taskRows .task-fixed-row[data-index="2"] .task-fixed-finish').evaluate(el => {
+    el.value = '2026-09-18';
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    flushAutoSaveJobForm();
+  });
+  expect(await page.evaluate(() => { const t = findTask('j0', 'j0design').task; return [t.start, t.finish]; })).toEqual(['2026-09-12', '2026-09-18']);
+});

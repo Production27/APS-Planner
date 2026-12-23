@@ -184,9 +184,17 @@ export function renderFixedTaskGrid(taskList: Task[]): void {
       if (dur > 0) durationInput.value = String(dur);
     }
 
+    let was = { start: startInput.value, finish: finishInput.value };
     const saveRow = function (): void {
+      const waiting = jobEdits.tasks[t.id];
+      const now = { start: startInput.value, finish: finishInput.value };
+      const touched = {
+        start: now.start !== was.start || !!(waiting && waiting.touched.start),
+        finish: now.finish !== was.finish || !!(waiting && waiting.touched.finish),
+      };
+      was = now;
       jobEdits.tasks[t.id] = {
-        start: startInput.value, finish: finishInput.value, columnId: t.columnId || (col && col.id),
+        start: now.start, finish: now.finish, touched, columnId: t.columnId || (col && col.id),
         phaseId: editingPhaseId, subPhaseId: editingSubPhaseId, cardId: shownPhaseCardId(),
       };
       scheduleAutoSaveJobForm();
@@ -926,7 +934,7 @@ export function refreshJobFormIfOpen(jobId: string): void {
   renderJobSubPhaseStrip(job, phase);
   renderFixedTaskGrid(subUnit.tasks.map(function (t) {
     const edit = jobEdits.tasks[t.id];
-    return edit ? Object.assign({}, t, { start: edit.start, finish: edit.finish }) : t;
+    return edit ? Object.assign({}, t, editedDates(t, edit)) : t;
   }));
   const card = getPhaseCard(job, editingPhaseId);
   if (!card) return;
@@ -970,6 +978,7 @@ export function cancelPendingJobAutosave(): void { jobAutosave.cancel(); jobEdit
 interface TaskEdit {
   start: string;
   finish: string;
+  touched: { start: boolean; finish: boolean };
   columnId?: string;
   phaseId: string | null;
   subPhaseId: string | null;
@@ -998,6 +1007,16 @@ function shownPhaseCardId(): string | null {
   const found = editingJobId ? findJob(editingJobId) : null;
   const card = found ? getPhaseCard(found.job, editingPhaseId) : undefined;
   return card ? card.id : null;
+}
+
+// The dates to save or show: the one that was changed here with the stored
+// other one, which may have moved meanwhile (a teammate, or a drag on the
+// Gantt).
+function editedDates(task: Task, edit: TaskEdit): { start: string; finish: string } {
+  return {
+    start: edit.touched.start ? edit.start : (task.start || ''),
+    finish: edit.touched.finish ? edit.finish : (task.finish || ''),
+  };
 }
 
 function isBadDatePair(e: { start: string; finish: string }): boolean {
@@ -1065,9 +1084,11 @@ export function autoSaveJobForm(): void {
   // in the other half saves both.
   const warnings: string[] = [];
   const goodTasks: Record<string, TaskEdit> = {};
+  if (job && Object.keys(edits.tasks).length) ensureJobTasksMatchColumns(job);
   Object.keys(edits.tasks).forEach(function (taskId) {
     const edit = edits.tasks[taskId];
-    if (!isBadDatePair(edit)) { goodTasks[taskId] = edit; return; }
+    const task = job ? findEditedTask(job, taskId, edit) : null;
+    if (!isBadDatePair(task ? editedDates(task, edit) : edit)) { goodTasks[taskId] = edit; return; }
     jobEdits.tasks[taskId] = edit;
     const col = BOARD_COLUMNS.find(function (c) { return c.id === edit.columnId; });
     warnings.push(col ? col.label : 'A task');
@@ -1079,13 +1100,14 @@ export function autoSaveJobForm(): void {
     if (name && name !== job.name) { job.name = name; changed = true; } // never blank an existing job's name
     if (edits.color !== undefined && edits.color !== job.color) { job.color = edits.color; changed = true; }
 
-    if (Object.keys(goodTasks).length) ensureJobTasksMatchColumns(job);
     Object.keys(goodTasks).forEach(function (taskId) {
       const edit = goodTasks[taskId];
       const task = findEditedTask(job!, taskId, edit);
-      if (!task || ((task.start || '') === edit.start && (task.finish || '') === edit.finish)) return;
-      task.start = edit.start;
-      task.finish = edit.finish;
+      if (!task) return;
+      const dates = editedDates(task, edit);
+      if ((task.start || '') === dates.start && (task.finish || '') === dates.finish) return;
+      task.start = dates.start;
+      task.finish = dates.finish;
       changed = true;
       // A date change counts as "the schedule changed" (Section 5) — release
       // any manual column override so auto-sync resumes right away instead

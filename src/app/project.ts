@@ -26,14 +26,14 @@ import { renderHomeDashboard } from '../views/home';
 import { renderJobChatIfShown } from '../views/job-chat';
 import { cancelEdit } from '../views/job-form';
 import { applyThemeColor, applyProjectBgVisual, getSavedThemeColor, normalizeThemeColor, DEFAULT_THEME_COLOR } from './theme';
-import { ensureCardIds, ensureJobTasksMatchColumns, ensureJobHasCards, migrateOrphanedCards, ensureJobAndTaskIds } from '../core/jobs';
+import { ensureCardIds, ensureJobTasksMatchColumns, ensureJobHasCards, migrateOrphanedCards, ensureJobAndTaskIds, syncCardColumns } from '../core/jobs';
 import { renderActivityLogSidebar } from './activity-log';
 import { DEFAULT_JOBS } from './seed-data';
 import { renderReportsIfActive } from '../views/reports';
 import { readIdbProjects, writeIdbProjects } from './local-store';
 import { commitPendingUndo } from './undo';
 import { ensureProgressLoaded } from './progress';
-import { refreshStagePages } from './stage-today';
+import { refreshStagePages, refreshVisibleStage } from './stage-today';
 import { isBusyEditing } from '../sync/connection';
 
 declare global {
@@ -560,9 +560,15 @@ export function refreshSchedule(newDay = false): void {
     refreshTimer = setTimeout(refreshSchedule, 1000);
     return;
   }
+  if (dateChanged) syncCardColumns(); // stages follow the dates
   if (isPanelActive('board')) renderBoard();
   if (!newDay && isPanelActive('gantt')) renderGantt();
-  if (dateChanged && isPanelActive('calendar')) renderCalendar();
+  if (dateChanged) {
+    if (isPanelActive('calendar')) renderCalendar();
+    if (isPanelActive('home')) renderHomeDashboard();
+    if (isPanelActive('checklist')) renderMyChecklist();
+    refreshVisibleStage();
+  }
   dateChanged = false;
 }
 

@@ -430,6 +430,41 @@ bothWays('removing an attachment keeps one a teammate just added', async ({ page
   expect((await card(page, 'ca')).attachments).toEqual([]);
 });
 
+test('changing a finish date keeps a start date a teammate changed meanwhile, and changing it back works', async ({ page }) => {
+  const srv = await open(page);
+  await page.evaluate(() => editJob('a'));
+  await page.locator('#jmCustomFieldsGrid [data-field="location"]').focus();
+  const mate = await job(page, 'a');
+  mate.tasks[0].start = '2031-01-06';
+  srv.delta({ jobs: { a: mate } });
+  await page.waitForFunction(() => jobs.find((j) => j.id === 'a').tasks[0].start === '2031-01-06');
+  for (const day of ['2031-01-20', '2031-01-07']) {
+    await setHidden(row(page, 0).locator('.task-fixed-finish'), day);
+    await page.evaluate(() => flushAutoSaveJobForm());
+    expect((await job(page, 'a')).tasks[0]).toMatchObject({ start: '2031-01-06', finish: day });
+  }
+});
+
+test('a finish date before the start a teammate just set is not saved: the stored dates stay, with the warning', async ({ page }) => {
+  const srv = await open(page);
+  await page.evaluate(() => editJob('a'));
+  await page.locator('#jmCustomFieldsGrid [data-field="location"]').focus();
+  const mate = await job(page, 'a');
+  mate.tasks[0].start = '2031-01-15'; mate.tasks[0].finish = '2031-01-20';
+  srv.delta({ jobs: { a: mate } });
+  await page.waitForFunction(() => jobs.find((j) => j.id === 'a').tasks[0].start === '2031-01-15');
+  await setHidden(row(page, 0).locator('.task-fixed-finish'), '2031-01-09');
+  await page.evaluate(() => flushAutoSaveJobForm());
+  expect((await job(page, 'a')).tasks[0]).toMatchObject({ start: '2031-01-15', finish: '2031-01-20' });
+  await expect(page.locator('#taskRowsWarning')).toContainText('Design');
+  // Changing the start works out the finish too, so both count as edited.
+  await setHidden(row(page, 0).locator('.task-fixed-start'), '2031-01-06');
+  const shown = await row(page, 0).locator('.task-fixed-finish').inputValue();
+  await page.evaluate(() => flushAutoSaveJobForm());
+  expect((await job(page, 'a')).tasks[0]).toMatchObject({ start: '2031-01-06', finish: shown });
+  await expect(page.locator('#taskRowsWarning')).toBeHidden();
+});
+
 test('team list: a failure is one request and one message, tried again after a wait, and the open form then fills in', async ({ page }) => {
   await page.clock.install();
   const srv = { calls: 0, ok: false };

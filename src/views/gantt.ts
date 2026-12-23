@@ -35,7 +35,8 @@ import { safeJsonParse } from '../utils/id';
 import { toIsoDate, getDaysDiff, formatDate } from '../utils/date';
 import { escapeHtml } from '../utils/html';
 import { tintedTextColor, ganttPastel, ganttPastelHex, softChip, boardColumnColors, JOB_NAME_CONTRAST } from '../utils/color';
-import { applyTaskDrag } from './task-drag';
+import { applyTaskDrag, applyDueDrag } from './task-drag';
+import { isBusyEditing } from '../sync/connection';
 import { findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard } from '../core/models';
 import { buildDateHeaderCells, renderDateHeaderInto } from './gantt-date-header';
 import { renderFocusBannerInto } from './gantt-focus-banner';
@@ -436,6 +437,7 @@ function applyBarResizeMove(e: MouseEvent): void {
 
 function onBarResizeEnd(e: MouseEvent): void {
   if (!barResizeState) return;
+  if (barResizeRafPending && barResizeLatestEvent) applyBarResizeMove(barResizeLatestEvent); // a fast drop can beat the last frame
   const { side, jobId, taskId, currentDuration, initialDuration, bar } = barResizeState;
   document.removeEventListener('mousemove', onBarResizeMove);
   document.removeEventListener('mouseup', onBarResizeEnd);
@@ -538,6 +540,7 @@ function applyTickResizeMove(e: MouseEvent): void {
 
 function onTickResizeEnd(e: MouseEvent): void {
   if (!tickResizeState) return;
+  if (tickResizeRafPending && tickResizeLatestEvent) applyTickResizeMove(tickResizeLatestEvent);
   const { jobId, taskId, currentDuration, initialDuration } = tickResizeState;
   document.removeEventListener('mousemove', onTickResizeMove);
   document.removeEventListener('mouseup', onTickResizeEnd);
@@ -744,9 +747,19 @@ function applyBarMoveMove(e: MouseEvent): void {
   moveTooltip(e);
 }
 
+// By the time the reorder animation is done, someone may be typing in the job
+// form or dragging again: leave the redraw to the usual catch-up then.
+function refreshAfterReorder(jobId: string, board?: boolean): void {
+  if (isBusyEditing()) { pendingRemoteRefresh = true; return; }
+  renderJobList();
+  if (board) renderBoard();
+  refreshJobFormIfOpen(jobId);
+}
+
 function onBarMoveEnd(e: MouseEvent): void {
   if (!barMoveState) return;
-  const { taskId, deltaDays, moved, startDateObj, bar, jobId, isJobSpan, phaseId, subPhaseId } = barMoveState;
+  if (barMoveRafPending && barMoveLatestEvent) applyBarMoveMove(barMoveLatestEvent);
+  const { taskId, deltaDays, moved, bar, jobId, isJobSpan, phaseId, subPhaseId } = barMoveState;
   document.removeEventListener('mousemove', onBarMoveMove);
   document.removeEventListener('mouseup', onBarMoveEnd);
   bar.classList.remove('moving');
@@ -768,7 +781,7 @@ function onBarMoveEnd(e: MouseEvent): void {
       const phase = jf && getJobPhases(jf.job).find((p) => (p.id || null) === (phaseId || null));
       const spanUnits = phase ? getSpanSubUnits(phase, subPhaseId) : [];
       const subUnit = spanUnits.length === 1 ? spanUnits[0] : null;
-      if (jf && phase && spanUnits.length) {
+      if (jf && phase && spanUnits.some((u) => (u.tasks || []).some((t) => parseTaskStart(t) !== null))) {
         spanUnits.forEach((u) => shiftSubUnitDays(u, deltaDays));
         // One sub-phase moved on its own: keep the phase's other
         // sub-phases in order around it. The whole phase moving together
@@ -811,12 +824,10 @@ function onBarMoveEnd(e: MouseEvent): void {
         // Neither of these two is time-sensitive the way saveJobs() above
         // is, so pushing them past the animation's own end avoids the
         // collision entirely instead of just racing it.
-        setTimeout(function () {
-          renderJobList();
-          refreshJobFormIfOpen(jobId);
-        }, GANTT_REORDER_MS);
+        setTimeout(function () { refreshAfterReorder(jobId); }, GANTT_REORDER_MS);
         return;
       }
+      showToast(spanUnits.length ? 'These tasks no longer have dates. Nothing changed.' : 'This job or phase was deleted. Nothing changed.', 'error');
       bar.dataset.dragged = 'true';
     } else {
       bar.dataset.dragged = 'false';
@@ -827,12 +838,7 @@ function onBarMoveEnd(e: MouseEvent): void {
   }
 
   if (moved && deltaDays !== 0 && taskId === DUE_MARKER_TASK_ID) {
-    const newStart = new Date(startDateObj);
-    newStart.setDate(newStart.getDate() + deltaDays);
-    const dueJf = findJob(jobId);
-    const card = dueJf ? getPhaseCard(dueJf.job as Job, phaseId) : null;
-    if (card) {
-      card.due = toIsoDate(newStart);
+    if (applyDueDrag(jobId, phaseId, deltaDays)) {
       bar.dataset.dragged = 'true';
       barMoveState = null;
       renderGantt();
@@ -848,15 +854,8 @@ function onBarMoveEnd(e: MouseEvent): void {
       // (each a real DOM rebuild, not free on a busy project) wait until
       // the reorder animation is done rather than fight it for the main
       // thread mid-flight.
-      setTimeout(function () {
-        renderJobList();
-        // Was missing here — the identical Calendar-side due-marker drag
-        // already calls this; card.due drives the Board's own "overdue"
-        // badge (see the isOverdue check), so without it a Gantt-side
-        // due-date drag left that badge stale.
-        renderBoard();
-        refreshJobFormIfOpen(jobId);
-      }, GANTT_REORDER_MS);
+      // The Board too: card.due drives its "overdue" badge.
+      setTimeout(function () { refreshAfterReorder(jobId, true); }, GANTT_REORDER_MS);
       return;
     }
     bar.dataset.dragged = 'true';
@@ -882,10 +881,7 @@ function onBarMoveEnd(e: MouseEvent): void {
     }, 0);
     // See the isJobSpan branch above's own comment on why these wait
     // until the reorder animation is done.
-    setTimeout(function () {
-      renderJobList();
-      refreshJobFormIfOpen(jobId);
-    }, GANTT_REORDER_MS);
+    setTimeout(function () { refreshAfterReorder(jobId); }, GANTT_REORDER_MS);
     return;
   } else {
     bar.dataset.dragged = 'false';

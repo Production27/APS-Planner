@@ -104,7 +104,7 @@ export function init(savedText?: string | null): void {
   document.addEventListener('visibilitychange', checkDay);
   setInterval(() => {
     checkDay();
-    if (isPanelActive('gantt') && !barMoveState && !isGanttReorderAnimating()) renderGantt();
+    if (isPanelActive('gantt') && !barMoveState && !barResizeState && !tickResizeState && !isGanttReorderAnimating()) renderGantt();
     syncCardColumns();
     // Safety net: a remote update deferred while isBusyEditing() was true
     // is normally caught up on the next focusout, but that relies on focus
