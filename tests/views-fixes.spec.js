@@ -330,11 +330,13 @@ for (const tab of ['calendar', 'board']) {
 
 test('the once-a-minute Gantt redraw waits while a bar or stage line is being resized', async ({ page }) => {
   await page.clock.install();
-  await open(page, project(), 'gantt');
+  const data = project();
+  Object.assign(data.jobs.j0.tasks[0], { start: '2026-09-09', finish: '2026-09-15' });
+  await open(page, data, 'gantt');
   const redrawn = async (state) => {
-    await page.evaluate((s) => { if (s) window[s] = {}; document.querySelector('#panel-gantt [data-job-id]').setAttribute('data-mark', '1'); }, state);
+    await page.evaluate((s) => { if (s) window[s] = {}; window.drawn = Array.from(document.querySelectorAll('#panel-gantt *')); }, state);
     await page.clock.fastForward(61000);
-    return page.evaluate((s) => { if (s) window[s] = null; return !document.querySelector('#panel-gantt [data-mark]'); }, state);
+    return page.evaluate((s) => { if (s) window[s] = null; return window.drawn.some((el) => !el.isConnected); }, state);
   };
   expect(await redrawn('barResizeState')).toBe(false);
   expect(await redrawn('tickResizeState')).toBe(false);
