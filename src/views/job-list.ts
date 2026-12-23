@@ -357,7 +357,7 @@ export function duplicateJob(jobId: string, event?: Event): void {
       // item the next time the template changes. Only genuinely custom
       // items get a fresh id.
       const col = BOARD_COLUMNS.find(function (c) { return c.id === colId; });
-      const templateIds = ((col && (col as any).defaultChecklist) || []).map(function (d: any) { return d.id; });
+      const templateIds = ((col && col.defaultChecklist) || []).map(function (d) { return d.id; });
       // Deep-cloned (not Object.assign's shallow copy) — an item's
       // assignee/subItems are arrays, and a shallow copy would leave the
       // duplicate sharing those same array references with the original,
@@ -367,7 +367,7 @@ export function duplicateJob(jobId: string, event?: Event): void {
         return Object.assign(JSON.parse(JSON.stringify(i)), { id: templateIds.indexOf(i.id) !== -1 ? i.id : genId() });
       });
     });
-    (newCard as any).checklistAssignees = JSON.parse(JSON.stringify((originalCard as any).checklistAssignees || {}));
+    newCard.checklistAssignees = JSON.parse(JSON.stringify(originalCard.checklistAssignees || {}));
     newCard.attachments = ((originalCard.attachments as any[]) || []).map(function (a) { return Object.assign({}, a, { id: genId() }); });
   });
 

@@ -18,7 +18,7 @@
 // addColumnChecklistDefaultItem/removeColumnChecklistDefaultItem), and the
 // entire "My Checklist" tab
 // (buildMyChecklistRows through setMyChecklistStageAssignee).
-import type { BoardCard, BoardColumn, ChecklistItem, ChecklistSubItem, Job } from '../core/types';
+import type { Project, BoardCard, BoardColumn, ChecklistItem, ChecklistSubItem, Job } from '../core/types';
 import { noteMyEdit } from '../app/notifications';
 import { escapeHtml } from '../utils/html';
 import { genId } from '../utils/id';
@@ -544,10 +544,10 @@ function openMyChecklistItem(projectId: string, cardId: string): void {
 // projectId may not be the active project, so this always goes straight
 // to projects[projectId] rather than the (active-project-only) globals
 // findJob()/boardCards would read.
-function resolveMyChecklistCard(projectId: string, cardId: string): { proj: any; card: BoardCard } | null {
+function resolveMyChecklistCard(projectId: string, cardId: string): { proj: Project; card: BoardCard } | null {
   const proj = projects[projectId];
   if (!proj) return null;
-  const card = (proj.boardCards || []).find(function (c: BoardCard) { return String(c.id) === String(cardId); });
+  const card = (proj.boardCards || []).find(function (c) { return String(c.id) === String(cardId); });
   if (!card) return null;
   ensureCardChecklists(card);
   return { proj: proj, card: card };

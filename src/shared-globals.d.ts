@@ -11,7 +11,7 @@
 // This file needs no import/export to take effect — every other file
 // under src/ (picked up via tsconfig's "include": ["src/**/*.ts"]) sees
 // these as real globals automatically.
-import type { Job, BoardCard, BoardColumn, WorkflowItem, CustomFieldDef } from './core/types';
+import type { Project, Job, BoardCard, BoardColumn, WorkflowItem, CustomFieldDef } from './core/types';
 import type { PresenceUser } from './sync/presence';
 
 declare global {
@@ -31,7 +31,7 @@ declare global {
   // boardColumns/fieldOptions/workflowItems/fieldRevisions/deletedIds/
   // ...) — a narrower per-project type isn't worth maintaining just for
   // the handful of call sites that only read one field off it.
-  var projects: Record<string, any>;
+  var projects: Record<string, Project>;
   var editingJobId: string | null;
   var draggedCardId: string | null;
   var draggedColId: string | null;

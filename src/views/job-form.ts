@@ -117,7 +117,7 @@ export function renderFixedTaskGrid(taskList: Task[]): void {
     // A board hidden from the Gantt/Calendar is hidden here too — its data
     // (dates/notes) is untouched, it just isn't editable from this grid
     // while hidden. Un-hide the board to edit it again.
-    if (col && (col as any).hideFromSchedule) return;
+    if (col && col.hideFromSchedule) return;
 
     const row = document.createElement('div');
     row.className = 'task-fixed-row';
@@ -203,7 +203,7 @@ export function renderFixedTaskGrid(taskList: Task[]): void {
       // configured duration (see the board's ⋮ settings) — otherwise keep
       // whatever duration/finish relationship already exists.
       if (!durationInput.value && !finishInput.value) {
-        durationInput.value = String((col && (col as any).defaultDuration) || DEFAULT_TASK_DURATION_DAYS);
+        durationInput.value = String((col && col.defaultDuration) || DEFAULT_TASK_DURATION_DAYS);
       }
       if (durationInput.value) applyDurationToFinish();
       else applyFinishToDuration();
@@ -234,7 +234,7 @@ export function updateJobCurrentBoardIndicator(job: Job | null, phaseId?: string
   const card = job ? getPhaseCard(job, phaseId) : null;
   const col = card ? BOARD_COLUMNS.find(function (c) { return c.id === card.column; }) : null;
   if (!col) { el.style.display = 'none'; return; }
-  const manual = !!(card && (card as any).manualColumn && (card as any).manualColumnUntil && Date.now() < (card as any).manualColumnUntil);
+  const manual = !!(card && card.manualColumn && card.manualColumnUntil && Date.now() < card.manualColumnUntil);
   el.style.display = 'flex';
   el.innerHTML = '<span class="job-card-board-dot" style="background:' + (col.color || '#3949ab') + ';"></span> Currently on <strong>' + escapeHtml(col.label) + '</strong>' + (manual ? ' (manually placed)' : '');
 }
@@ -721,7 +721,7 @@ export function confirmJobLinkUI(otherProjectId: string): void {
   const select = document.getElementById('jobLinkPickerSelect') as HTMLSelectElement | null;
   const otherJobId = select && select.value;
   if (!otherJobId) return;
-  const ok = linkJobs(found.job, activeProjectId, otherJobId, otherProjectId);
+  const ok = linkJobs(found.job, activeProjectId as string, otherJobId, otherProjectId);
   jobLinkPickerOpen = false;
   if (!ok) { showToast('Could not link — that job may have been deleted', 'error'); return; }
   logActivity('linked job "' + found.job.name + '" to another project\'s job');

@@ -2,6 +2,7 @@
 // bundled together since applyDarkMode()/the theme modal both end up
 // calling applyProjectBgVisual() to keep the panel backgrounds' overlay
 // tint in sync with whichever mode is active.
+import type { Project } from '../core/types';
 import { darkenColor } from '../utils/color';
 import { openModal, closeModal, showToast } from '../utils/ui';
 import { pushHeaderToShared, logActivity } from '../sync/outbound';
@@ -166,7 +167,7 @@ const STATIC_PROJECT_BG_BY_NAME: Record<string, string> = {
 // A project's board logo: its own (header.logo, set in the Projects
 // window, src/app/projects-admin.ts; '' means none on purpose), else the
 // bundled image for the two original projects' names.
-export function projectLogoUrl(proj: any): string {
+export function projectLogoUrl(proj: Project | undefined): string {
   if (!proj) return '';
   const own = proj.header && proj.header.logo;
   if (typeof own === 'string') return /^(data:image\/(png|jpeg|webp);base64,|assets\/)/.test(own) ? own : '';

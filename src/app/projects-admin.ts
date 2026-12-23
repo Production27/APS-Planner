@@ -8,6 +8,7 @@
 // A project's logo and archived flag live in its header (header.logo,
 // header.archived), which the server checks (isSafeHeader() in
 // worker/src/room-state.ts) and keeps when an older app leaves them out.
+import type { Project } from '../core/types';
 import { el, openModal, closeModal, showToast } from '../utils/ui';
 import { escapeHtml } from '../utils/html';
 import { genId } from '../utils/id';
@@ -32,8 +33,8 @@ let query = '';
 function isAdmin(): boolean { return currentUserRole === 'admin'; }
 function clone<T>(v: T): T { return JSON.parse(JSON.stringify(v)); }
 
-function jobCount(p: any): number {
-  return ((p && p.jobs) || []).filter(function (j: any) { return !j.archived; }).length;
+function jobCount(p: Project | undefined): number {
+  return ((p && p.jobs) || []).filter(function (j) { return !j.archived; }).length;
 }
 
 function sortedIds(ids: string[]): string[] {
@@ -115,7 +116,7 @@ export function closeProjectsModal(): void { closeModal(MODAL_ID); }
 function saveAndPush(id: string): void {
   if (id === activeProjectId) {
     const title = document.getElementById('headerTitle');
-    if (title) title.textContent = projects[id].header.title;
+    if (title) title.textContent = projects[id].header.title ?? null;
     saveActiveProject();
   } else {
     saveProjects();

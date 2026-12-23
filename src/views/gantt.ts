@@ -3349,7 +3349,7 @@ function getJobDueMarkerTask(job: { id: string; color?: string }, phaseId: strin
 // multi-phase job loses each phase as its card gets there. A linked
 // reference's cards live in its own project, so it never matches here.
 export function isPhaseFinishedOnBoard(job: Job, phaseId: string | null): boolean {
-  if ((job as any).isLinkedReference) return false;
+  if (job.isLinkedReference) return false;
   const card = getPhaseCard(job, phaseId);
   return !!(card && card.column && isFinishedColumnId(card.column));
 }
@@ -3378,11 +3378,11 @@ export function isPhaseFinishedOnBoard(job: Job, phaseId: string | null): boolea
 // split, not better.
 function forEachVisibleSubUnit(
   jobsArr: Job[],
-  subUnitCallback: (job: any, jobIdx: number, phase: Phase, phaseName: string | null, subUnit: SubPhase, subIdx: number, subPhaseName: string | null) => void,
-  dueRowBuilder: (job: any, jobIdx: number, phase: Phase, phaseName: string | null, subUnit: SubPhase, subPhaseName: string | null, dueTask: GanttTask) => void
+  subUnitCallback: (job: Job, jobIdx: number, phase: Phase, phaseName: string | null, subUnit: SubPhase, subIdx: number, subPhaseName: string | null) => void,
+  dueRowBuilder: (job: Job, jobIdx: number, phase: Phase, phaseName: string | null, subUnit: SubPhase, subPhaseName: string | null, dueTask: GanttTask) => void
 ): void {
   const combined = (jobsArr || []).concat(getLinkedReferenceJobs() as Job[]);
-  combined.forEach(function (job: any, jobIdx: number) {
+  combined.forEach(function (job, jobIdx) {
     if (job.archived) return;
     getJobPhases(job).forEach(function (phase) {
       if (isPhaseFinishedOnBoard(job, phase.id)) return;
@@ -3453,7 +3453,7 @@ function getHiddenTaskOrders(): Set<number> {
 // connect a bar across an unscheduled day, but don't fragment a
 // genuinely-connected (touching/overlapping) run into multiple bars
 // either.
-function buildSubUnitClusters(job: any, subUnit: SubPhase, hiddenOrders: Set<number>): any[] {
+function buildSubUnitClusters(job: Job, subUnit: SubPhase, hiddenOrders: Set<number>): any[] {
   const dated = (subUnit.tasks || []).filter(function (task) {
     if (hiddenOrders.has(task.order as number)) return false;
     if (!task.start || !task.finish) return false;
