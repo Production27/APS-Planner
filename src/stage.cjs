@@ -20,6 +20,8 @@ if (!html.includes('data-app="'+digest+'"') || !html.includes("const APP_VERSION
 const site = '_site/';
 fs.mkdirSync(site+'dist',{recursive:true});
 for (const path of ['assets/icons','assets/fonts','assets/aps-board-bg.webp','assets/bludorn-board-bg.webp',
+  // Old tabs and saved pages still request these. Removable after 2027-02-01.
+  'dist/app.bundle.js','assets/aps-board-bg.jpg','assets/bludorn-board-bg.jpg',
   'manifest.webmanifest','dist/home3d.js','sw.js','privacy','status']) {
   fs.cpSync(path,site+path,{recursive:true});
 }
