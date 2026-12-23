@@ -19,7 +19,7 @@ import './app/offline';
 import { createProject, setProjectArchived, renameProject, openProjectsModal } from './app/projects-admin';
 import { checkMaintenanceStatus, applyMaintenanceStatus, toggleMaintenancePanel, setMaintenanceMode } from './app/maintenance';
 import { reportClientError } from './app/error-reporting';
-import { positionSettingsMenu, toggleSettingsMenu, toggleAccountMenu, closeSettingsMenu, armSettingsMenuAutoClose, cancelSettingsMenuAutoClose, showSettingsTab } from './app/settings-menu';
+import {  toggleSettingsMenu, toggleAccountMenu, closeSettingsMenu, showSettingsTab } from './app/settings-menu';
 import './app/page-controls';
 import { applyDarkMode, loadDarkModePref, toggleDarkMode, DEFAULT_THEME_COLOR, normalizeThemeColor, getSavedThemeColor, applyThemeColor, buildThemePresets, updateThemePreview, openThemeModal, closeThemeModal, applyTheme, resetThemeDefault, applyProjectBgVisual } from './app/theme';
 import {
@@ -105,13 +105,13 @@ import {
   startBarMove, onBarMoveMove, applyBarMoveMove, onBarMoveEnd, buildVisibleTaskRows, renderGantt,
   scrollToToday, ganttTouchDist, setGanttDayWidthAnchored, requestGanttZoom, handleGanttTouchStart,
   handleGanttTouchMove, handleGanttTouchEnd, handleGanttWheelZoom, zoomGanttCentered, zoomIn, zoomOut,
-  resetZoom, fitToView, togglePhaseCollapse, getSubUnitKey, toggleTasksPhaseExpanded,
+  resetZoom, fitToView, getSubUnitKey, toggleTasksPhaseExpanded,
   toggleTasksSubPhaseExpanded, expandAllGantt, collapseAllGantt, toggleGanttBulkFold, toggleGanttJobFocus, clearGanttJobFocus,
   toggleGanttTaskFocus, clearGanttTaskFocus, syncGanttFocusBanner,
   computeDateRange, showDatePopover, hideDatePopover, showTooltip,
   setHeaderScroll, setupScrollSync,
   DUE_MARKER_TASK_ID, getJobDueMarkerTask, forEachVisibleSubUnit, flattenJobs, getHiddenTaskOrders,
-  buildSubUnitClusters, isCalendarJobSpanTaskId, buildCalendarJobRows, collapsedPhaseIds,
+  buildSubUnitClusters, isCalendarJobSpanTaskId, buildCalendarJobRows, 
 } from './views/gantt';
 import {
   sendPresenceUpdate, presenceHeartbeat, presenceAvatarColor, presenceInitials, presenceAnimDelay, renderPresenceAvatars,
@@ -152,7 +152,7 @@ import {
 } from './views/job-comments';
 import {
   renderJobList, filterJobList, updateJobCount, archiveJob, restoreJob, openArchivedJobsModal,
-  closeArchivedJobsModal, refreshArchivedJobsListIfOpen, renderArchivedJobsList, archiveCurrentJob,
+  closeArchivedJobsModal, refreshArchivedJobsListIfOpen, renderArchivedJobsList, 
   duplicateJob, promptDeleteJob, confirmDelete, executeDelete, closeDeleteJobModal,
 } from './views/job-list';
 import {
@@ -295,12 +295,9 @@ declare global {
     timeAgo: typeof timeAgo;
     getLogProp: typeof getLogProp;
     renderActivityLogSidebar: typeof renderActivityLogSidebar;
-    positionSettingsMenu: typeof positionSettingsMenu;
     toggleSettingsMenu: typeof toggleSettingsMenu;
     toggleAccountMenu: typeof toggleAccountMenu;
     closeSettingsMenu: typeof closeSettingsMenu;
-    armSettingsMenuAutoClose: typeof armSettingsMenuAutoClose;
-    cancelSettingsMenuAutoClose: typeof cancelSettingsMenuAutoClose;
     showSettingsTab: typeof showSettingsTab;
     applyDarkMode: typeof applyDarkMode;
     loadDarkModePref: typeof loadDarkModePref;
@@ -501,7 +498,6 @@ declare global {
     closeArchivedJobsModal: typeof closeArchivedJobsModal;
     refreshArchivedJobsListIfOpen: typeof refreshArchivedJobsListIfOpen;
     renderArchivedJobsList: typeof renderArchivedJobsList;
-    archiveCurrentJob: typeof archiveCurrentJob;
     duplicateJob: typeof duplicateJob;
     promptDeleteJob: typeof promptDeleteJob;
     confirmDelete: typeof confirmDelete;
@@ -624,7 +620,6 @@ declare global {
     zoomOut: typeof zoomOut;
     resetZoom: typeof resetZoom;
     fitToView: typeof fitToView;
-    togglePhaseCollapse: typeof togglePhaseCollapse;
     getSubUnitKey: typeof getSubUnitKey;
     toggleTasksPhaseExpanded: typeof toggleTasksPhaseExpanded;
     toggleTasksSubPhaseExpanded: typeof toggleTasksSubPhaseExpanded;
@@ -641,7 +636,6 @@ declare global {
     hideDatePopover: typeof hideDatePopover;
     showTooltip: typeof showTooltip;
     DUE_MARKER_TASK_ID: typeof DUE_MARKER_TASK_ID;
-    collapsedPhaseIds: typeof collapsedPhaseIds;
     // Declared loosely (not `typeof getJobDueMarkerTask`/`flattenJobs`/
     // `buildCalendarJobRows`) — shared-globals.d.ts and calendar.ts each
     // declare their own, differently-typed ambient versions of these names
@@ -879,12 +873,9 @@ window.toggleActivitySidebar = toggleActivitySidebar;
 window.timeAgo = timeAgo;
 window.getLogProp = getLogProp;
 window.renderActivityLogSidebar = renderActivityLogSidebar;
-window.positionSettingsMenu = positionSettingsMenu;
 window.toggleSettingsMenu = toggleSettingsMenu;
 window.toggleAccountMenu = toggleAccountMenu;
 window.closeSettingsMenu = closeSettingsMenu;
-window.armSettingsMenuAutoClose = armSettingsMenuAutoClose;
-window.cancelSettingsMenuAutoClose = cancelSettingsMenuAutoClose;
 window.showSettingsTab = showSettingsTab;
 window.applyDarkMode = applyDarkMode;
 window.loadDarkModePref = loadDarkModePref;
@@ -1077,7 +1068,6 @@ window.openArchivedJobsModal = openArchivedJobsModal;
 window.closeArchivedJobsModal = closeArchivedJobsModal;
 window.refreshArchivedJobsListIfOpen = refreshArchivedJobsListIfOpen;
 window.renderArchivedJobsList = renderArchivedJobsList;
-window.archiveCurrentJob = archiveCurrentJob;
 window.duplicateJob = duplicateJob;
 window.promptDeleteJob = promptDeleteJob;
 window.confirmDelete = confirmDelete;
@@ -1200,7 +1190,6 @@ window.zoomIn = zoomIn;
 window.zoomOut = zoomOut;
 window.resetZoom = resetZoom;
 window.fitToView = fitToView;
-window.togglePhaseCollapse = togglePhaseCollapse;
 window.getSubUnitKey = getSubUnitKey;
 window.toggleTasksPhaseExpanded = toggleTasksPhaseExpanded;
 window.toggleTasksSubPhaseExpanded = toggleTasksSubPhaseExpanded;
@@ -1217,7 +1206,6 @@ window.showDatePopover = showDatePopover;
 window.hideDatePopover = hideDatePopover;
 window.showTooltip = showTooltip;
 window.DUE_MARKER_TASK_ID = DUE_MARKER_TASK_ID;
-window.collapsedPhaseIds = collapsedPhaseIds;
 window.getJobDueMarkerTask = getJobDueMarkerTask as any;
 window.forEachVisibleSubUnit = forEachVisibleSubUnit;
 window.flattenJobs = flattenJobs as any;

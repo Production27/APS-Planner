@@ -1,8 +1,8 @@
 const { test, expect } = require('@playwright/test');
 const { APP_URL, WORKER_ORIGIN, seedSession, mockRoomWebSocket } = require('./helpers');
 
-// Custom fields (renderFieldDefHtml/renderCustomFieldsGrid/renderTeamFieldsGrid/
-// collectCustomFieldValues) and attachments (renderAttachmentPanel and
+// Custom fields (renderFieldDefHtml/renderCustomFieldsGrid/renderTeamFieldsGrid)
+// and attachments (renderAttachmentPanel and
 // friends) — shared rendering/upload machinery in src/views/board.ts, also
 // used by Job Manager's own mirrored grids and attachment panel.
 

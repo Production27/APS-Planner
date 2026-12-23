@@ -55,7 +55,7 @@
 // `let`/`const`), so none of those needed any change to stay visible here
 // — only genuinely mutated DATA globals do.
 import { formatDate } from '../utils/date';
-import type { BoardCard, BoardColumn, WorkflowItem, Job, Task, Phase, CustomFieldDef } from '../core/types';
+import type { BoardCard, BoardColumn, Job, Phase, CustomFieldDef } from '../core/types';
 import { findJob } from '../core/models';
 import { ensureJobTasksMatchColumns, setCardColumn, syncCardColumns } from '../core/jobs';
 import { escapeHtml } from '../utils/html';
@@ -63,7 +63,7 @@ import { refreshFolderButtons, safeFolderLink } from './job-folder';
 import { genId } from '../utils/id';
 import { createAutosaveController, newFieldEdits, noteFieldEdit, applyFieldEdits } from '../utils/autosave';
 import { tintedTextColor, JOB_NAME_CONTRAST, BOARD_COLORS, boardColumnColors } from '../utils/color';
-import { openModal, closeModal, showToast, onPanelResize, toggleMsDropdown, msSetAll, msDropdownLabelText, isPanelActive } from '../utils/ui';
+import { openModal, closeModal, showToast, onPanelResize, msDropdownLabelText, isPanelActive } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
 import { getStoredSessionToken } from '../auth/session';
 import { fetchWithReauth } from '../app/worker-client';

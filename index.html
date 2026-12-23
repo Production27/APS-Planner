@@ -591,7 +591,7 @@
     border-right: 2px solid currentColor; opacity: 0.55; transform: translateY(-50%) rotate(45deg);
   }
   /* Per-segment colored blocks painted inside a multi-segment cluster bar
-     (see buildCalBarHtml's innerBlocksHtml) — each keeps its own color,
+     (see buildCalBarProps's segments) — each keeps its own color,
      sitting behind the bar's own text (.cal-bar-content, stacked above
      via z-index). */
   .cal-bar-segment { position: absolute; top: 0; bottom: 0; z-index: 1; pointer-events: none; }
@@ -924,7 +924,7 @@
   .task-bar.moving { transition: none; z-index: 60; filter: brightness(1.08); box-shadow: 0 4px 14px rgba(0,0,0,0.3); cursor: grabbing; }
   .task-bar.milestone { width: 18px !important; height: 18px; border-radius: 50%; padding: 0; top: 8px; justify-content: center; font-size: var(--t-3xs); }
   .task-bar.due-marker-bar { border: 2px solid #fff; box-shadow: 0 0 0 1.5px var(--accent), 0 1px 3px rgba(0,0,0,0.25); }
-  /* Phase-boundary tick on a condensed Jobs/Leads bar — see the
+  /* Phase-boundary tick on a condensed bar — see the
      task.isJobSpan block in renderGantt(). Taller than the bar itself so
      the bottom few pixels "stick down" below it as a small flag marking
      where one task ends and the next begins. Draggable (see
@@ -947,7 +947,7 @@
   .job-span-task-tick:hover::after, .job-span-task-tick.resizing::after {
     background: #fff; box-shadow: 0 0 0 1.5px rgba(0,0,0,0.5);
   }
-  /* Day-by-day segments drawn over a condensed Jobs/Leads bar — see the
+  /* Day-by-day segments drawn over a condensed bar — see the
      day-sweep in renderGantt(). All three sit below the ticks (z-index 65)
      but above the bar's own hover/moving/resizing states (up to z-index
      60) so they don't disappear while dragging, and they never overlap
@@ -978,7 +978,7 @@
     position: absolute; height: 26px; border-radius: 2px; z-index: 64; pointer-events: none;
   }
   /* Hosts the job-name pill (.task-bar-job-tag, same look as on a regular
-     task bar) above everything else on a condensed Jobs/Leads row — the
+     task bar) above everything else on a condensed row — the
      day-segments above it (up to z-index 65) would otherwise fully cover
      plain text drawn inside the bar itself. pointer-events:none so drag/
      click/hover still land on the real bar underneath. */
@@ -1005,7 +1005,7 @@
     position: absolute; height: 26px; border-radius: 7px; border-width: 3px;
     border-style: solid; box-sizing: border-box; z-index: 80; pointer-events: none;
   }
-  /* Condensed Jobs/Leads bar's due-date marker — see the isJobSpan branch
+  /* Condensed bar's due-date marker — see the isJobSpan branch
      in renderGantt(). Same circular look as a Tasks-view due-marker bar
      (.task-bar.milestone); z-index 82 puts it above .job-span-border (80)
      so it visibly sits on top of the span when the due date falls within
@@ -2069,7 +2069,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   .board-card:hover { border-color: var(--primary-light); }
   /* Mobile-only VISUALLY (see the @media (max-width:480px) rule that
      keeps it always shown there, for touch — native HTML5 drag doesn't
-     work there) — see buildCardEl() for where it's built. On a wider
+     work there) — see buildCardProps() for where it's built. On a wider
      viewport it's a standard visually-hidden-until-focused control
      instead of display:none, so keyboard users (for whom the drag
      gesture that changes a card's column isn't operable at all) can Tab
@@ -2081,7 +2081,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   /* Falls back to var(--text) — the old flat color — only if some future
      card-building path forgets to set --bct-light (both current ones do:
      board-card.tsx's Preact card and board.ts's older imperative
-     buildCardEl() — see
+     buildCardProps() — see
      BoardCardProps.titleColorLight's own comment). */
   /* Real <button> for keyboard/screen readers, styled as the title text. */
   button.board-card-title { display: block; background: none; border: 0; padding: 0; font-family: inherit; text-align: left; width: 100%; cursor: pointer; }
@@ -3564,7 +3564,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
     }
     /* Drag-and-drop (native HTML5 DnD) doesn't fire on touchscreens at
        all, so moving a card needs a non-drag path on mobile — a plain
-       <select> per card (see buildCardEl()), native-picker on tap, no
+       <select> per card (see buildCardProps()), native-picker on tap, no
        custom dropdown positioning to get right. Hidden above this width
        since desktop still has real drag. */
     .board-card-move-select { display: block; width: 100%; margin-top: var(--s-2); padding: var(--s-1-5) var(--s-2); border: 1px solid var(--border); border-radius: 6px; font-size: var(--t-sm); font-family: inherit; background: var(--card); color: var(--text); }
@@ -3774,7 +3774,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   /* See BoardCardProps.titleColorLight/Dark's own comment (board-card.tsx)
      — a job-colored label, same de-chromed treatment as the Gantt's own
      job-name text, instead of the flat var(--text) (which read as plain
-     white here). Applies to board.ts's older buildCardEl() too — it sets
+     white here). buildCardProps() (board.ts) sets
      the same --bct-light/--bct-dark custom properties. */
   body.dark-mode .board-card-title {
     color: var(--bct-dark, var(--text));
@@ -5478,45 +5478,12 @@ var startDate, endDate;
 // deleteTargetJobId moved into src/views/job-list.ts (real module state,
 // not ambient — every reader/writer moved there together).
 
-// ===== GANTT VIEW MODE =====
-// One row per task, with its own per-job/per-phase/per-sub-phase collapse
-// (see tasksExpandedPhaseIds/tasksExpandedSubPhaseIds above) — the only
-// mode. A "Jobs" (condensed, one-bar-per-job) and "Leads" (same, colored by
-// assigned lead/foreman) mode used to exist alongside this one; both were
-// removed once this view's own collapse made them fully redundant. Kept as
-// a named constant (rather than deleting every `ganttViewMode === 'tasks'`
-// check that referenced it) so this stays a small, low-risk change instead
-// of touching every one of those checks throughout renderGantt().
-// `var`, not `const` — src/views/gantt.ts's bundled renderGantt() reads this.
-var ganttViewMode = 'tasks';
-
-// ===== CONDENSED VIEW: PER-PHASE SUB-PHASE COLLAPSE =====
-// A phase split into sub-phases normally gets one bar per sub-phase.
-// Collapsing that phase folds its sub-phase bars back into one phase-wide
-// bar with one solid segment per sub-phase, all in the job's own color
-// (sub-phases are told apart by boundary ticks + name labels/tooltips, not
-// by distinct colors — per-task-type coloring doesn't generalize once the
-// same task types repeat across sub-phases). See the isJobSpan collapsed
-// branch in renderGantt(). Purely a local view preference, like ganttViewMode itself — not synced
-// to other users. Keyed by phase id (globally unique) rather than job id,
-// since a job's OTHER phases stay exactly as they are regardless of one
-// phase's collapse state.
-// collapsedPhaseIds moved into src/views/gantt.ts (real module-owned
-// export now — nothing outside that file ever reassigns it, only mutates
-// it via .add()/.delete()).
-
 // ===== TASKS VIEW: DEFAULT-COLLAPSED PHASES/SUB-PHASES =====
-// Every phase and sub-phase in Tasks view starts CONDENSED (one bar,
-// same as collapsedPhaseIds above condenses a phase in Jobs/Leads view)
-// instead of showing individual tasks — these two sets track the OPPOSITE
-// of collapsedPhaseIds/the old collapsedSubPhaseIds: which ones a given
-// user has explicitly EXPANDED back open, so that choice survives a
-// reload/re-render. Deliberately separate from collapsedPhaseIds (which
-// Jobs/Leads view still uses, unaffected, with its own default of NOT
-// folded) — a phase/sub-phase's Tasks-view state and its Jobs/Leads-view
-// state are independent by design, same as they already were before this
-// change. Purely a local view preference, like ganttViewMode itself — not
-// synced to other users.
+// Every phase and sub-phase starts CONDENSED (one bar) instead of showing
+// individual tasks — these two sets track which ones a given user has
+// explicitly EXPANDED back open, so that choice survives a
+// reload/re-render. Purely a local view preference — not synced to other
+// users.
 //
 // Sub-phases are keyed by a job+phase+sub-unit composite (getSubUnitKey())
 // rather than just the sub-unit's own id, because both an unphased job's

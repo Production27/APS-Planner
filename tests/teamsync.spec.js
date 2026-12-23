@@ -410,7 +410,7 @@ test('calendar month view: a scheduled job task renders as a positioned bar on t
   // start unscheduled, so schedule one directly through the data model,
   // then pin calendarViewDate to the same month so the grid it builds
   // actually contains that date, and re-render through the real
-  // renderCalendar()/renderMonthCalendar()/buildCalBarHtml() pipeline.
+  // renderCalendar()/renderMonthCalendar()/buildCalBarProps() pipeline.
   const info = await page.evaluate(() => {
     const job = jobs[0];
     const phase = getJobPhases(job)[0];

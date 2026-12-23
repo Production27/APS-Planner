@@ -21,7 +21,7 @@
 // addColumnChecklistDefaultItem/removeColumnChecklistDefaultItem/
 // getChecklistForStageInProject), and the entire "My Checklist" tab
 // (buildMyChecklistRows through setMyChecklistStageAssignee).
-import type { BoardCard, BoardColumn, ChecklistItem, ChecklistSubItem, Job, Phase } from '../core/types';
+import type { BoardCard, BoardColumn, ChecklistItem, ChecklistSubItem, Job } from '../core/types';
 import { noteMyEdit } from '../app/notifications';
 import { escapeHtml } from '../utils/html';
 import { genId } from '../utils/id';

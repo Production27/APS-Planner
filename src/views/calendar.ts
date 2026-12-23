@@ -34,8 +34,8 @@ import { addMonths, toIsoDate, formatTimeLabel, timeToMinutes, getDaysDiff } fro
 import { genId } from '../utils/id';
 import { escapeHtml } from '../utils/html';
 import { darkenColor, ganttPastel, ganttPastelHex, softChip } from '../utils/color';
-import { applyTaskDrag, applyDueDrag, dragDates } from './task-drag';
-import { findJob, findTask } from '../core/models';
+import { applyDueDrag, dragDates } from './task-drag';
+import { findJob } from '../core/models';
 import { openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownLabelText, onPanelResize, isPanelActive } from '../utils/ui';
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
@@ -137,7 +137,7 @@ interface CalTask {
   isDueMarker?: boolean;
   isJobSpan?: boolean;
   isCalendarEvent?: boolean;
-  clusterSegments?: { colors: string[]; taskCount: number; startOffset: number; endOffset: number; taskId?: string; taskOffset?: number; taskDays?: number }[];
+  clusterSegments?: { colors: string[]; taskCount: number; startOffset: number; endOffset: number }[];
   [key: string]: unknown;
 }
 
@@ -660,8 +660,6 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
   // own isCalendarJobSpanTaskId() branch.
   const dragHandles = !(isDue || job.isLinkedReference || isJobSpan);
 
-  const phaseLabel = seg.subPhaseName ? (seg.subPhaseName + (seg.phaseName ? ' (' + seg.phaseName + ')' : '')) : seg.phaseName;
-
   let content: CalBarContent;
   if (isDue) {
     content = { kind: 'flag', timeLabel: null, linkGlyph: false, text: '', tagLabel: null, tagBackground: '' };
@@ -672,7 +670,7 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
     // A span's task.name is already "Job — Phase — SubPhase" (see
     // buildCalendarJobRows()) — the usual job-name tag alongside it would
     // just repeat that.
-    const tagLabel = isCalEvt ? formatTimeLabel(task.time) : (isJobSpan ? '' : (job.isLinkedReference ? '🔗 ' : '') + job.name + (phaseLabel ? ' — ' + phaseLabel : ''));
+    const tagLabel = isCalEvt ? formatTimeLabel(task.time) : '';
     content = { kind: 'plain', timeLabel: null, linkGlyph: isJobSpan && linkGlyph, text: task.name, tagLabel: tagLabel || null, tagBackground: softChip(job.color).background };
   }
 
@@ -1328,13 +1326,6 @@ function resolveCalBarTarget(bar: HTMLElement): CalBarTarget | null {
     job = jf.job;
     task = { id: taskId, name: job.name, start: bar.dataset.calTaskStart, finish: bar.dataset.calTaskFinish, isJobSpan: true };
     if (!task.start || !task.finish) return null;
-  } else {
-    const found = findTask(jobId, taskId);
-    if (!found) return null;
-    task = found.task;
-    job = found.job;
-    phaseId = found.phaseId || null;
-    subPhaseId = found.subPhaseId || null;
   }
   if (!task || !job) return null;
   return { task, job, calEventId, calEventSourceDate, phaseId, subPhaseId };
@@ -1348,7 +1339,7 @@ function handleCalBarMouseDown(e: MouseEvent): void {
   const taskId = bar.dataset.calTaskId!;
 
   // Read-only: a linked reference job's id only exists in its home
-  // project's jobs array, not this one's — findTask()/findJob() below
+  // project's jobs array, not this one's — findJob() below
   // would find nothing and silently no-op the click. Jump straight to its
   // home project instead of trying to set up a drag for it.
   if (bar.dataset.calLinked === '1') {
@@ -1599,6 +1590,9 @@ function handleCalBarMouseUp(e: MouseEvent): void {
     return;
   }
 
+  // Everything else on the calendar is a due marker: a job's own bar is
+  // always a whole-span one (buildCalendarJobRows()), which never sets
+  // .moved, so it opened the job above.
   if (dragType === 'move' && deltaDays !== 0 && taskId === DUE_MARKER_TASK_ID) {
     if (applyDueDrag(jobId, phaseId, deltaDays)) {
       saveJobs();
@@ -1609,20 +1603,6 @@ function handleCalBarMouseUp(e: MouseEvent): void {
       refreshJobFormIfOpen(jobId);
       showToast('Due date updated', 'success');
     }
-  } else if (deltaDays !== 0) {
-    const task = applyTaskDrag(jobId, taskId, dragType, deltaDays);
-    if (!task) {
-      calDragState = null;
-      renderCalendar();
-      return;
-    }
-    saveJobs();
-    logActivity('rescheduled job "' + task.name + '"');
-    if (isPanelActive('gantt')) renderGantt();
-    renderJobList();
-    if (isPanelActive('board')) renderBoard();
-    refreshJobFormIfOpen(jobId);
-    showToast(dragType === 'right' ? 'Finish date updated' : dragType === 'left' ? 'Start date updated' : 'Job dates updated', 'success');
   }
 
   calDragState = null;

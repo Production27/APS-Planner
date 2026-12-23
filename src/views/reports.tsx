@@ -362,7 +362,6 @@ function ReportsView() {
   const t0 = today0();
   const all = getVisibleJobs().filter((j) => !j.isLinkedReference).map((j) => jobFacts(j, t0));
   const facts = all.filter((f) => matchesFilters(f));
-  const ids = new Set(facts.map((f) => f.job.id));
   const open = facts.filter((f) => f.open);
   const earliest = all.reduce<Date | null>((m, f) => (f.start && (!m || f.start < m) ? f.start : m), null);
 

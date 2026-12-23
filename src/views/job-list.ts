@@ -304,15 +304,6 @@ export function renderArchivedJobsList(): void {
   applyPermissionGating(); // this list is rebuilt outside renderAll()'s own sweep
 }
 
-export function archiveCurrentJob(): void {
-  if (editingJobId) {
-    const found = findJob(editingJobId);
-    if (!found) return;
-    if (found.job.archived) restoreJob(editingJobId);
-    else archiveJob(editingJobId);
-  }
-}
-
 // Duplicates a job's tasks, color, and linked card (description/due/custom
 // fields/checklist/attachments) under a new name. Comments, archived
 // status, and any manual board-column override are deliberately NOT

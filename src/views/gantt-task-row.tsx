@@ -4,8 +4,7 @@
 // animateReorderedBars() in gantt.ts — see rowKey's own comment there).
 //
 // Deliberately a PURE presentational component with no ambient-global
-// reads of its own (no ganttViewMode/collapsedPhaseIds/ganttFocusedJobId/
-// etc.) — every per-row decision that depends on that state is resolved
+// reads of its own (no ganttFocusedJobId etc.) — every per-row decision that depends on that state is resolved
 // in gantt.ts's renderLeftPanelRows() into a plain props object first, kept
 // there because gantt.ts already owns all of that state. This file only
 // ever answers "given these exact props, what does the row look like" —
