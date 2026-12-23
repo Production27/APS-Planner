@@ -629,13 +629,6 @@
 
   /* ===== GANTT ===== */
   .gantt-wrapper { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
-  /* One solid strip spanning the full gantt width — the view-mode tabs and
-     the toolbar buttons are both flex children of this single row, so
-     there's one shared background/border instead of two boxes that happen
-     to sit side by side (which is what .left-panel's own border-right/
-     box-shadow would otherwise cut through). The panels row below it is
-     where .left-panel's border/shadow actually starts. */
-  .gantt-top-row { display: flex; height: 45px; box-sizing: border-box; background: var(--primary-tint); border-bottom: 1px solid var(--border); flex-shrink: 0; }
   /* touch-action here (not just on .timeline-body) covers a pinch that
      starts with a finger over the date header or task-list column too —
      see the comment in setupScrollSync() on why the pinch listeners
@@ -674,11 +667,6 @@
   }
   .gantt-col-resize:hover::after, .gantt-col-resize:focus-visible::after, body.gantt-col-resizing .gantt-col-resize::after { opacity: 1; }
   body.gantt-col-resizing, body.gantt-col-resizing * { cursor: col-resize !important; user-select: none !important; }
-  /* Now just an empty alignment spacer — see the comment on it in the
-     markup — the view-mode tabs and later the "View as" picker that used
-     to live here are both gone. Kept in sync with .left-panel's width
-     above. */
-  .gantt-view-toggle-row { width: var(--gantt-left-w, 400px); min-width: var(--gantt-left-w, 400px); box-sizing: border-box; }
   /* 58px — matches .timeline-header-wrap's height exactly (its own
      content is precisely 24px .week-header + 34px .day-header, no
      slack) so the task rows below line up with the bar rows next to
@@ -1204,26 +1192,6 @@
   .row-bg { position: absolute; left: 0; right: 0; height: 40px; border-bottom: 1px solid rgba(0,0,0,0.035); }
   /* The lines joining a job's bars: thinner and see-through. */
   #ganttConnectorSvg path { stroke-width: 1.5px; stroke-opacity: 0.5; stroke-linejoin: round; }
-  /* Sits in .gantt-top-row next to .gantt-view-toggle-row, sharing that
-     row's background/border rather than carrying its own — see the
-     comment on .gantt-top-row. justify-content pushes the buttons to the
-     right edge of the remaining space. */
-  /* overflow-x:auto is the safety net for narrow screens now that none of
-     these buttons shrink below their own content width (see
-     .gantt-toolbar-text-btn) — scrollable rather than clipped/unreachable
-     if Expand All/Collapse All plus every icon button don't all fit. */
-  .gantt-toolbar { display: flex; gap: var(--s-1); align-items: center; justify-content: flex-end; flex: 1; box-sizing: border-box; padding: 0 var(--s-2); overflow-x: auto; }
-  .gantt-toolbar button {
-    background: var(--card); border: 1px solid var(--border); color: var(--text);
-    width: 28px; height: 28px; padding: 0; border-radius: 8px; cursor: pointer;
-    font-size: var(--t-base); font-weight: 700; display: flex; align-items: center; justify-content: center;
-    transition: all 0.15s;
-    /* The toolbar scrolls sideways on a phone — buttons keep their 26px
-       tap size instead of being squeezed (WCAG 2.5.8, A5). */
-    flex-shrink: 0;
-  }
-  .gantt-toolbar button:hover { background: var(--primary-tint); }
-
   /* See ganttFocusedJobId/ganttFocusedTaskColumnId/syncGanttFocusBanner() —
      sits ahead of the icon buttons, pushed to the toolbar's left edge via
      margin-right: auto so the zoom/today/etc. buttons stay pinned right
@@ -1243,7 +1211,6 @@
   }
   .gantt-job-focus-banner button:hover { filter: brightness(1.1); background: var(--primary-light); color: #fff; transform: none; box-shadow: none; }
   body.dark-mode .gantt-job-focus-banner b { color: var(--primary-ondark); }
-  .gantt-job-focus-hint { font-weight: 500; font-style: italic; color: var(--text-light); }
 
   /* ===== GANTT KEY =====
      What the timeline's colors and marks mean (src/views/gantt-key.tsx),
@@ -1695,9 +1662,6 @@
 
   .btn-secondary { background: var(--card); color: var(--text); border-color: var(--border); }
   .btn-secondary:hover:not(:disabled) { background: var(--primary-tint); }
-
-  .btn-success { background: #2e7d32; color: white; }
-  .btn-success:hover:not(:disabled) { background: #388e3c; }
 
   .btn-danger { background: #c62828; color: white; }
   .btn-danger:hover:not(:disabled) { background: #d32f2f; }
@@ -2890,7 +2854,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
 
   /* Card front badges */
   .board-card-badges { display: flex; flex-wrap: wrap; gap: var(--s-1-5); margin-top: var(--s-1-5); }
-  .board-card-badges .cf-pill { font-size: var(--t-2xs); font-weight: 700; padding: var(--s-0-5) var(--s-2); border-radius: 10px; background: var(--primary-tint); color: var(--primary-light); }
   .board-card-badges .mini-badge { display: inline-flex; align-items: center; gap: var(--s-0-75); font-size: var(--t-2xs); font-weight: 700; padding: var(--s-0-5) var(--s-2); border-radius: 10px; background: var(--primary-tint); color: var(--text-light); }
   .board-card-badges .mini-badge.checklist-complete { background: #e6f4ea; color: var(--success); }
 
@@ -3373,7 +3336,7 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   body.dark-mode .activity-sidebar-close:hover { background: rgba(220,53,69,0.18); color: var(--danger); }
 
   @media (max-width: 1100px) {
-    .left-panel, .gantt-view-toggle-row { width: 260px; min-width: 260px; }
+    .left-panel { width: 260px; min-width: 260px; }
     /* Fixed narrow width here; the resize handle is desktop-only. */
     .gantt-col-resize { display: none; }
     .manager-sidebar { width: 210px; min-width: 210px; }
@@ -3648,21 +3611,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
        it reasonably can be. Won't be as good an experience as the other
        mobile views; the timeline is inherently wide and there's no way
        around some horizontal scrolling here regardless. */
-    .gantt-top-row { flex-wrap: wrap; height: auto; }
-    .gantt-view-toggle-row { width: 100%; min-width: 0; }
-    .gantt-toolbar { width: 100%; flex: 1 1 100%; }
-    /* Mobile zooms by pinch instead (see the GANTT PINCH-TO-ZOOM JS
-       block) — the +/-/reset buttons are desktop-only affordances for
-       mice/keyboards that don't have a pinch gesture available.
-       "button.gantt-zoom-btn" (not just the bare class) deliberately
-       matches .gantt-toolbar button's own specificity — same fix
-       .gantt-toolbar-text-btn's own selector already uses for the same
-       reason: a bare .gantt-zoom-btn selector loses to that compound
-       rule's display:flex regardless of which comes later in the
-       stylesheet, since specificity outranks source order.
-       A5: no longer hidden on phones — pinch can't be the ONLY way to
-       zoom (WCAG 2.5.1, pointer gestures need a single-tap alternative).
-       The toolbar scrolls sideways, so the extra buttons fit. */
     /* Collapsed entirely rather than just narrowed — .right-panel is
        flex:1 (see its own rule), so it fills the freed width automatically,
        no JS involved. Each bar still carries its own job-name tag directly
@@ -3869,7 +3817,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
      in dark mode, and never had its own override until now. */
   body.dark-mode .timeline-header .week-header { color: var(--text-light); background: transparent; }
   body.dark-mode .left-header .col { border-right-color: var(--border); }
-  body.dark-mode .gantt-top-row { background: #1f1f1f; border-bottom-color: var(--border); }
   body.dark-mode .timeline-header .week-header:hover { background: rgba(255,255,255,0.13); }
   body.dark-mode .timeline-header .day-header { color: var(--text-light); background: transparent; }
   body.dark-mode .timeline-header .day-header:hover { background: rgba(255,255,255,0.08); }
@@ -3885,9 +3832,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
 
   body.dark-mode .grid-line { background: rgba(255,255,255,0.045); }
   body.dark-mode .row-bg { border-bottom-color: rgba(255,255,255,0.04); }
-
-  body.dark-mode .gantt-toolbar button { background: var(--card); border-color: var(--border); color: var(--text); }
-  body.dark-mode .gantt-toolbar button:hover { background: rgba(255,255,255,0.09); }
 
   body.dark-mode .date-popover .dp-label,
   body.dark-mode .cf-field label,
@@ -3935,7 +3879,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   }
 
   body.dark-mode .board-card-due,
-  body.dark-mode .cf-pill,
   body.dark-mode .mini-badge,
   body.dark-mode .att-icon,
   body.dark-mode .manage-field-chip {
@@ -3965,36 +3908,6 @@ font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.1
   body.dark-mode .settings-dropdown-divider { background: var(--border); }
   body.dark-mode .modal-box p { color: var(--text-light); }
 
-  /* Wider text-label sibling to .gantt-toolbar button's fixed 26px icon
-     squares — same height/hover language, auto width for a real label
-     (Expand All/Collapse All — see expandAllGantt()/collapseAllGantt()).
-     ".gantt-toolbar button.gantt-toolbar-text-btn" (not just the bare
-     class) deliberately matches .gantt-toolbar button's own specificity
-     (one class + one element each) — a bare-class selector would have
-     LOST that tie (fewer selectors = lower specificity) on the
-     properties both rules set (e.g. padding), even though this rule
-     comes later in the file. width:auto below is the other half of the
-     same fix: .gantt-toolbar button's width:26px isn't a competing
-     value here, it's the ONLY rule that sets width at all unless this
-     one explicitly overrides it too — outranking it on padding alone
-     still leaves the button's outer box locked to 26px, silently
-     crushing whatever padding/content is inside that box. Neither of
-     these showed up on the old icon-only archive button this replaced,
-     since a 15px SVG icon fits fine even forced into a 26px square. */
-  .gantt-toolbar button.gantt-toolbar-text-btn {
-    background: var(--card); border: 1px solid var(--border); color: var(--text);
-    width: auto; padding: 0 var(--s-2-5); height: 28px; border-radius: 8px; cursor: pointer;
-    font-size: var(--t-sm); font-weight: 600; display: flex; align-items: center; gap: var(--s-1);
-    transition: all 0.15s;
-    /* .gantt-toolbar is a flex row with no explicit flex-basis on its
-       children, so under-width it'd otherwise shrink this button below
-       its own text's natural width, wrapping "Expand All" onto two
-       lines instead of just letting the toolbar run tight/scroll. */
-    white-space: nowrap; flex-shrink: 0;
-  }
-  .gantt-toolbar button.gantt-toolbar-text-btn:hover { background: var(--primary-tint); }
-  body.dark-mode .gantt-toolbar button.gantt-toolbar-text-btn { border-color: var(--border); color: var(--text); }
-  body.dark-mode .gantt-toolbar button.gantt-toolbar-text-btn:hover { background: rgba(255,255,255,0.09); }
   .job-card.archived { opacity: 0.55; }
   .task-row.archived { opacity: 0.55; }
 
