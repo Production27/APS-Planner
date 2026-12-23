@@ -17,7 +17,7 @@ import {
   queueSharedSync, createProjectOnServer, deletePhaseFromShared, keepUnsent, takeAnswered, deletes, isUnanswered, ownSaveArrived, sendAgain,
   connectionReady, sendWaitingOps, retryLater, savedFine, pendingDeleteIds, dropProjectWrites, isReady, setAsideUnsaved, SentItem,
 } from './outbound';
-import { serverCopy, forgetProject, fieldValue, setFieldValue, itemKey, copyVersion, unsavedItems, unsavedFields, knownItem, forgetTidying, sameEdit } from './server-copy';
+import { serverCopy, forgetProject, fieldValue, setFieldValue, itemKey, copyVersion, unsavedItems, unsavedFields, knownItem, forgetTidying, sameEdit, localList } from './server-copy';
 import { tidy } from './tidy';
 import { adoptWaiting, isNewRestore, restoreNumber } from './outbox';
 import { merge3, clone, same, sameItem, patchInPlace, settleUnanswered, differences } from './merge';
@@ -92,10 +92,6 @@ function handleRoomMessage(msg: any): void {
 
 // ===== One item from the server =====
 
-function localList(proj: any, kind: SyncKind): any[] {
-  if (!Array.isArray(proj[kind])) proj[kind] = [];
-  return proj[kind];
-}
 function normalizeIncoming(kind: SyncKind, item: any): any {
   if (kind === 'jobs') { ensureJobAndTaskIds([item] as Job[]); if (!item.notes) item.notes = ''; }
   else if (kind === 'boardCards') ensureCardIds([item]);
@@ -137,7 +133,8 @@ function dropPhases(projectId: string, jobId: string, phaseIds: string[]): void 
       const known = copy.items.boardCards.get(String(card.id));
       // The job's own card goes where it is on the server.
       if (known && String(known.phaseId) !== phaseId) { card.phaseId = known.phaseId || null; card.title = known.title; return; }
-      proj.boardCards!.splice(proj.boardCards!.indexOf(card), 1);
+      const cards = localList(proj, 'boardCards');
+      cards.splice(cards.indexOf(card), 1);
       copy.localOnly.delete(itemKey('boardCards', card.id));
     });
   });

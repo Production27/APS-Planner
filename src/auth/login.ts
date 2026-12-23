@@ -12,8 +12,8 @@ import { applyIdentityFromTokenPayload } from './permissions';
 import { renderQrInto, renderRecoveryCodesInto, formatSecret } from './two-step-render';
 import { showToast } from '../utils/ui';
 import { loadedAfterWipe } from '../app/local-store';
-import { API_BASE_URL } from '../core/constants';
 import { SYNC_VERSION } from '../../worker/src/sync-wire';
+import { API_BASE_URL } from '../core/constants';
 
 let loginFormSubmit: (() => void) | null = null;
 

@@ -41,6 +41,7 @@ import { openModal, closeModal, showToast, onPanelResize, isPanelActive } from '
 import { hasMinTier } from '../auth/permissions';
 import { cardProgress, stagePct, designPct } from '../app/progress';
 import { offerUndo } from '../app/undo';
+import { sendTidied } from '../sync/server-copy';
 import { deleteCardFromShared, logActivity } from '../sync/outbound';
 import { archiveJob, renderJobList } from './job-list';
 import { refreshJobFormIfOpen } from './job-form';
@@ -50,7 +51,6 @@ import { renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPan
 import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove, openManageColumnChecklist } from './checklist';
 import { buildHomeStageSummary, buildHomeStalledRows, computeColumnStalledFloors, renderHomeDashboard } from './home';
 import { displayNameForUsername, whenUserRosterLoads } from '../app/user-roster';
-import { sendTidied } from '../sync/server-copy';
 import { renderBoardCardsInto, type BoardCardProps, type CardMetaLine, type CardDueBadge, type CardStalledBadge, type CardChecklistBadge } from './board-card';
 import { renderBoardColumnsChromeInto, type BoardColumnChromeProps, type SelectOption, type ColorSwatch, type AddColumnFormProps } from './board-column-chrome';
 import { applyPermissionGating, saveJobs, saveBoardColumns, saveWorkflowItems, saveBoardCards } from '../app/project';

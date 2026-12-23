@@ -24,7 +24,7 @@ import { renderActivityLogSidebar } from '../app/activity-log';
 import { hasMinTier } from '../auth/permissions';
 import { alignActiveProject } from '../app/project';
 import { clone, same, patchInPlace } from './merge';
-import { serverCopy, unsavedItems, unsavedFields, copyVersion, fieldValue, setFieldValue, startCreating, itemKey, sendTidied } from './server-copy';
+import { serverCopy, unsavedItems, unsavedFields, copyVersion, fieldValue, setFieldValue, startCreating, itemKey, sendTidied, localList } from './server-copy';
 import { openOutbox, saveUnsent, setAsideWaiting, restoreNumber } from './outbox';
 import { tellSetAside } from './notices';
 import { genId } from '../utils/id';
@@ -203,7 +203,8 @@ function readyPhaseDelete(msg: Record<string, unknown>): 'send' | 'wait' | 'drop
     [phaseId].concat(cards.map(function (c) { return c.id; })).forEach(function (id) { if (proj.deletedIds) delete proj.deletedIds[id]; });
     cards.forEach(function (c) {
       const card = copy.items.boardCards.get(c.id);
-      if (card && !proj.boardCards!.some(function (x: any) { return x && String(x.id) === c.id; })) proj.boardCards!.push(clone(card));
+      const list = localList(proj, 'boardCards');
+      if (card && !list.some(function (x: any) { return x && String(x.id) === c.id; })) list.push(clone(card));
     });
     return 'drop';
   }

@@ -11,10 +11,10 @@ import { getStoredUsername } from '../auth/session';
 import { hasMinTier } from '../auth/permissions';
 import { deletePhaseFromShared } from '../sync/outbound';
 import { serverCopy } from '../sync/server-copy';
-import { getChecklistForStageInProject } from './checklist';
 import { tidy } from '../sync/tidy';
 import { same } from '../sync/merge';
 import { centralDay } from '../../worker/src/central-day';
+import { getChecklistForStageInProject } from './checklist';
 
 // ===== Section 1: Schema Lock — normalize tasks to the current board columns =====
 // `unitId` (the job, phase or sub-phase they belong to): a missing row gets an
