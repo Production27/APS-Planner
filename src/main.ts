@@ -57,6 +57,7 @@ import {
   setColumnChecklistAssignee, setColumnDefaultDuration, setColumnStalledThreshold, reconnectCard,
   renderFieldDefHtml, MAX_ATTACHMENT_SIZE, handleAttachmentUpload, removeAttachment, openManageFields,
   closeManageFields, addFieldOption, removeFieldOption, BOARD_COLOR_PRESETS, DEFAULT_TASK_DURATION_DAYS,
+  CUSTOM_FIELD_DEFS,
 } from './views/board';
 import {
   API_BASE_URL, COLOR_PRESETS, DEFAULT_BOARD_COLUMNS, DEFAULT_STALLED_AFTER_DAYS, ARCHIVE_CUTOFF_DAYS,
@@ -126,23 +127,23 @@ Object.assign(window, {
   toggleMyChecklistHideDone, onMyChecklistContextChange, addMyChecklistItemFromBar,
 });
 
-// Called by their bare name from the sync files, project.ts and boot.ts
+// Called by their bare name from the src/sync files
 // (declared in shared-globals.d.ts or at the top of those files).
 Object.assign(window, {
   flushCardAutosave, saveProjects, flushProjectsToLocalCache, getActiveProject, enforceProjectScopeForRole,
-  loadActiveProjectData, updateProjectToggle, renderAll, mergeTombstones, hideFreshLoadOverlay, API_BASE_URL,
-  DEFAULT_BOARD_COLUMNS, updateJobCount, refreshArchivedJobsListIfOpen, editJob, refreshJobFormIfOpen,
-  flushAutoSaveJobForm, pendingWrites, handleRoomMessage, renderHomeDashboard,
+  loadActiveProjectData, updateProjectToggle, mergeTombstones, hideFreshLoadOverlay, API_BASE_URL,
+  DEFAULT_BOARD_COLUMNS, updateJobCount, refreshArchivedJobsListIfOpen, refreshJobFormIfOpen,
+  flushAutoSaveJobForm, handleRoomMessage, renderHomeDashboard, CUSTOM_FIELD_DEFS,
 });
 
 // Only the test suite uses these.
 Object.assign(window, {
-  getDaysDiff, toIsoDate, formatDate, addMonths, getBusinessDaysDiff, addBusinessDays, formatTimeLabel,
-  timeToMinutes, darkenColor, softenColor, findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard,
-  getJobCards, getPrimaryPhaseCard, handleColumnDrop, moveCardToColumn, addBoardColumn, deleteBoardColumn,
-  renameBoardColumn, isCardFromArchivedJob, isCardVisibleToMe, escapeHtml, openModal, showToast,
-  checkMaintenanceStatus, toggleMaintenancePanel, reportClientError, openBackupsModal, triggerBackupNow,
-  restoreBackupFile, openErrorsModal, openManageUsersModal, showAddUserForm, submitUserForm,
+  renderAll, editJob, pendingWrites, getDaysDiff, toIsoDate, formatDate, addMonths, getBusinessDaysDiff,
+  addBusinessDays, formatTimeLabel, timeToMinutes, darkenColor, softenColor, findJob, findTask, getJobPhases,
+  getPhaseSubUnits, getPhaseCard, getJobCards, getPrimaryPhaseCard, handleColumnDrop, moveCardToColumn,
+  addBoardColumn, deleteBoardColumn, renameBoardColumn, isCardFromArchivedJob, isCardVisibleToMe, escapeHtml,
+  openModal, showToast, checkMaintenanceStatus, toggleMaintenancePanel, reportClientError, openBackupsModal,
+  triggerBackupNow, restoreBackupFile, openErrorsModal, openManageUsersModal, showAddUserForm, submitUserForm,
   resetUserPasswordUI, removeUserUI, changeMyPasswordUI, ensureUserRosterLoaded, stagePct, designPct,
   toggleActivitySidebar, toggleSettingsMenu, toggleAccountMenu, showSettingsTab, toggleDarkMode,
   tutorialStateKey, getTutorialState, saveTutorialState, maybeShowTutorialPrompt, openTutorialSlides,

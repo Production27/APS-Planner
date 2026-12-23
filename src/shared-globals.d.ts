@@ -11,7 +11,7 @@
 // This file needs no import/export to take effect — every other file
 // under src/ (picked up via tsconfig's "include": ["src/**/*.ts"]) sees
 // these as real globals automatically.
-import type { Job, BoardCard, BoardColumn, WorkflowItem } from './core/types';
+import type { Job, BoardCard, BoardColumn, WorkflowItem, CustomFieldDef } from './core/types';
 import type { PresenceUser } from './sync/presence';
 
 declare global {
@@ -22,6 +22,7 @@ declare global {
   var BOARD_COLUMNS: BoardColumn[];
   var WORKFLOW_ITEMS: WorkflowItem[];
   var DEFAULT_BOARD_COLUMNS: { id: string; label: string }[];
+  var CUSTOM_FIELD_DEFS: CustomFieldDef[];
   var activeProjectId: string | null;
   var currentUserRole: string | null;
   var roleConfirmed: boolean;
@@ -39,12 +40,11 @@ declare global {
   var calendarViewMode: string;
   // `close` is required because src/sync/outbound.ts's logout() calls
   // roomSocket.close() directly.
-  var roomSocket: { readyState: number; send: (data: string) => void; close: () => void; addEventListener: (type: string, listener: (event: any) => void) => void } | null;
+  var roomSocket: { readyState: number; send: (data: string) => void; close: () => void; reconnect?: () => void; addEventListener: (type: string, listener: (event: any) => void) => void } | null;
   var roomEverConnected: boolean;
-  var pendingWrites: Map<string, { msg: Record<string, unknown>; sentAt: number }>;
   var latestPresenceUsers: PresenceUser[];
 
-  // ----- functions the sync files, project.ts and boot.ts still call by
+  // ----- functions the sync files still call by
   // their bare name (src/main.ts puts each one on window) -----
   function saveProjects(): void;
   function flushProjectsToLocalCache(opts?: { closing?: boolean }): void;

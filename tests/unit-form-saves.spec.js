@@ -43,8 +43,10 @@ function project() {
 }
 
 // roster: 'ok' | 'fail' | 'hang' — change srv.roster at any time.
-async function open(page, { role = 'admin', roster = 'ok' } = {}) {
-  const srv = { sent: [], roster, rosterCalls: 0, uploads: [], deletedFiles: [] };
+// how: a teammate's change reaches the page as a delta, or in the full
+// snapshot that follows a dropped connection (or a restored backup).
+async function open(page, { role = 'admin', roster = 'ok', how = 'delta' } = {}) {
+  const srv = { project: project(), sent: [], roster, rosterCalls: 0, uploads: [], deletedFiles: [] };
   await seedSession(page, { role });
   await page.route(WORKER_ORIGIN + '/users/roster', async (route) => {
     srv.rosterCalls++;
@@ -63,14 +65,26 @@ async function open(page, { role = 'admin', roster = 'ok' } = {}) {
   });
   await page.routeWebSocket(/\/room\?/, (ws) => {
     srv.ws = ws;
-    ws.send(JSON.stringify({ type: 'snapshot', projects: { p1: project() } }));
+    ws.send(JSON.stringify({ type: 'snapshot', projects: { p1: srv.project } }));
     ws.onMessage((raw) => {
+      if (raw === 'ping') { ws.send('pong'); return; }
       const m = JSON.parse(raw);
       if (m.type !== 'presence') srv.sent.push(m);
       if (m.msgId) ws.send(JSON.stringify({ type: 'ack', msgId: m.msgId }));
     });
   });
-  srv.delta = (d) => srv.ws.send(JSON.stringify({ type: 'delta', projects: { p1: d } }));
+  srv.message = (d) => {
+    ['jobs', 'boardCards'].forEach((kind) => { Object.assign(srv.project[kind], d[kind]); ((d.removedIds || {})[kind] || []).forEach((id) => delete srv.project[kind][id]); });
+    Object.assign(srv.project.deletedIds, d.deletedIds);
+    return how === 'delta' ? { type: 'delta', projects: { p1: d } } : { type: 'snapshot', projects: { p1: srv.project } };
+  };
+  srv.receive = async (d) => {
+    const msg = srv.message(d);
+    if (how === 'delta') { srv.ws.send(JSON.stringify(msg)); return; }
+    await srv.ws.close();
+    await page.waitForFunction(() => roomSocket.readyState !== 1);
+    await page.evaluate(() => roomSocket.reconnect());
+  };
   await page.goto(APP_URL);
   await page.waitForFunction(() => activeProjectId === 'p1' && jobs.length === 3 && roomSocket && roomSocket.readyState === 1);
   await page.waitForTimeout(900); // the first load's own normalizing pushes
@@ -78,6 +92,11 @@ async function open(page, { role = 'admin', roster = 'ok' } = {}) {
   await page.waitForTimeout(150);
   srv.sent.length = 0;
   return srv;
+}
+
+function bothWays(name, run) {
+  test(name, ({ page }) => run({ page, how: 'delta' }));
+  test(name + ' (in a snapshot after a reconnect)', ({ page }) => run({ page, how: 'snapshot' }));
 }
 
 // Everything sent since the last look, as items by kind.
@@ -119,8 +138,8 @@ for (const role of ['admin', 'editor', 'commenter', 'viewer']) {
   });
 }
 
-test('renaming a job writes only the name: a teammate\'s dates, colour, due date, P.O. and members stay', async ({ page }) => {
-  const srv = await open(page);
+bothWays('renaming a job writes only the name: a teammate\'s dates, colour, due date, P.O. and members stay', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => editJob('a'));
   await page.locator('#f_job').focus();       // busy: the form isn't redrawn by what comes in
   const mate = await job(page, 'a');
@@ -129,7 +148,7 @@ test('renaming a job writes only the name: a teammate\'s dates, colour, due date
   mateCard.due = '2031-12-01';
   mateCard.customFields = Object.assign({}, mateCard.customFields, { poNumber: '9999', members: ['bob', 'joe'] });
   mateCard.attachments = mateCard.attachments.concat([{ id: 2, name: 'mate.pdf', size: 5, key: 'attachments/mate.pdf' }]);
-  srv.delta({ jobs: { a: mate }, boardCards: { ca: mateCard } });
+  await srv.receive({ jobs: { a: mate }, boardCards: { ca: mateCard } });
   await page.waitForFunction(() => jobs.find((j) => j.id === 'a').color === '#43a047');
 
   await page.locator('#f_job').fill('Renamed');
@@ -144,13 +163,13 @@ test('renaming a job writes only the name: a teammate\'s dates, colour, due date
   expect((await sentItems(page, srv)).log).toEqual(['updated job "Renamed"']);
 });
 
-test('changing one task\'s dates leaves a teammate\'s change to another task of the job, and only then clears the manual placement', async ({ page }) => {
-  const srv = await open(page);
+bothWays('changing one task\'s dates leaves a teammate\'s change to another task of the job, and only then clears the manual placement', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => editJob('a'));
   await page.locator('#jmCustomFieldsGrid [data-field="location"]').focus();
   const mate = await job(page, 'a');
   mate.tasks[2].start = '2031-08-04'; mate.tasks[2].finish = '2031-08-08'; mate.tasks[2].notes = 'from a teammate';
-  srv.delta({ jobs: { a: mate } });
+  await srv.receive({ jobs: { a: mate } });
   await page.waitForFunction(() => jobs.find((j) => j.id === 'a').tasks[2].start === '2031-08-04');
   await setHidden(row(page, 0).locator('.task-fixed-finish'), '2031-01-20');
   await page.evaluate(() => flushAutoSaveJobForm());
@@ -208,12 +227,12 @@ test('clearing a field on purpose saves it blank: text, dropdown, all members, d
   expect(t[0].start).toBe('2031-01-03');
 });
 
-test('ticking a member adds that person only: one a teammate just added stays', async ({ page }) => {
-  const srv = await open(page);
+bothWays('ticking a member adds that person only: one a teammate just added stays', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => openEditCard('ca'));
   const mateCard = await card(page, 'ca');
   mateCard.customFields = Object.assign({}, mateCard.customFields, { members: ['bob', 'gone.user', 'testadmin', 'joe'] });
-  srv.delta({ boardCards: { ca: mateCard } });
+  await srv.receive({ boardCards: { ca: mateCard } });
   await page.waitForFunction(() => boardCards.find((c) => c.id === 'ca').customFields.members.length === 4);
   await tick(page, '#teamFieldsGrid', 'amy', true);
   await tick(page, '#teamFieldsGrid', 'bob', false);
@@ -221,15 +240,15 @@ test('ticking a member adds that person only: one a teammate just added stays', 
   expect((await card(page, 'ca')).customFields).toEqual(Object.assign({}, FIELDS, { members: ['gone.user', 'testadmin', 'joe', 'amy'] }));
 });
 
-test('card window: changing the due date leaves a teammate\'s newer name, fields and attachments', async ({ page }) => {
-  const srv = await open(page);
+bothWays('card window: changing the due date leaves a teammate\'s newer name, fields and attachments', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => openEditCard('ca'));
   const mate = await job(page, 'a'); mate.name = 'Teammate name';
   const mateCard = await card(page, 'ca');
   mateCard.title = 'Teammate name';
   mateCard.customFields = Object.assign({}, mateCard.customFields, { poNumber: '9999' });
   mateCard.attachments = [];
-  srv.delta({ jobs: { a: mate }, boardCards: { ca: mateCard } });
+  await srv.receive({ jobs: { a: mate }, boardCards: { ca: mateCard } });
   await page.waitForFunction(() => jobs.find((j) => j.id === 'a').name === 'Teammate name');
   await page.locator('#c_due').fill('2031-09-09');
   await page.evaluate(() => closeCardModal());
@@ -270,20 +289,20 @@ test('hiding or closing the page mid-typing saves what was typed, and nothing el
   expect((await card(page, 'ca')).customFields).toEqual(Object.assign({}, FIELDS, { location: 'Half typed' }));
 });
 
-test('a remote update while a change is waiting to be saved: the form shows both and both are kept', async ({ page }) => {
-  const srv = await open(page);
+bothWays('a remote update while a change is waiting to be saved: the form shows both and both are kept', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => { editJob('a'); document.activeElement.blur(); });
   const mate = await job(page, 'a');
   mate.name = 'Teammate name'; mate.tasks[1].finish = '2031-02-20';
   const mateCard = await card(page, 'ca');
   mateCard.title = 'Teammate name';
   mateCard.customFields = Object.assign({}, mateCard.customFields, { poNumber: '9999' });
-  await page.evaluate(([j, c]) => {
+  await page.evaluate((msg) => {
     const loc = document.querySelector('#jmCustomFieldsGrid [data-field="location"]');
     loc.value = 'Mine'; loc.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('#colorPresets .color-preset:nth-child(3)').click();
-    handleRoomMessage({ type: 'delta', projects: { p1: { jobs: { a: j }, boardCards: { ca: c } } } });
-  }, [mate, mateCard]);
+    handleRoomMessage(msg);
+  }, srv.message({ jobs: { a: mate }, boardCards: { ca: mateCard } }));
   const colour = await page.locator('#f_color').inputValue();
   expect(colour).not.toBe('#1e88e5');
   await expect(page.locator('#f_job')).toHaveValue('Teammate name');
@@ -295,22 +314,24 @@ test('a remote update while a change is waiting to be saved: the form shows both
   expect((await card(page, 'ca')).customFields).toEqual(Object.assign({}, FIELDS, { poNumber: '9999', location: 'Mine' }));
 });
 
-test('refreshJobFormIfOpen: a teammate\'s new name and colour show in the open form', async ({ page }) => {
-  const srv = await open(page);
+bothWays('refreshJobFormIfOpen: a teammate\'s new name and colour show in the open form', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => { editJob('a'); document.activeElement.blur(); });
   const mate = await job(page, 'a'); mate.name = 'New name'; mate.color = '#43a047';
-  srv.delta({ jobs: { a: mate } });
+  await srv.receive({ jobs: { a: mate } });
   await expect(page.locator('#f_job')).toHaveValue('New name');
   await expect(page.locator('#f_color')).toHaveValue('#43a047');
   await expect(page.locator('#jobColorToggleSwatch')).toHaveCSS('background-color', 'rgb(67, 160, 71)');
 });
 
-test('a job deleted by someone else while open is not brought back by the next save', async ({ page }) => {
-  const srv = await open(page);
+bothWays('a job deleted by someone else while open is not brought back by the next save', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => editJob('a'));
   await page.locator('#f_job').fill('Still typing');   // focused, so the form isn't refreshed
-  srv.delta({ removedIds: { jobs: ['a'], boardCards: ['ca'] }, deletedIds: { a: Date.now(), ca: Date.now() } });
+  await srv.receive({ removedIds: { jobs: ['a'], boardCards: ['ca'] }, deletedIds: { a: Date.now(), ca: Date.now() } });
   await page.waitForFunction(() => !jobs.some((j) => j.id === 'a'));
+  // Reconnecting took longer than the autosave: type again.
+  if (how === 'snapshot') await page.locator('#f_job').fill('Typing on');
   await page.evaluate(() => flushAutoSaveJobForm());
   expect(await page.evaluate(() => jobs.map((j) => j.name))).toEqual(['Job b', 'Job ph']);
   await expect(page.locator('#formArea')).not.toHaveClass(/open/);
@@ -394,13 +415,13 @@ test('an upload finishes after its job was deleted (told, file removed) or after
   await expect.poll(() => srv.sent.filter((m) => m.projectId === 'p1' && (m.boardCards || []).some((c) => c.id === 'cb')).length).toBe(1);
 });
 
-test('removing an attachment keeps one a teammate just added', async ({ page }) => {
-  const srv = await open(page);
+bothWays('removing an attachment keeps one a teammate just added', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => { editJob('a'); });
   await page.locator('#f_job').focus();
   const mateCard = await card(page, 'ca');
   mateCard.attachments = mateCard.attachments.concat([{ id: 'textid', name: 'mate.pdf', size: 5, key: 'attachments/mate.pdf' }]);
-  srv.delta({ boardCards: { ca: mateCard } });
+  await srv.receive({ boardCards: { ca: mateCard } });
   await page.waitForFunction(() => boardCards.find((c) => c.id === 'ca').attachments.length === 2);
   await page.locator('#jmAttachmentItems .att-remove').first().evaluate((el) => el.click());
   expect((await card(page, 'ca')).attachments.map((a) => a.name)).toEqual(['mate.pdf']);
@@ -409,13 +430,13 @@ test('removing an attachment keeps one a teammate just added', async ({ page }) 
   expect((await card(page, 'ca')).attachments).toEqual([]);
 });
 
-test('changing a finish date keeps a start date a teammate changed meanwhile, and changing it back works', async ({ page }) => {
-  const srv = await open(page);
+bothWays('changing a finish date keeps a start date a teammate changed meanwhile, and changing it back works', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => editJob('a'));
   await page.locator('#jmCustomFieldsGrid [data-field="location"]').focus();
   const mate = await job(page, 'a');
   mate.tasks[0].start = '2031-01-06';
-  srv.delta({ jobs: { a: mate } });
+  await srv.receive({ jobs: { a: mate } });
   await page.waitForFunction(() => jobs.find((j) => j.id === 'a').tasks[0].start === '2031-01-06');
   for (const day of ['2031-01-20', '2031-01-07']) {
     await setHidden(row(page, 0).locator('.task-fixed-finish'), day);
@@ -424,13 +445,13 @@ test('changing a finish date keeps a start date a teammate changed meanwhile, an
   }
 });
 
-test('a finish date before the start a teammate just set is not saved: the stored dates stay, with the warning', async ({ page }) => {
-  const srv = await open(page);
+bothWays('a finish date before the start a teammate just set is not saved: the stored dates stay, with the warning', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => editJob('a'));
   await page.locator('#jmCustomFieldsGrid [data-field="location"]').focus();
   const mate = await job(page, 'a');
   mate.tasks[0].start = '2031-01-15'; mate.tasks[0].finish = '2031-01-20';
-  srv.delta({ jobs: { a: mate } });
+  await srv.receive({ jobs: { a: mate } });
   await page.waitForFunction(() => jobs.find((j) => j.id === 'a').tasks[0].start === '2031-01-15');
   await setHidden(row(page, 0).locator('.task-fixed-finish'), '2031-01-09');
   await page.evaluate(() => flushAutoSaveJobForm());

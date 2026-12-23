@@ -12,9 +12,10 @@ import { showToast, isPanelActive } from '../utils/ui';
 import { toBoardColor } from '../utils/color';
 import { hasMinTier } from '../auth/permissions';
 import {
-  queueSharedSync, flushPendingRoomPush, pushProjectToShared, pushBoardColumnsToShared,
+  queueSharedSync, flushPendingRoomPush, pushBoardColumnsToShared,
   pushWorkflowItemsToShared, pushFieldOptionsToShared, pushHeaderToShared, logActivity,
 } from '../sync/outbound';
+import { serverCopy } from '../sync/server-copy';
 import { sendPresenceUpdate } from '../sync/presence';
 import { renderGantt } from '../views/gantt';
 import { renderCalendar, closeCalendarEventModal, ensureCalendarEventIds } from '../views/calendar';
@@ -23,21 +24,18 @@ import { renderJobList, updateJobCount } from '../views/job-list';
 import { renderMyChecklist } from '../views/checklist';
 import { renderHomeDashboard } from '../views/home';
 import { renderJobChatIfShown } from '../views/job-chat';
-import { cancelEdit } from '../views/job-form';
+import { cancelEdit, editJob } from '../views/job-form';
 import { applyThemeColor, applyProjectBgVisual, getSavedThemeColor, normalizeThemeColor, DEFAULT_THEME_COLOR } from './theme';
-import { ensureCardIds, ensureJobTasksMatchColumns, ensureJobHasCards, migrateOrphanedCards, ensureJobAndTaskIds } from '../core/jobs';
+import { ensureCardIds, ensureJobTasksMatchColumns, ensureJobHasCards, migrateOrphanedCards, ensureJobAndTaskIds, syncCardColumns } from '../core/jobs';
 import { renderActivityLogSidebar } from './activity-log';
 import { DEFAULT_JOBS } from './seed-data';
 import { renderReportsIfActive } from '../views/reports';
 import { readIdbProjects, writeIdbProjects } from './local-store';
 import { commitPendingUndo } from './undo';
 import { ensureProgressLoaded } from './progress';
-import { refreshStagePages } from './stage-today';
+import { refreshStagePages, refreshVisibleStage } from './stage-today';
 import { isBusyEditing } from '../sync/connection';
-
-declare global {
-  function editJob(jobId: string, phaseId?: string | null, subPhaseId?: string | null): void;
-}
+import { DEFAULT_BOARD_COLUMNS } from '../core/constants';
 
 // ===== PROJECT MANAGEMENT =====
 export const PROJECTS_KEY = 'aps-planner:projects-v2';
@@ -225,6 +223,41 @@ function writeLocalStorageCopy(text: string, savedAt: number): void {
   }
 }
 
+// The live arrays (jobs, boardCards, BOARD_COLUMNS, ...) and the active
+// project's own fields are the same data; views sometimes replace a live
+// array before saving. These two bring one in line with the other.
+let shownProjectId: string | null = null;
+let shownSubtitle = '';
+export function alignActiveProject(): void {
+  const p = getActiveProject();
+  if (!p || shownProjectId !== activeProjectId) return;
+  p.jobs = jobs; p.boardCards = boardCards; p.calendarEvents = calendarEvents;
+  p.boardColumns = BOARD_COLUMNS; p.workflowItems = WORKFLOW_ITEMS; p.fieldOptions = fieldOptions;
+}
+// After a change from someone else: the next save reads the live arrays
+// and the header off the page, so they must not stay old, even while the
+// redraw itself waits for a form or drag to finish.
+export function showLiveArrays(): void {
+  const p = getActiveProject();
+  if (!p) return;
+  shownProjectId = activeProjectId;
+  jobs = p.jobs = p.jobs || [];
+  boardCards = p.boardCards = p.boardCards || [];
+  calendarEvents = p.calendarEvents = p.calendarEvents || [];
+  if (p.boardColumns) BOARD_COLUMNS = p.boardColumns;
+  // Old palette colors move onto the Trello palette (see toBoardColor()).
+  BOARD_COLUMNS.forEach(function (col) { if (col.color) col.color = toBoardColor(col.color); });
+  WORKFLOW_ITEMS = p.workflowItems = p.workflowItems || [];
+  // Workflow items share the columns' palette (their lanes are tinted
+  // from it), so older colors move over the same way.
+  WORKFLOW_ITEMS.forEach(function (item) { if (item.color) item.color = toBoardColor(item.color) as string; });
+  fieldOptions = p.fieldOptions = p.fieldOptions || {};
+  document.getElementById('headerTitle')!.textContent = p.header.title || 'TeamSync';
+  const subtitle = document.getElementById('headerSubtitle')!;
+  if (document.activeElement !== subtitle || subtitle.textContent === shownSubtitle) subtitle.textContent = shownSubtitle = p.header.subtitle || '';
+  if (p.header.theme) localStorage.setItem('gantt_theme_color_v1', normalizeThemeColor(p.header.theme));
+}
+
 export function getActiveProject(): any {
   return projects[activeProjectId as string];
 }
@@ -249,6 +282,24 @@ export function switchProject(projectId: string): void {
     showToast("You're restricted to one project — ask an admin to change your assignment", 'error');
     return;
   }
+  leaveActiveProject();
+  activeProjectId = projectId;
+  saveProjects();
+  loadActiveProjectData();
+  renderAll();
+  const sidebar = document.getElementById('activitySidebar');
+  if (sidebar && !sidebar.classList.contains('collapsed')) {
+    renderActivityLogSidebar();
+  }
+  logActivity('switched to project "' + projects[projectId].name + '"');
+  showToast('Switched to "' + projects[projectId].name + '"', 'success');
+  sendPresenceUpdate();
+}
+
+// Everything that has to happen before activeProjectId changes, whatever
+// the reason: a switch by hand, an admin reassigning this account, or the
+// project being removed by someone else.
+export function leaveActiveProject(): void {
   // The job/card/event forms hold IDs scoped to the OLD project's data —
   // left open across a project switch, autoSaveJobForm() would find no
   // matching job in the new project's array and (since a form with a name
@@ -262,12 +313,8 @@ export function switchProject(projectId: string): void {
   // Every undo acts on the active project's arrays — finalize it before
   // they're swapped out (see src/app/undo.ts).
   commitPendingUndo();
-  // Those flushes above can re-arm the debounced ROOM-sync push (see
-  // flushPendingRoomPush()'s own comment) — must fire it now, synchronously,
-  // while activeProjectId still correctly points at the OLD project.
-  // Otherwise the 300ms timer fires after the flip below and pushes the
-  // NEW project's data instead, silently dropping this edit from ever
-  // reaching the shared room.
+  // Send what those flushes saved now, while the live arrays are still the
+  // old project's.
   flushPendingRoomPush();
   // The old project's job id (or column id — a project's BOARD_COLUMNS
   // are its own) means nothing in the new one — see ganttFocusedJobId/
@@ -277,17 +324,6 @@ export function switchProject(projectId: string): void {
   ganttFocusedTaskColumnId = null;
   viewAsUsername = null;
   viewAsRole = null;
-  activeProjectId = projectId;
-  saveProjects();
-  loadActiveProjectData();
-  renderAll();
-  const sidebar = document.getElementById('activitySidebar');
-  if (sidebar && !sidebar.classList.contains('collapsed')) {
-    renderActivityLogSidebar();
-  }
-  logActivity('switched to project "' + projects[projectId].name + '"');
-  showToast('Switched to "' + projects[projectId].name + '"', 'success');
-  sendPresenceUpdate();
 }
 
 // Forces activeProjectId onto a restricted account's assigned project — a
@@ -303,12 +339,8 @@ export function enforceProjectScopeForRole(): void {
   if (currentUserRole === 'admin' || !currentAssignedProjectId) return;
   if (!projects[currentAssignedProjectId]) return; // assigned project not loaded/known yet — fail open, not crash
   if (activeProjectId !== currentAssignedProjectId) {
-    // Same reasoning as switchProject()'s own flushPendingRoomPush() call
-    // — an admin reassigning this account to a different project while
-    // it's mid-edit on the (about to be former) assigned one must not
-    // silently drop that edit when this reconnect-triggered reassignment
-    // yanks activeProjectId out from under it.
-    flushPendingRoomPush();
+    // An admin may reassign this account while it's mid-edit.
+    if (shownProjectId === activeProjectId) leaveActiveProject();
     activeProjectId = currentAssignedProjectId;
     saveProjects();
     loadActiveProjectData();
@@ -413,20 +445,11 @@ export function loadActiveProjectData(): void {
     delete p.tasks;
     saveProjects();
   }
-  jobs = ensureJobAndTaskIds(p.jobs || []);
-  BOARD_COLUMNS = p.boardColumns || JSON.parse(JSON.stringify(DEFAULT_BOARD_COLUMNS));
-  // Old palette colors move onto the Trello palette (see toBoardColor()).
-  BOARD_COLUMNS.forEach(function (col) { if (col.color) col.color = toBoardColor(col.color); });
-  WORKFLOW_ITEMS = p.workflowItems || [];
-  // Workflow items share the columns' palette (their lanes are tinted
-  // from it), so older colors move over the same way.
-  WORKFLOW_ITEMS.forEach(function (item) { if (item.color) item.color = toBoardColor(item.color) as string; });
-  boardCards = ensureCardIds(p.boardCards || []);
-  calendarEvents = ensureCalendarEventIds(p.calendarEvents || []);
-  fieldOptions = p.fieldOptions || {};
-  document.getElementById('headerTitle')!.textContent = p.header.title || 'TeamSync';
-  document.getElementById('headerSubtitle')!.textContent = p.header.subtitle || '';
-  if (p.header.theme) localStorage.setItem('gantt_theme_color_v1', normalizeThemeColor(p.header.theme));
+  if (!p.boardColumns) p.boardColumns = JSON.parse(JSON.stringify(DEFAULT_BOARD_COLUMNS));
+  showLiveArrays();
+  ensureJobAndTaskIds(jobs);
+  ensureCardIds(boardCards);
+  ensureCalendarEventIds(calendarEvents);
   if (p.header.bgPhoto) localStorage.setItem('gantt_header_bg_photo_v1', p.header.bgPhoto);
   else localStorage.removeItem('gantt_header_bg_photo_v1');
   if (p.header.boardBgPhoto) localStorage.setItem('gantt_board_bg_photo_v1', p.header.boardBgPhoto);
@@ -534,9 +557,15 @@ export function refreshSchedule(newDay = false): void {
     refreshTimer = setTimeout(refreshSchedule, 1000);
     return;
   }
+  if (dateChanged) syncCardColumns(); // stages follow the dates
   if (isPanelActive('board')) renderBoard();
   if (!newDay && isPanelActive('gantt')) renderGantt();
-  if (dateChanged && isPanelActive('calendar')) renderCalendar();
+  if (dateChanged) {
+    if (isPanelActive('calendar')) renderCalendar();
+    if (isPanelActive('home')) renderHomeDashboard();
+    if (isPanelActive('checklist')) renderMyChecklist();
+    refreshVisibleStage();
+  }
   dateChanged = false;
 }
 
@@ -647,12 +676,16 @@ export function saveWorkflowItems(): void { saveActiveProject(); pushWorkflowIte
 export function saveBoardCards(): void { ensureCardIds(boardCards); saveActiveProject(); queueSharedSync(); }
 export function saveCalendarEvents(): void { ensureCalendarEventIds(calendarEvents); saveActiveProject(); queueSharedSync(); }
 export function saveFieldOptions(): void { saveActiveProject(); pushFieldOptionsToShared(activeProjectId as string); }
-// Uses the staleness-protected setHeader path (pushHeaderToShared), not
-// the routine queueSharedSync() batch — the batch's header field has no
-// revision check, so a snapshot arriving before it's acked could revert
-// this edit back to whatever the server had before (see the comment on
-// applyRoomSnapshot()'s header merge).
-export function saveHeader(): void { saveActiveProject(); logActivity('updated header'); pushHeaderToShared(activeProjectId as string); }
+// Runs whenever the subtitle loses focus, changed or not.
+export function saveHeader(): void {
+  const p = getActiveProject();
+  if (!p) return;
+  saveActiveProject();
+  const known = serverCopy(p.id).fields.header.value;
+  if (known && (known.subtitle || '') === p.header.subtitle && (known.title || known.name) === p.header.title) return;
+  logActivity('updated header');
+  pushHeaderToShared(activeProjectId as string);
+}
 
 // ===== Cross-project job links =====
 // A link is per-job (not whole-project) and renders as a real,
@@ -751,8 +784,8 @@ export function linkJobs(jobA: any, projectAId: string | null, jobBId: string, p
   jobA.link = { jobId: jobB.id, projectId: projectBId };
   jobB.link = { jobId: jobA.id, projectId: projectAId };
   saveJobs();
-  if (projectAId === activeProjectId) queueSharedSync(); else pushProjectToShared(projectAId as string);
-  if (projectBId === activeProjectId) queueSharedSync(); else pushProjectToShared(projectBId);
+  queueSharedSync(projectAId as string);
+  queueSharedSync(projectBId);
   return true;
 }
 
@@ -783,6 +816,6 @@ export function unlinkJobById(jobId: string, projectId: string | null): void {
   delete job.link;
   if (otherJob) delete otherJob.link;
   saveJobs();
-  if (projectId === activeProjectId) queueSharedSync(); else pushProjectToShared(projectId as string);
-  if (otherProjectId === activeProjectId) queueSharedSync(); else pushProjectToShared(otherProjectId);
+  queueSharedSync(projectId as string);
+  queueSharedSync(otherProjectId);
 }

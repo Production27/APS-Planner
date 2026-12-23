@@ -255,7 +255,8 @@ test('sync: a successful reconnect clears the offline indicator and cancels the 
   // The pill's visible label says it too (roadmap B3), not just the tooltip.
   await expect(page.locator('#syncDot .sync-pill-label')).toHaveText(/^Offline/);
 
-  await page.evaluate(() => handleRoomOpen());
+  // "Live" once the server's data is in, not just the connection.
+  await page.evaluate(() => { handleRoomOpen(); handleRoomMessage({ type: 'snapshot', projects: {} }); });
   await expect(page.locator('#syncDot .sync-pill-label')).toHaveText('Live');
   const recoveredTooltip = await page.evaluate(() => document.getElementById('syncDot')?.title || '');
   expect(recoveredTooltip.toLowerCase()).not.toContain('offline');

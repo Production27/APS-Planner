@@ -1169,7 +1169,8 @@ async function editCard(ctx: ToolContext, args: AnyObj, opts: { tier: string; ed
     if (!card) throw new ToolError('"' + job.name + '" has no Board card. Open it once in TeamSync so the app makes one.');
     const out = opts.edit(cloneJob(job), JSON.parse(JSON.stringify(card)), project);
     if (dryRun) return { text: 'Preview only, nothing saved. ' + out.summary + '\nRun the same call with dryRun false to save it.', structured: { dryRun: true, saved: false, projectId, jobId, changes: out.changes } };
-    const expect = { projectId, jobId, updatedAt: job.updatedAt || 0 };
+    // Both are checked: ticking a card's checklist leaves its job untouched.
+    const expect = { projectId, jobId, updatedAt: job.updatedAt || 0, cardId: card.id as string, cardUpdatedAt: (card.updatedAt as number) || 0 };
     out.card.updatedAt = Math.max(ctx.now(), (card.updatedAt || 0) + 1);
     const msgs: McpMessage[] = [];
     if (out.job) {

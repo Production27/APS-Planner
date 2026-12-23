@@ -10,6 +10,7 @@ import { genId } from '../utils/id';
 import { getStoredUsername } from '../auth/session';
 import { hasMinTier } from '../auth/permissions';
 import { deleteCardFromShared, recordTombstone, logActivity } from '../sync/outbound';
+import { serverCopy } from '../sync/server-copy';
 import { getChecklistForStageInProject } from '../views/checklist';
 
 // ===== Section 1: Schema Lock — normalize tasks to the current board columns =====
@@ -73,7 +74,8 @@ export function normalizeTasksToColumns(tasks: Task[] | undefined, fallbackColor
 
   const unmatched: Task[] = [];
   for (let j = 0; j < tasks.length; j++) {
-    if (!usedExisting.has(j)) unmatched.push(tasks[j]);
+    // An empty row (no dates, no notes) has nothing worth keeping.
+    if (!usedExisting.has(j) && (tasks[j].start || tasks[j].finish || tasks[j].notes)) unmatched.push(tasks[j]);
   }
   if (unmatched.length > 0) {
     const legacyNote = unmatched.map(function (t) {
@@ -295,6 +297,13 @@ export function ensureJobHasCards(job: Job): void {
       boardCards.push(makePhaseCard(job, phase));
     } else {
       if (linked.length > 1) {
+        // Everyone's browser has to keep the same one: a card the server
+        // already has, then the one with the most in it, then the lowest id.
+        const known = serverCopy(activeProjectId as string).items.boardCards;
+        const filled = function (c: BoardCard): number { return JSON.stringify([c.description, c.checklists, c.customFields, c.attachments]).length; };
+        linked.sort(function (a, b) {
+          return Number(known.has(String(b.id))) - Number(known.has(String(a.id))) || filled(b) - filled(a) || (String(a.id) < String(b.id) ? -1 : 1);
+        });
         for (let i = 1; i < linked.length; i++) {
           const idx = boardCards.indexOf(linked[i]);
           if (idx !== -1) boardCards.splice(idx, 1);

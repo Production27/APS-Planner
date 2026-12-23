@@ -14,7 +14,7 @@ import { genId } from '../utils/id';
 import {
   switchProject, saveProjects, saveActiveProject, isProjectArchived, activeProjectIds, updateProjectToggle,
 } from './project';
-import { pushProjectToShared, pushBoardColumnsToShared, pushFieldOptionsToShared, pushWorkflowItemsToShared, logActivity } from '../sync/outbound';
+import { createProjectOnServer, pushHeaderToShared, pushBoardColumnsToShared, pushFieldOptionsToShared, pushWorkflowItemsToShared, logActivity } from '../sync/outbound';
 import { isSyncLive } from '../sync/connection';
 import { DEFAULT_THEME_COLOR, normalizeThemeColor, projectLogoUrl, applyProjectBgVisual } from './theme';
 import { DEFAULT_BOARD_COLUMNS } from '../core/constants';
@@ -112,7 +112,7 @@ export function openProjectsModal(): void {
 
 export function closeProjectsModal(): void { closeModal(MODAL_ID); }
 
-// Saves a project's own changes locally and sends them (name + header).
+// Saves a project's name, logo or archived flag locally and sends it.
 function saveAndPush(id: string): void {
   if (id === activeProjectId) {
     const title = document.getElementById('headerTitle');
@@ -121,7 +121,7 @@ function saveAndPush(id: string): void {
   } else {
     saveProjects();
   }
-  pushProjectToShared(id);
+  pushHeaderToShared(id);
   updateProjectToggle();
 }
 
@@ -164,7 +164,7 @@ export function createProject(name: string, copySettings: boolean): string | nul
   };
   saveProjects();
   // The first message creates the project on the server (admins only).
-  pushProjectToShared(id, undefined, { full: true });
+  createProjectOnServer(id);
   pushBoardColumnsToShared(id);
   pushFieldOptionsToShared(id);
   pushWorkflowItemsToShared(id);

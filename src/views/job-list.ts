@@ -455,6 +455,7 @@ export function executeDelete(): void {
     // holdBackJobDelete() in src/app/undo.ts for why it can't be sent now.
     holdBackJobDelete(
       { projectId: activeProjectId as string, jobId: String(jobId), cardIds: orphanedCardIds.map(String) },
+      { job: removedJob, cards: removedCards },
       'Job deleted',
       function () {
         jobs.splice(Math.min(idx, jobs.length), 0, removedJob);

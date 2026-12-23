@@ -101,7 +101,7 @@ export function assignStage(project: Project, projectId: string, stageName: stri
     if (!changed) return;
     items += changed; cards++;
     const next = Object.assign({}, card, { checklists: Object.assign({}, card.checklists || {}, { [col.id]: list }), updatedAt: Math.max(now, (card.updatedAt || 0) + 1) });
-    messages.push({ type: 'upsertCard', projectId, card: next } as unknown as McpMessage);
+    messages.push({ type: 'upsertCard', projectId, card: next, expect: { projectId, cardId: card.id, cardUpdatedAt: card.updatedAt || 0 } } as unknown as McpMessage);
   });
   if (messages.length) messages.push({ type: 'logActivity', projectId, what: 'gave the ' + col.label + ' checklist to ' + username + (items ? ' (' + items + ' open items on ' + cards + ' jobs)' : '') } as unknown as McpMessage);
   return { messages, stage: String(col.label || ''), items, cards };
@@ -126,7 +126,7 @@ export function dropItems(project: Project, projectId: string, jobIds: string[],
     if (!changed) return;
     items += changed; cards++;
     const next = Object.assign({}, card, { checklists: Object.assign({}, card.checklists || {}, { [col.id]: list }), updatedAt: Math.max(now, (card.updatedAt || 0) + 1) });
-    messages.push({ type: 'upsertCard', projectId, card: next } as unknown as McpMessage);
+    messages.push({ type: 'upsertCard', projectId, card: next, expect: { projectId, cardId: card.id, cardUpdatedAt: card.updatedAt || 0 } } as unknown as McpMessage);
   });
   if (messages.length) messages.push({ type: 'logActivity', projectId, what: 'took ' + items + ' ' + col.label + ' checklist items off ' + cards + ' jobs they do not apply to' } as unknown as McpMessage);
   return { messages, stage: String(col.label || ''), items, cards };

@@ -346,6 +346,41 @@ test('1 the calendar has no draggable bar for a single task', async ({ page }) =
   }
 });
 
+test('the once-a-minute Gantt redraw waits while a bar or stage line is being resized', async ({ page }) => {
+  await page.clock.install();
+  const data = project();
+  Object.assign(data.jobs.j0.tasks[0], { start: '2026-09-09', finish: '2026-09-15' });
+  await open(page, data, 'gantt');
+  const redrawn = async (state) => {
+    await page.evaluate((s) => { if (s) window[s] = {}; window.drawn = Array.from(document.querySelectorAll('#panel-gantt *')); }, state);
+    await page.clock.fastForward(61000);
+    return page.evaluate((s) => { if (s) window[s] = null; return window.drawn.some((el) => !el.isConnected); }, state);
+  };
+  expect(await redrawn('barResizeState')).toBe(false);
+  expect(await redrawn('tickResizeState')).toBe(false);
+  expect(await redrawn(null)).toBe(true);
+});
+
+// The pages that say "today", or show the stage a job is in now.
+for (const [tab, before, after] of [['home', '1Bid, 2 jobs', '2Sold, 1 job'], ['checklist', 'Bid item', 'Sold item'], ['dtoday', 'Cut starts Thu', 'Cut starts today']]) {
+  test('9 local midnight updates ' + tab, async ({ page }) => {
+    await page.clock.install({ time: new Date(2026, 8, 9, 23, 59, 30) });
+    const data = project(2);
+    Object.assign(data.jobs.j0.tasks[0], { start: '2026-09-09', finish: '2026-09-09' });
+    Object.assign(data.jobs.j0.tasks[1], { start: '2026-09-10', finish: '2026-09-10' });
+    if (tab === 'checklist') data.boardCards.c0.checklists = { bid: [{ id: 'Bid', text: 'Bid item', done: false, assignee: ['testadmin'] }], sold: [{ id: 'Sold', text: 'Sold item', done: false, assignee: ['testadmin'] }] };
+    if (tab === 'dtoday') {
+      Object.assign(data.boardCards.c1, { column: 'design', manualColumn: 'design', manualColumnUntil: new Date(2026, 8, 20).getTime() });
+      Object.assign(data.jobs.j1.tasks[3], { start: '2026-09-10', finish: '2026-09-11' });
+    }
+    await open(page, data, tab);
+    const panel = page.locator('#panel-' + tab);
+    await expect(panel).toContainText(before);
+    await page.clock.fastForward(61000);
+    await expect(panel).toContainText(after);
+  });
+}
+
 // A calendar event dragged while a teammate changes it: `change` edits the
 // event between the press and the drop.
 async function dragEvent(page, evt, sourceDate, kind, days, change) {

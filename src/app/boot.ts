@@ -9,9 +9,10 @@ import { maybeShowTutorialPrompt } from './onboarding';
 import { getSessionToken } from '../auth/login';
 import { decodeSessionTokenPayload } from '../auth/session';
 import { applyIdentityFromTokenPayload } from '../auth/permissions';
-import { pruneStrayEmptyProjects } from '../sync/outbound';
+import { pruneStrayEmptyProjects, initOutbox } from '../sync/outbound';
+import { confirmLoadedProjects } from '../sync/server-copy';
 import { isBusyEditing, setupRoomSync } from '../sync/connection';
-import { refreshActiveProjectFromShared } from '../sync/inbound';
+import { refreshActiveProjectFromShared, afterChanges } from '../sync/inbound';
 import { renderGantt, hideDatePopover, setupScrollSync, isGanttReorderAnimating } from '../views/gantt';
 import { initCalendarDragHandlers, buildCalendarEventColorPresets } from '../views/calendar';
 import { closeAllColSettings, initCardFormAutosaveListeners } from '../views/board';
@@ -23,16 +24,12 @@ import { cancelEdit, initJobFormAutosaveListeners, buildColorPresets } from '../
 import { initStaticEventListeners } from './static-event-wiring';
 import { updateAccountButton } from './account-nav';
 import { startDeletionStatusChecks } from './compliance';
+import { TOMBSTONE_TTL_MS } from '../../worker/src/sync-wire';
 import { initUndo, finishLeftoverJobDeletes } from './undo';
 
-// How long a delete tombstone (see recordTombstone()/deleteFromSharedMap()
-// in src/sync/outbound.ts) sticks around before it's pruned locally.
-// Needs to outlast any realistically-stale tab/device so its eventual
-// reconnect-replay still gets blocked from resurrecting whatever it
-// deleted (the server enforces this too — see worker/src/room-state.ts —
-// this is just the client's own mirror of the same rule, used when
-// merging a snapshot).
-const TOMBSTONE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Deleted ids are forgotten after TOMBSTONE_TTL_MS here as on the server,
+// whose own check is what really keeps an old device from bringing
+// something back.
 
 export function mergeTombstones(a: Record<string, number> | undefined, b: Record<string, number>): Record<string, number> {
   const merged = Object.assign({}, a || {}, b || {});
@@ -73,20 +70,25 @@ export function init(savedText?: string | null): void {
   updateAccountButton();
   loadProjects(savedText);
   enforceFixedProjectSet();
-  // Catches a stray empty "Untitled Project" already sitting in this
-  // browser's own local data (from before a fresh snapshot even arrives) —
-  // see pruneStrayEmptyProjects(). Safe to call this early: sendRoomMessage()
-  // queues the removal and replays it once the socket actually connects.
-  pruneStrayEmptyProjects();
-  // Same queue-until-connected safety: a job delete held back for Undo by a
-  // page that was killed mid-window is sent now (see src/app/undo.ts).
   initUndo();
   initModalKeyboard();
-  finishLeftoverJobDeletes();
   if (freshLocalSeed) showFreshLoadOverlay();
   loadLinkEnabledPref();
   loadDarkModePref();
   loadActiveProjectData();
+  // From here on, anything that differs from what was loaded is a change
+  // that has to be sent.
+  confirmLoadedProjects();
+  // Changes an earlier visit couldn't send.
+  initOutbox(function (ids) { if (activeProjectId && ids.indexOf(activeProjectId) !== -1) afterChanges(activeProjectId, true); });
+  // Catches a stray empty "Untitled Project" already sitting in this
+  // browser's own local data (from before a fresh snapshot even arrives) —
+  // see pruneStrayEmptyProjects(). Safe to call this early: messages queue
+  // until the socket actually connects.
+  pruneStrayEmptyProjects();
+  // Same: a job delete held back for Undo by a page that was killed
+  // mid-window (see src/app/undo.ts).
+  finishLeftoverJobDeletes();
   buildColorPresets();
   renderAll();
   setupScrollSync();
@@ -102,7 +104,7 @@ export function init(savedText?: string | null): void {
   document.addEventListener('visibilitychange', checkDay);
   setInterval(() => {
     checkDay();
-    if (isPanelActive('gantt') && !barMoveState && !isGanttReorderAnimating()) renderGantt();
+    if (isPanelActive('gantt') && !barMoveState && !barResizeState && !tickResizeState && !isGanttReorderAnimating()) renderGantt();
     syncCardColumns();
     // Safety net: a remote update deferred while isBusyEditing() was true
     // is normally caught up on the next focusout, but that relies on focus
