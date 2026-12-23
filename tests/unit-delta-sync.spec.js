@@ -70,18 +70,20 @@ test('nothing changed → nothing sent', async ({ page }) => {
   expect(batches(server).length).toBe(0);
 });
 
-test('an incoming delta never overwrites an edit this browser has not saved yet', async ({ page }) => {
+test('an incoming delta is merged into an edit this browser has not saved yet', async ({ page }) => {
   const server = await openWithFakeServer(page);
   const ids = await page.evaluate(() => ({ pid: activeProjectId, z: jobs[2].id }));
   // Local edit, still inside the 300 ms save debounce.
-  await page.evaluate((id) => { findJob(id).job.name = 'Typing here'; queueSharedSync(); }, ids.z);
   const remote = await page.evaluate((id) => Object.assign({}, findJob(id).job, { name: 'Remote version', updatedAt: Date.now() }), ids.z);
+  await page.evaluate((id) => { const j = findJob(id).job; j.name = 'Typing here'; j.color = '#123456'; queueSharedSync(); }, ids.z);
   server.ws.send(JSON.stringify({ type: 'delta', projects: { [ids.pid]: { jobs: { [ids.z]: remote } } } }));
-  await page.waitForTimeout(150);
-  expect(await page.evaluate((id) => findJob(id).job.name, ids.z)).toBe('Typing here');
-  // And the local edit is what gets sent.
+  // The name was saved by the teammate first, so theirs stays, and this
+  // user is told; the color only changed here, so it stays and is sent.
+  await expect(page.locator('.sync-notice')).toContainText('Yours was “Typing here”');
   await expect.poll(() => batches(server).length).toBeGreaterThan(0);
-  expect(batches(server)[0].jobs.find((j) => j.id === ids.z).name).toBe('Typing here');
+  const sent = batches(server)[0].jobs.find((j) => j.id === ids.z);
+  expect(sent.name).toBe('Remote version');
+  expect(sent.color).toBe('#123456');
 });
 
 test('a delta removal deletes the job locally and records the tombstone', async ({ page }) => {

@@ -4,7 +4,7 @@
 // Layout v2 ("itemized"): one storage entry per job, card and calendar
 // event, plus one per project for everything else, plus a room-level
 // index:
-//   meta                                  { version: 2, projects: [pid, ...], migratedFromLegacyAt? }
+//   meta                                  { version: 2, projects: [pid, ...], migratedFromLegacyAt?, restoredAt? }
 //   p|<pid>|meta                          project minus jobs/boardCards/calendarEvents
 //   p|<pid>|j|<id>  p|<pid>|c|<id>  p|<pid>|e|<id>   one job / card / event
 // (pid and id are encodeURIComponent()-ed, so a '|' can never appear
@@ -43,6 +43,7 @@ export interface RoomMeta {
   version: number;
   projects: string[];
   migratedFromLegacyAt?: number;
+  restoredAt?: number;
 }
 
 // The subset of DurableObjectStorage this module uses — lets tests pass a
@@ -93,6 +94,7 @@ export async function readItemizedRoom(s: KvStorage): Promise<RoomState | null> 
   const meta = await s.get<RoomMeta>(META_KEY);
   if (!meta || meta.version !== LAYOUT_VERSION) return null;
   const state: RoomState = { projects: {} };
+  if (meta.restoredAt) state.restoredAt = meta.restoredAt;
   for (const pid of meta.projects || []) {
     const rows = await s.list<unknown>({ prefix: projectPrefix(pid) });
     const pmeta = rows.get(projectMetaKey(pid)) as Record<string, unknown> | undefined;
@@ -122,7 +124,7 @@ export async function writeFullRoom(s: KvStorage, state: RoomState, extraMeta?: 
     const stale = Array.from(existing.keys()).filter(function (k) { return !(k in next); });
     await deleteAll(txn, stale);
     await putAll(txn, next);
-    const meta: RoomMeta = { version: LAYOUT_VERSION, projects: Object.keys(state.projects || {}), ...(extraMeta || {}) };
+    const meta: RoomMeta = { version: LAYOUT_VERSION, projects: Object.keys(state.projects || {}), ...(state.restoredAt ? { restoredAt: state.restoredAt } : {}), ...(extraMeta || {}) };
     await txn.put({ [META_KEY]: meta });
   });
 }

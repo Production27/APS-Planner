@@ -6,7 +6,7 @@ import { tierAtLeast } from './tiers.ts';
 import {
   emptyRoomState, MESSAGE_TIER_REQUIREMENTS,
   filterRoomStateForAttachment, filterUpsertProjectBatchByTier, applyMessage,
-  computeRoomDelta, filterRoomDeltaForAttachment
+  computeRoomDelta, filterRoomDeltaForAttachment, restoredState
 } from './room-state.ts';
 import { readItemizedRoom, writeFullRoom, writeRoomChange, migrateLegacyRoom, LEGACY_KEY } from './room-storage.ts';
 import type { KvStorage } from './room-storage.ts';
@@ -27,6 +27,9 @@ import type { SawJob } from './saw.ts';
 import type { InMail } from './claude-mail.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
 import type { RoomState, RoomMessage, Attachment } from './types.ts';
+import type { RoomDelta } from './room-state.ts';
+import { SYNC_KINDS, SYNC_VERSION } from './sync-wire.ts';
+import type { AckMessage, ItemResult, WireItem } from './sync-wire.ts';
 import { describeChange, auditKey, AUDIT_PREFIX, AUDIT_RETENTION_DAYS } from './audit.ts';
 import type { AuditEntry } from './audit.ts';
 
@@ -73,13 +76,62 @@ export interface ApplyAsUserResult {
   ok: boolean;
   changed: boolean;
   error?: string;
+  // With error: nothing is wrong with the write itself, sending it again may work.
+  retry?: boolean;
   rejected?: { reason: string; currentFieldRevision?: number };
-  ack?: { type: string; msgId?: number; newFieldRevision?: number };
+  ack?: AckMessage;
+}
+
+// Snapshots say which sync version this server speaks, and leave out what
+// is only the server's own bookkeeping.
+function snapshotPayload(state: RoomState, attachment: Attachment | null): string {
+  const scoped = filterRoomStateForAttachment(state, attachment);
+  const projects: RoomState['projects'] = {};
+  Object.keys(scoped.projects).forEach((pid) => { projects[pid] = Object.assign({}, scoped.projects[pid], { recentMsgIds: undefined }); });
+  return JSON.stringify({ type: 'snapshot', sync: SYNC_VERSION, restore: state.restoredAt || 0, projects });
+}
+function deltaPayload(delta: RoomDelta, attachment: Attachment | null): string | null {
+  const scoped = filterRoomDeltaForAttachment(delta, attachment);
+  if (!scoped) return null;
+  const projects: RoomDelta['projects'] = {};
+  Object.keys(scoped.projects).forEach((pid) => {
+    const d = Object.assign({}, scoped.projects[pid], { recentMsgIds: undefined });
+    if (d.replace) d.replace = Object.assign({}, d.replace, { recentMsgIds: undefined });
+    projects[pid] = d;
+  });
+  return JSON.stringify({ type: 'delta', projects });
+}
+// What the role filter dropped from an older app's batch, so the ack covers
+// every item it was sent.
+function refusedByRole(sent: UpsertProjectBatchMessage, kept: UpsertProjectBatchMessage): ItemResult[] {
+  const out: ItemResult[] = [];
+  SYNC_KINDS.forEach((kind) => {
+    const left = (kept[kind] || []) as unknown as WireItem[];
+    ((sent[kind] || []) as unknown as WireItem[]).forEach((it) => { if (left.indexOf(it) === -1) out.push({ kind, id: String(it && it.id), status: 'refused', reason: 'role' }); });
+  });
+  return out;
 }
 
 // A connector write: an ordinary room message plus an optional
-// precondition on the job it edits (see applyMcpMessages()).
-export type McpMessage = RoomMessage & { expect?: { projectId: string; jobId: string; updatedAt?: number; absent?: boolean } };
+// precondition on what it edits (see applyMcpMessages()): the version the
+// job and/or the board card had when it was read, or `absent` for a job
+// being created.
+export interface WriteExpectation { projectId: string; jobId?: string; updatedAt?: number; absent?: boolean; cardId?: string | number; cardUpdatedAt?: number }
+export type McpMessage = RoomMessage & { expect?: WriteExpectation };
+
+function expectationFails(project: RoomState['projects'][string] | undefined, expect: WriteExpectation): boolean {
+  const own = <T>(map: Record<string, T> | undefined, id: string): T | undefined => (map && Object.prototype.hasOwnProperty.call(map, id) ? map[id] : undefined);
+  if (expect.jobId !== undefined) {
+    const job = own(project && project.jobs, expect.jobId);
+    if (expect.absent) return !!job || !!(project && project.deletedIds && project.deletedIds[expect.jobId]);
+    if (!job || (job.updatedAt || 0) !== (expect.updatedAt || 0)) return true;
+  }
+  if (expect.cardId !== undefined) {
+    const card = own(project && project.boardCards, String(expect.cardId));
+    if (!card || (card.updatedAt || 0) !== (expect.cardUpdatedAt || 0)) return true;
+  }
+  return false;
+}
 
 const MCP_RATE_PREFIX = 'mcp-rate|';
 
@@ -173,14 +225,15 @@ export class ApsRoom {
   // Saves the change from `prev` to the current roomState. Per-item layout:
   // only the entries that write touched. Legacy layout: the whole value,
   // as before.
-  async persist(prev: RoomState | null): Promise<void> {
+  // `delta` is what changed, when the caller has already worked it out.
+  async persist(prev: RoomState | null, delta?: RoomDelta | null): Promise<void> {
     const storage = this.state.storage as unknown as KvStorage;
     if (this.legacyLayout) {
       await storage.put({ [LEGACY_KEY]: this.roomState });
       return;
     }
     const next = this.roomState as RoomState;
-    const delta = prev ? computeRoomDelta(prev, next) : null;
+    if (delta === undefined) delta = prev ? computeRoomDelta(prev, next) : null;
     if (prev && !delta) return;
     if (delta) await writeRoomChange(storage, next, delta);
     else await writeFullRoom(storage, next);
@@ -333,9 +386,9 @@ export class ApsRoom {
         return new Response(JSON.stringify({ error: 'expected { projects: {...} }' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       const previousState = await this.loadRoomState();
-      this.roomState = imported;
+      this.roomState = restoredState(previousState, imported);
       try {
-        await this.persist(previousState);
+        await this.persist(null);
       } catch (e) {
         this.roomState = previousState;
         console.error('Failed to persist imported room state:', e);
@@ -529,14 +582,17 @@ export class ApsRoom {
       proto: url.searchParams.get('proto') === '2' ? 2 : 1,
       ip: request.headers.get('CF-Connecting-IP') || ''
     };
-    server.serializeAttachment(attachment);
-
-    const roomState = await this.loadRoomState();
-    const scoped = filterRoomStateForAttachment(roomState, attachment);
-    server.send(JSON.stringify(Object.assign({ type: 'snapshot' }, scoped)));
-    this.broadcastPresence({ to: server });
+    await this.welcome(server, attachment);
 
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // A newly accepted connection: remember who it is, send it everything.
+  async welcome(server: WebSocket, attachment: RoomAttachment): Promise<void> {
+    server.serializeAttachment(attachment);
+    const roomState = await this.loadRoomState();
+    server.send(snapshotPayload(roomState, attachment));
+    this.broadcastPresence({ to: server });
   }
 
   // Presence (who's currently looking at which tab/project) is
@@ -632,14 +688,14 @@ export class ApsRoom {
     const attachment = ws.deserializeAttachment() as RoomAttachment | null;
     const result = await this.applyAsUser(msg, attachment, (ack) => ws.send(JSON.stringify(ack)));
     if (result.error) {
-      ws.send(JSON.stringify({ type: 'error', msgId: msg && msg.msgId, message: result.error }));
+      ws.send(JSON.stringify({ type: 'error', msgId: msg && msg.msgId, message: result.error, retry: result.retry }));
     } else if (result.rejected) {
       // The rejecting client applied its edit optimistically (this app has
       // always worked that way) before finding out the server already had
       // something newer — send fresh data immediately rather than leaving
       // their local view wrong until the next unrelated broadcast.
       ws.send(JSON.stringify(Object.assign({ type: 'rejected', msgId: msg.msgId }, result.rejected)));
-      ws.send(JSON.stringify(Object.assign({ type: 'snapshot' }, filterRoomStateForAttachment(this.roomState as RoomState, attachment))));
+      ws.send(snapshotPayload(this.roomState as RoomState, attachment));
     }
   }
 
@@ -671,17 +727,18 @@ export class ApsRoom {
     let working = roomState;
     let anyChanged = false;
     let lastAck: ApplyAsUserResult['ack'];
+    // onAck runs once the write is stored. A socket that died meanwhile must
+    // not keep everyone else from hearing about it.
+    const acknowledge = () => {
+      if (!lastAck || !opts.onAck) return;
+      try { opts.onAck(lastAck); } catch (e) { /* the sender is gone; it will ask again */ }
+    };
     for (const original of msgs) {
       let msg = original as RoomMessage;
       if (opts.expect && original && original.expect) {
         const { expect, ...rest } = original;
         msg = rest as RoomMessage;
-        const project = working.projects[expect.projectId];
-        const job = project && project.jobs && Object.prototype.hasOwnProperty.call(project.jobs, expect.jobId) ? project.jobs[expect.jobId] : undefined;
-        const stale = expect.absent
-          ? !!job || !!(project && project.deletedIds && project.deletedIds[expect.jobId])
-          : (!job || (job.updatedAt || 0) !== (expect.updatedAt || 0));
-        if (stale) return { ok: false, changed: false, rejected: { reason: 'stale' } };
+        if (expectationFails(working.projects[expect.projectId], expect)) return { ok: false, changed: false, rejected: { reason: 'stale' } };
       }
       const requiredTier = msg && MESSAGE_TIER_REQUIREMENTS[msg.type];
       if (requiredTier && (!attachment || !tierAtLeast(attachment.role, requiredTier))) {
@@ -705,8 +762,14 @@ export class ApsRoom {
       if (msg && msg.projectId && attachment && attachment.role !== 'admin' && attachment.assignedProjectId && msg.projectId !== attachment.assignedProjectId) {
         return { ok: false, changed: false, error: 'Forbidden: outside your assigned project' };
       }
-      if (msg && msg.type === 'upsertProjectBatch' && attachment) {
-        msg = Object.assign({ type: msg.type }, filterUpsertProjectBatchByTier(msg as unknown as UpsertProjectBatchMessage, working.projects[msg.projectId as string], attachment.role)) as RoomMessage;
+      // Batches with `base` (sync version 3) are role-checked item by item in
+      // the reducer, which can say what it refused.
+      let refused: ItemResult[] = [];
+      if (msg && msg.type === 'upsertProjectBatch' && attachment && !msg.base) {
+        const sent = msg as unknown as UpsertProjectBatchMessage;
+        const kept = filterUpsertProjectBatchByTier(sent, working.projects[msg.projectId as string], attachment.role);
+        refused = refusedByRole(sent, kept);
+        msg = Object.assign({ type: msg.type }, kept) as RoomMessage;
       }
 
       const result = applyMessage(working, msg, attachment);
@@ -722,6 +785,7 @@ export class ApsRoom {
       }
       if (result.changed) { working = result.state; anyChanged = true; }
       lastAck = result.ack;
+      if (lastAck && refused.length) lastAck.items = (lastAck.items || []).concat(refused);
     }
 
     if (anyChanged) {
@@ -736,27 +800,27 @@ export class ApsRoom {
       // and the client gets an error (not silence) so its own retry path
       // — the actual safety net — has something to act on.
       const previousState = this.roomState;
+      const delta = computeRoomDelta(previousState as RoomState, working);
       this.roomState = working;
       try {
-        await this.persist(previousState);
+        await this.persist(previousState, delta);
       } catch (e) {
         this.roomState = previousState;
         console.error('Failed to persist room state:', e);
-        return { ok: false, changed: false, error: 'Failed to save — please retry' };
+        return { ok: false, changed: false, error: 'Failed to save — please retry', retry: true };
       }
       // Audit rows for what this write actually changed. Not awaited: the
       // runtime holds outgoing messages until storage writes started here
       // have completed, and an audit failure must not fail the edit.
-      const saved = computeRoomDelta(previousState as RoomState, this.roomState as RoomState);
-      if (saved && attachment) {
-        this.appendAudit(describeChange(previousState as RoomState, this.roomState as RoomState, saved, { user: attachment.username, role: attachment.role, ip: attachment.ip, via: attachment.via }, Date.now()))
+      if (delta && attachment) {
+        this.appendAudit(describeChange(previousState as RoomState, this.roomState as RoomState, delta, { user: attachment.username, role: attachment.role, ip: attachment.ip, via: attachment.via }, Date.now()))
           .catch((e) => console.error('Audit write failed:', e));
       }
-      if (lastAck && opts.onAck) opts.onAck(lastAck);
-      this.broadcastChange(previousState as RoomState, this.roomState as RoomState);
+      acknowledge();
+      if (delta) this.broadcastChange(this.roomState as RoomState, delta);
       return { ok: true, changed: true, ack: lastAck };
     }
-    if (lastAck && opts.onAck) opts.onAck(lastAck);
+    acknowledge();
     return { ok: true, changed: false, ack: lastAck };
   }
 
@@ -772,9 +836,9 @@ export class ApsRoom {
 
   // Applies one connector write: its messages saved together through
   // commitAsUser() (all or nothing). A message may carry `expect` — the
-  // job's updatedAt as the connector last read it (or `absent: true` for a
-  // job it is creating) — and the whole write is refused as stale if the
-  // job has moved on since, so a read-modify-write can never quietly undo
+  // versions of the job and card as the connector last read them (or
+  // `absent: true` for a job it is creating) — and the whole write is
+  // refused as stale if either has moved on since, so a read-modify-write can never quietly undo
   // someone else's edit made in between. The check and the save are safe
   // from interleaving: between them this object only awaits its own storage,
   // and a Durable Object delivers no other request or WebSocket message
@@ -799,7 +863,7 @@ export class ApsRoom {
       const key = scopeKey(attachment);
       let payload = cache.get(key);
       if (payload === undefined) {
-        payload = JSON.stringify(Object.assign({ type: 'snapshot' }, filterRoomStateForAttachment(this.roomState as RoomState, attachment)));
+        payload = snapshotPayload(this.roomState as RoomState, attachment);
         cache.set(key, payload);
       }
       try { ws.send(payload); } catch (e) { /* dead socket, webSocketClose() cleans up */ }
@@ -812,9 +876,7 @@ export class ApsRoom {
   // how its own edit is confirmed back into its view, same as the old
   // snapshot echo. A connection that can see none of the change (a
   // project-restricted user, edit in another project) gets nothing.
-  broadcastChange(prev: RoomState, next: RoomState): void {
-    const delta = computeRoomDelta(prev, next);
-    if (!delta) return;
+  broadcastChange(next: RoomState, delta: RoomDelta): void {
     const snapshotCache = new Map<string, string>();
     const deltaCache = new Map<string, string | null>();
     for (const ws of this.state.getWebSockets()) {
@@ -824,14 +886,13 @@ export class ApsRoom {
       if (attachment && attachment.proto === 2) {
         payload = deltaCache.get(key);
         if (payload === undefined) {
-          const scoped = filterRoomDeltaForAttachment(delta, attachment);
-          payload = scoped ? JSON.stringify(Object.assign({ type: 'delta' }, scoped)) : null;
+          payload = deltaPayload(delta, attachment);
           deltaCache.set(key, payload);
         }
       } else {
         payload = snapshotCache.get(key);
         if (payload === undefined) {
-          payload = JSON.stringify(Object.assign({ type: 'snapshot' }, filterRoomStateForAttachment(next, attachment)));
+          payload = snapshotPayload(next, attachment);
           snapshotCache.set(key, payload);
         }
       }

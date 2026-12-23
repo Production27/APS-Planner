@@ -1,19 +1,9 @@
-// Sync connection: the WebSocket connection lifecycle and its status
-// indicator — initSyncIndicator/setSyncIndicator/
-// scheduleOfflineEscalation/cancelOfflineEscalation/isBusyEditing/
-// handleRoomOpen/handleRoomClose/handleRoomSocketError/
-// handleRoomSocketMessageEvent/setupRoomSync.
+// Sync connection: the WebSocket's lifecycle, checking that it's really
+// alive, and the status pill.
 //
-// Deliberately does NOT include handleRoomMessage() itself — the
-// function handleRoomSocketMessageEvent() dispatches to — where the
-// actual incoming-snapshot merge/conflict-resolution logic lives; see
-// src/sync/inbound.ts.
-//
-// pendingWrites/sendRoomMessage/armStuckWriteWatch/clearPendingWrite/
-// queueSharedSync/flushPendingRoomPush/pushRoomState (the OUTBOUND
-// half of sync — sending local changes out) live in src/sync/outbound.ts
-// instead — this file is scoped to the connection's own lifecycle and
-// status, not what flows over it once open.
+// What flows over it: src/sync/outbound.ts (sending) and src/sync/inbound.ts
+// (receiving). "Live" means caught up, not just connected: it shows once the
+// snapshot that follows every (re)connect has been merged in.
 //
 // isBusyEditing() reads barMoveState/tickResizeState/barResizeState/
 // calDragState (Gantt/Calendar's own drag-in-progress flags, in
@@ -22,6 +12,8 @@
 import { sendPresenceUpdate } from './presence';
 import { setStoredSessionToken } from '../auth/session';
 import { reauthenticateOnce, buildRoomWsUrl, getSessionToken } from '../auth/login';
+import { connectionLost, isReady, isRetrying, oldestUnanswered, keepUnsent } from './outbound';
+import { unsentChangeCount, pageOwner, signedInUser } from './outbox';
 import ReconnectingWebSocket from 'reconnecting-websocket';
 
 // Ambient globals this file shares verbatim with other src/ files
@@ -34,7 +26,8 @@ declare global {
 
 // Small labeled pill, bottom-right (roadmap B3; it used to be an unlabeled
 // dot). The label says the state in a word or two: "Live", "Connecting…",
-// "Reconnecting…", "Offline", "Offline: 3 changes waiting", "Not saved".
+// "Reconnecting…", "Saving…" (only when it takes a while), "Offline",
+// "Offline: 3 changes waiting", "Not saved".
 // The longer reason is the native tooltip on hover, and a click or tap
 // expands the pill to show it inline (phones have no hover). Styles are the
 // SYNC INDICATOR block in index.html. The element keeps the id syncDot.
@@ -44,7 +37,6 @@ let syncDetailEl: HTMLElement | null = null;
 let syncState = 'ok';
 let syncTooltip = '';
 let syncOffline = false;
-let offlineSince: number | null = null;
 let offlineEscalateTimer: ReturnType<typeof setTimeout> | null = null;
 
 function initSyncIndicator(): void {
@@ -65,7 +57,7 @@ function initSyncIndicator(): void {
 }
 
 function pendingChangesText(): string {
-  const n = typeof pendingWrites !== 'undefined' ? pendingWrites.size : 0;
+  const n = unsentChangeCount();
   return n === 0 ? '' : n === 1 ? '1 change waiting' : n + ' changes waiting';
 }
 
@@ -91,31 +83,41 @@ function renderSyncIndicator(): void {
 function setSyncIndicator(state: string, tooltip?: string): void {
   syncState = state;
   syncTooltip = tooltip || '';
-  if (state === 'ok') syncOffline = false;
   renderSyncIndicator();
 }
 
-// Keeps "Offline: N changes waiting" current as changes queue up or get
-// confirmed (called from src/sync/outbound.ts).
+// Works out the state from what's really going on. Called whenever
+// something is queued, answered, or the connection changes.
+const SLOW_SAVE_MS = 3000;
+let slowSaveTimer: ReturnType<typeof setTimeout> | null = null;
 function refreshSyncIndicator(): void {
-  renderSyncIndicator();
+  if (!isReady() || isRetrying()) { renderSyncIndicator(); return; }
+  if (slowSaveTimer) { clearTimeout(slowSaveTimer); slowSaveTimer = null; }
+  const oldest = oldestUnanswered();
+  if (oldest === null) { setSyncIndicator('ok'); return; }
+  const wait = oldest + SLOW_SAVE_MS - Date.now();
+  if (wait > 0) {
+    if (syncState !== 'ok') setSyncIndicator('ok');
+    slowSaveTimer = setTimeout(refreshSyncIndicator, wait);
+  } else if (syncState === 'ok') setSyncIndicator('connecting', 'Saving…');
 }
 
-// Mirrors the old banner's debounce: a one-second wifi blip shouldn't
-// escalate to the red/pulsing state, only a connection that's actually
-// stayed down for a bit.
+// A one-second wifi blip shouldn't turn red, only a connection that has
+// stayed down for a bit, counted from the moment it first went (the
+// reconnect attempts that fail in between don't start the count over).
+const OFFLINE_AFTER_MS = 8000;
 function scheduleOfflineEscalation(): void {
-  if (offlineEscalateTimer !== null) clearTimeout(offlineEscalateTimer);
-  if (!offlineSince) offlineSince = Date.now();
+  if (offlineEscalateTimer !== null || syncOffline) return;
   offlineEscalateTimer = setTimeout(function () {
+    offlineEscalateTimer = null;
     syncOffline = true;
-    setSyncIndicator('problem', "You're offline — changes aren't syncing. Try reloading once you're back online.");
-  }, 8000);
+    keepUnsent();
+    setSyncIndicator('problem', 'You’re offline. Your changes are kept on this device and will be sent when you’re back online.');
+  }, OFFLINE_AFTER_MS);
 }
 function cancelOfflineEscalation(): void {
   if (offlineEscalateTimer !== null) clearTimeout(offlineEscalateTimer);
   offlineEscalateTimer = null;
-  offlineSince = null;
 }
 
 function isBusyEditing(): boolean {
@@ -154,25 +156,65 @@ function isBusyEditing(): boolean {
   return false;
 }
 
+let startingOver = false;
 function handleRoomOpen(): void {
   socketOpenedSinceLastClose = true;
   refusedConnects = 0;
-  setSyncIndicator('ok');
-  cancelOfflineEscalation();
-  // Replay anything that didn't get confirmed before the connection
-  // dropped — the server will just re-apply/re-ack it (upserts are
-  // idempotent by id; a delete/tombstone replay is a harmless no-op if it
-  // already landed; a stale whole-value replay gets correctly rejected +
-  // re-synced the same as any other stale write).
-  pendingWrites.forEach(function (entry) {
-    // Unlike its fire-and-forget siblings elsewhere in this file, this is
-    // resending real unsaved user data — armStuckWriteWatch()'s 8s timer
-    // remains the actual safety net either way, but a silent failure here
-    // shouldn't also be a silent one in the console.
-    try { roomSocket!.send(JSON.stringify(entry.msg)); } catch (e) { console.error('Failed to resend pending write on reconnect', entry.msg, e); }
-  });
+  // Someone else signed in on this page. What's here was made by the person
+  // before: keep it for them and start clean.
+  if (pageOwner() && signedInUser() !== pageOwner()) {
+    startingOver = true;     // until the reload happens, listen to nothing
+    keepUnsent();
+    window.location.reload();
+    return;
+  }
+  heardFromServer();
   sendPresenceUpdate();
+  // Nothing is sent yet: first the server's snapshot is merged in, see
+  // handleRoomMessage() in inbound.ts.
 }
+// The snapshot has been merged in.
+export function connectionCaughtUp(): void {
+  cancelOfflineEscalation();
+  syncOffline = false;
+  refreshSyncIndicator();
+}
+
+// ---- Is the connection really there? ----
+// After sleep or a network change a socket can look open for minutes while
+// nothing gets through. The server answers "ping" with "pong" by itself;
+// if nothing at all is heard back in time, connect again.
+const PING_EVERY_MS = 25000;
+const PONG_WITHIN_MS = 6000;
+let lastHeard = 0;
+let answersPings = false;
+let pongTimer: ReturnType<typeof setTimeout> | null = null;
+let lastTick = Date.now();
+
+function heardFromServer(): void {
+  lastHeard = Date.now();
+  if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
+}
+export function checkConnection(): void {
+  if (!roomSocket || roomSocket.readyState !== 1 || pongTimer) return;
+  try { roomSocket.send('ping'); } catch (e) { /* the timer below deals with it */ }
+  pongTimer = setTimeout(function () {
+    pongTimer = null;
+    if (answersPings && roomSocket && roomSocket.reconnect) roomSocket.reconnect();
+  }, PONG_WITHIN_MS);
+}
+function watchConnection(): void {
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkConnection(); });
+  window.addEventListener('online', checkConnection);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) checkConnection(); });
+  setInterval(function () {
+    // A tick much later than planned: the computer was asleep.
+    const slept = Date.now() - lastTick > 3000 + TICK_MS;
+    lastTick = Date.now();
+    if (slept || Date.now() - lastHeard >= PING_EVERY_MS || Date.now() < lastHeard) checkConnection();
+  }, TICK_MS);
+}
+const TICK_MS = 5000;
 
 // A connection the server refuses (e.g. this session was signed out by a
 // password reset, or the account was removed) just fails: browsers don't
@@ -213,13 +255,15 @@ function handleRoomClose(event?: { code?: number }): void {
     checkSessionAfterRefusedConnect();
   }
   socketOpenedSinceLastClose = false;
+  if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
+  connectionLost();
   // Escalate to the offline indicator on ANY close, not just one after a
   // previously-successful connection — a first-connection failure (cold
   // start, brief outage right at page load) used to leave the dot stuck on
   // "Connecting…" forever since roomEverConnected was still false.
-  // scheduleOfflineEscalation() already dedupes via offlineSince/
-  // clearTimeout, so calling it unconditionally here is safe.
-  if (roomEverConnected) {
+  // scheduleOfflineEscalation() keeps counting from the first one, so
+  // calling it unconditionally here is safe.
+  if (roomEverConnected && !syncOffline) {
     setSyncIndicator('connecting', 'Reconnecting…');
   }
   scheduleOfflineEscalation();
@@ -228,7 +272,9 @@ function handleRoomSocketError(err: unknown): void {
   console.error('Room socket error', err);
 }
 function handleRoomSocketMessageEvent(event: { data: string }): void {
-  if (event.data === 'pong') return; // the answer to a background tab's "ping" (presence.ts)
+  if (startingOver) return;
+  heardFromServer();
+  if (event.data === 'pong') { answersPings = true; return; }
   try {
     handleRoomMessage(JSON.parse(event.data));
   } catch (err) {
@@ -250,7 +296,9 @@ async function setupRoomSync(): Promise<void> {
     roomSocket!.addEventListener('error', handleRoomSocketError);
     roomSocket!.addEventListener('message', handleRoomSocketMessageEvent);
 
-    window.addEventListener('offline', function () { scheduleOfflineEscalation(); });
+    watchConnection();
+    // The browser says the network is gone: the socket may not have noticed.
+    window.addEventListener('offline', checkConnection);
 
   } catch (err) {
     console.error('Room sync init failed:', err);
@@ -260,7 +308,7 @@ async function setupRoomSync(): Promise<void> {
 
 // Connected and caught up (used to refuse "New project" while offline).
 function isSyncLive(): boolean {
-  return roomEverConnected && syncState === 'ok' && !syncOffline;
+  return isReady();
 }
 
 export {

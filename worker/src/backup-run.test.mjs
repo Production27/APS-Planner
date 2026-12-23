@@ -61,6 +61,8 @@ const call = async (t, handler, body, who = 'ann', role = 'admin') => {
 };
 const actions = (t) => [...t.state._store].filter(([k]) => k.startsWith('audit|')).map(([, v]) => v.action);
 
+const unversioned = (v) => JSON.parse(JSON.stringify(v, (k, x) => (k === 'updatedAt' ? undefined : x)));
+
 test('room -> R2 -> restore -> room: every project field comes back exactly, unknown ones too', async () => {
   const t = setup();
   const before = { p1: fullProject(), p2: { ...blankProject('Second'), jobs: { x: { id: 'x' } } } };
@@ -72,7 +74,12 @@ test('room -> R2 -> restore -> room: every project field comes back exactly, unk
   t.restartRoom(); // read back from storage, not from memory
   const after = (await t.room.loadRoomState()).projects;
   for (const pid of Object.keys(before)) {
-    for (const field of Object.keys(before[pid])) assert.deepEqual(after[pid][field], before[pid][field], pid + '.' + field);
+    // Every item gets a new version, and every field revision goes up, so an
+    // app that still holds what was here before can't put it back.
+    for (const field of Object.keys(before[pid])) {
+      if (field === 'fieldRevisions') { for (const f of Object.keys(before[pid][field])) assert.ok(after[pid][field][f] > before[pid][field][f], f); continue; }
+      assert.deepEqual(unversioned(after[pid][field]), unversioned(before[pid][field]), pid + '.' + field);
+    }
     // Nothing invented either, except the workflowItems default on a project without any.
     assert.deepEqual(Object.keys(after[pid]).filter((f) => !(f in before[pid])), pid === 'p1' ? [] : ['workflowItems']);
   }

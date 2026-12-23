@@ -34,8 +34,8 @@ import { addMonths, toIsoDate, formatTimeLabel, timeToMinutes, getDaysDiff } fro
 import { genId } from '../utils/id';
 import { escapeHtml } from '../utils/html';
 import { darkenColor, ganttPastel, ganttPastelHex, softChip } from '../utils/color';
-import { applyTaskDrag } from './task-drag';
-import { findJob, findTask, getPhaseCard } from '../core/models';
+import { applyTaskDrag, applyDueDrag, dragDates } from './task-drag';
+import { findJob, findTask } from '../core/models';
 import { openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownLabelText, onPanelResize, isPanelActive } from '../utils/ui';
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
@@ -103,6 +103,7 @@ interface CalDragState {
   isCalendarEvent: boolean;
   calEventId: string | null;
   calEventSourceDate: string | null;
+  calEventOnce: boolean;
   moved: boolean;
   cellWidth: number;
   startY: number;
@@ -1527,6 +1528,7 @@ function handleCalBarMouseDown(e: MouseEvent): void {
     jobId, taskId, job, task, bar, dragType, startX, origLeft, origWidth,
     startDateObj: s, finishDateObj: f, duration, phaseId, subPhaseId,
     isCalendarEvent: !!calEventId, calEventId, calEventSourceDate,
+    calEventOnce: isOneOffEvent(calendarEvents.find((ev) => ev.id === calEventId)),
     moved: false,
     // Read once here instead of on every mousemove tick (see
     // applyCalBarMouseMove()) — a day cell's width can't change mid-drag,
@@ -1655,12 +1657,45 @@ function applyCalBarMouseMove(e: MouseEvent): void {
   }
 }
 
+const isOneOffEvent = (evt?: CalendarEvent) => !evt || !evt.repeat || evt.repeat === 'none';
+
+// Moves or resizes the dragged event from where it is now: a teammate may
+// have moved, changed or deleted it during the drag.
+function applyEventDrag(state: CalDragState, days: number): CalendarEvent | null {
+  const evt = calendarEvents.find((ev) => ev.id === state.calEventId);
+  if (!evt) {
+    showToast('This event was deleted. Nothing changed.', 'error');
+    return null;
+  }
+  const once = isOneOffEvent(evt);
+  const all = getCalendarEventOccurrences(evt, null, null);
+  const occ = once && state.calEventOnce ? all[0] : all.find((o) => o.sourceDate === state.calEventSourceDate);
+  if (!occ) {
+    showToast('This event is no longer on that day. Nothing changed.', 'error');
+    return null;
+  }
+  const { start, finish } = dragDates(occ.start, occ.finish, state.dragType, days);
+  const duration = getDaysDiff(new Date(start + 'T00:00:00'), new Date(finish + 'T00:00:00')) + 1;
+  // A one-off (non-repeating) event just updates directly. A repeating
+  // series instead records this as a per-occurrence exception, keyed by the
+  // theoretical date it was dragged FROM — the rest of the series is
+  // untouched (see getCalendarEventOccurrences).
+  if (once) {
+    evt.start = start;
+    evt.duration = duration;
+  } else {
+    if (!evt.exceptions) evt.exceptions = {};
+    evt.exceptions[occ.sourceDate] = { start, time: evt.time, duration };
+  }
+  return evt;
+}
+
 function handleCalBarMouseUp(e: MouseEvent): void {
   if (!calDragState) return;
   // A fast drop can beat the last animation frame.
   if (calBarMoveLatestEvent) applyCalBarMouseMove(e);
   calBarMoveLatestEvent = null;
-  const { jobId, taskId, job, bar, dragType, moved, duration, startDateObj, finishDateObj, isCalendarEvent, calEventId, calEventSourceDate, phaseId } = calDragState;
+  const { jobId, taskId, job, bar, dragType, moved, isCalendarEvent, calEventId, calEventSourceDate, phaseId } = calDragState;
   document.removeEventListener('mousemove', handleCalBarMouseMove);
   document.removeEventListener('mouseup', handleCalBarMouseUp);
   bar.classList.remove('cal-dragging', 'cal-resizing');
@@ -1701,31 +1736,8 @@ function handleCalBarMouseUp(e: MouseEvent): void {
 
   if (isCalendarEvent) {
     if (deltaDays !== 0) {
-      let newStart = new Date(startDateObj);
-      let newDuration = duration;
-      if (dragType === 'move') {
-        newStart.setDate(newStart.getDate() + deltaDays);
-      } else if (dragType === 'right') {
-        newDuration = Math.max(1, duration + deltaDays);
-      } else if (dragType === 'left') {
-        newDuration = Math.max(1, duration - deltaDays);
-        newStart = new Date(finishDateObj);
-        newStart.setDate(newStart.getDate() - (newDuration - 1));
-      }
-      const newStartStr = toIsoDate(newStart);
-      const evt = calendarEvents.find((ev) => ev.id === calEventId);
+      const evt = applyEventDrag(calDragState, deltaDays);
       if (evt) {
-        // A one-off (non-repeating) event just updates directly. A
-        // repeating series instead records this as a per-occurrence
-        // exception, keyed by the theoretical date it was dragged FROM —
-        // the rest of the series is untouched (see getCalendarEventOccurrences).
-        if (evt.repeat === 'none') {
-          evt.start = newStartStr;
-          evt.duration = newDuration;
-        } else {
-          if (!evt.exceptions) evt.exceptions = {};
-          evt.exceptions[calEventSourceDate!] = { start: newStartStr, time: evt.time, duration: newDuration };
-        }
         saveCalendarEvents();
         logActivity((dragType === 'move' ? 'rescheduled' : 'resized') + ' calendar event "' + evt.title + '"');
         showToast('Event updated', 'success');
@@ -1737,11 +1749,7 @@ function handleCalBarMouseUp(e: MouseEvent): void {
   }
 
   if (dragType === 'move' && deltaDays !== 0 && taskId === DUE_MARKER_TASK_ID) {
-    const newStart = new Date(startDateObj);
-    newStart.setDate(newStart.getDate() + deltaDays);
-    const card = getPhaseCard(job as Job, phaseId);
-    if (card) {
-      card.due = toIsoDate(newStart);
+    if (applyDueDrag(jobId, phaseId, deltaDays)) {
       saveJobs();
       logActivity('rescheduled due date for job "' + job.name + '"');
       if (isPanelActive('gantt')) renderGantt();

@@ -72,11 +72,17 @@ export interface Project {
   activityLog: ActivityLogEntry[];
   rev: number;
   fieldRevisions: FieldRevisions;
+  // Message ids already applied, newest last (see applyMessage()). Kept
+  // with the project so it survives a restart; never sent to anyone.
+  recentMsgIds?: string[];
   [key: string]: unknown;
 }
 
 export interface RoomState {
   projects: Record<string, Project>;
+  // When a backup was last restored over this room. Sent with every
+  // snapshot, so an app knows its older unsent changes no longer apply.
+  restoredAt?: number;
 }
 
 // The WebSocket connection's own server-verified identity (see
@@ -99,7 +105,7 @@ export interface Attachment {
 export interface RoomMessage {
   type: string;
   projectId?: string;
-  msgId?: number;
+  msgId?: string | number;
   [key: string]: unknown;
 }
 
