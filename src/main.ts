@@ -44,7 +44,8 @@ import {
 import {
   saveProjects, flushProjectsToLocalCache, getActiveProject, switchProject, enforceProjectScopeForRole,
   loadActiveProjectData, saveActiveProject, toggleProject, updateProjectToggle, renderAll,
-  applyPermissionGating, saveJobs, saveBoardCards, saveHeader, isLinkEnabledLocally,
+  applyPermissionGating, saveJobs, saveBoardCards, saveHeader, isLinkEnabledLocally, saveBoardColumns,
+  saveCalendarEvents,
 } from './app/project';
 import { mergeTombstones, hideFreshLoadOverlay, init, boot } from './app/boot';
 import {
@@ -81,17 +82,17 @@ import {
 import { isBusyEditing, handleRoomOpen, handleRoomClose } from './sync/connection';
 import {
   queueSharedSync, flushPendingRoomPush, flushPendingSync, hasPendingWriteForProject, pushRoomState,
-  pendingWrites,
+  pendingWrites, deleteCardFromShared, deleteCalendarEventFromShared, logActivity,
 } from './sync/outbound';
 import { handleRoomMessage } from './sync/inbound';
 import {
   ensureCardChecklists, normalizeChecklistAssignees, isChecklistStageVisibleToMe,
   getOpenChecklistItemsForCard, openManageColumnChecklist, closeManageColumnChecklist,
   addColumnChecklistDefaultItem, removeColumnChecklistDefaultItem, getChecklistForStageInProject,
-  buildMyChecklistRows, toggleMyChecklistHideDone, onMyChecklistContextChange, addMyChecklistItemFromBar,
-  renderMyChecklist, toggleMyChecklistItemDone, toggleMyChecklistSubItemDone, addMyChecklistSubItem,
-  deleteMyChecklistSubItem, addMyChecklistItem, deleteMyChecklistItem, setMyChecklistItemAssignee,
-  setMyChecklistStageAssignee,
+  buildMyChecklistRows,
+  toggleMyChecklistHideDone, onMyChecklistContextChange, addMyChecklistItemFromBar, renderMyChecklist,
+  toggleMyChecklistItemDone, toggleMyChecklistSubItemDone, addMyChecklistSubItem, deleteMyChecklistSubItem,
+  addMyChecklistItem, deleteMyChecklistItem, setMyChecklistItemAssignee, setMyChecklistStageAssignee,
 } from './views/checklist';
 import { postJobComment, handleJobCommentKey } from './views/job-comments';
 import {
@@ -110,6 +111,7 @@ import {
   buildHomeStalledRows, buildHomeStageSummary, renderHomeDashboard,
 } from './views/home';
 import { toggleJobChat, buildJobChatFeed, addChatReply } from './views/job-chat';
+import { createProject } from './app/projects-admin';
 
 // Called by index.html: its inline script, its on...="" attributes, and the
 // ones src/ files write into the HTML they build.
@@ -175,5 +177,6 @@ Object.assign(window, {
   addMyChecklistSubItem, deleteMyChecklistSubItem, addMyChecklistItem, deleteMyChecklistItem,
   setMyChecklistItemAssignee, setMyChecklistStageAssignee, getActiveTab, switchTabMorphed, switchTab,
   toggleJobRail, setMobileView, buildHomeOverdueRows, buildHomeStalledRows, buildHomeStageSummary,
-  toggleJobChat, buildJobChatFeed, addChatReply,
+  toggleJobChat, buildJobChatFeed, addChatReply, saveBoardColumns, createProject, deleteCardFromShared,
+  saveCalendarEvents, deleteCalendarEventFromShared, logActivity,
 });
