@@ -90,8 +90,8 @@ class TestRoom {
   async send(msg, { username = 'server-side', role = 'admin' } = {}) {
     const answers = [];
     await this.run(() => this.room.webSocketMessage({
-      deserializeAttachment: () => ({ username, displayName: username, role, assignedProjectId: null, connId: 'x', proto: 2 }),
-      serializeAttachment() {}, send: (t) => answers.push(JSON.parse(t)),
+      deserializeAttachment: () => ({ username, displayName: username, role, assignedProjectId: null, connId: 'x', proto: 2, restore: (this.room.roomState && this.room.roomState.restoredAt) || 0 }),
+      serializeAttachment() {}, close() {}, send: (t) => answers.push(JSON.parse(t)),
     }, JSON.stringify(msg)));
     return answers;
   }
@@ -141,7 +141,7 @@ class TestClient {
   connect(ws) {
     if (!this.online) { ws.close({ code: 1001 }).catch(() => {}); return; }
     const client = this, room = this.room;
-    const asked = new URL(ws.url()).searchParams, sync = Number(asked.get('sync')) || 0;
+    const asked = new URL(ws.url()).searchParams, sync = this.oldApp ? 0 : Number(asked.get('sync')) || 0;
     if (room.room.isRefusedApp && room.room.isRefusedApp(this.role, sync)) { this.refused = (this.refused || 0) + 1; ws.close({ code: 1001 }).catch(() => {}); return; }
     let attachment = null;
     const server = {
@@ -256,7 +256,7 @@ async function seededRoom(opts) {
   await room.start();
   const seed = seedMessage();
   await room.send(seed.batch);
-  await room.send({ type: 'setBoardColumns', projectId: PROJECT, msgId: 'seed-2', value: seed.columns, baseFieldRevision: 0 });
+  await room.send({ type: 'setBoardColumns', projectId: PROJECT, msgId: 'seed-2', value: seed.columns, baseFieldRevision: 0, exact: true });
   return room;
 }
 

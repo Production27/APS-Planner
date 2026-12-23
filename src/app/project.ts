@@ -454,6 +454,7 @@ export function loadActiveProjectData(): void {
   showLiveArrays();
   tidy(p.id, function () {
     ensureJobAndTaskIds(jobs);
+    numberJobs();
     ensureCardIds(boardCards);
     boardCards.forEach(ensureCardChecklists);
     ensureCalendarEventIds(calendarEvents);
@@ -665,12 +666,15 @@ export function applyPermissionGating(): void {
   }
 }
 
+function numberJobs(): void {
+  if (jobs.some(function (job, i) { return i > 0 && !((job.order as number) > (jobs[i - 1].order as number)); })) jobs.forEach(function (job, i) { job.order = i; });
+}
 // Override old save functions to use project layer
 export function saveJobs(): void {
   ensureJobAndTaskIds(jobs);
   // Numbered again only if the order changed: taking one job out must not
   // count as a change to every job after it.
-  if (jobs.some(function (job, i) { return i > 0 && !((job.order as number) > (jobs[i - 1].order as number)); })) jobs.forEach(function (job, i) { job.order = i; });
+  numberJobs();
   saveActiveProject();
   queueSharedSync();
 }

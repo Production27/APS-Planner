@@ -232,6 +232,8 @@ export function finishLeftoverJobDeletes(): void {
     if (p.base === undefined) {
       p.base = copyVersion(p.projectId, 'jobs', p.jobId);
       p.also = jobCardsAsDeleted(p.projectId, p.jobId);
+      const listed = p.also;
+      p.cardIds.forEach(function (id) { if (!listed.some(function (a) { return a.id === id; })) listed.push({ kind: 'boardCards', id: id, base: copyVersion(p.projectId, 'boardCards', id) }); });
       p.restore = restoreNumber();
       writePending(readPending().map(function (x) { return samePending(x, p) ? p : x; }));
     }

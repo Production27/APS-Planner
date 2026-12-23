@@ -162,7 +162,6 @@ export function sendWaitingOps(): void {
     // A project being created comes first; the server answers in order.
     if (serverCopy(projectId).creating && !isBatchOut(projectId)) return;
     if (isDelete(entry.msg)) {
-      if (!projects[projectId]) { pendingWrites.delete(msgId); return; }
       const next = entry.msg.type === 'recordTombstone' && entry.msg.jobId ? readyPhaseDelete(entry.msg) : isOnItsWay(entry.msg) ? 'wait' : 'send';
       if (next === 'drop') pendingWrites.delete(msgId);
       if (next !== 'send') return;
@@ -195,6 +194,7 @@ export function ownSaveArrived(projectId: string, kind: SyncKind, id: string, ve
 function readyPhaseDelete(msg: Record<string, unknown>): 'send' | 'wait' | 'drop' {
   const projectId = msg.projectId as string, jobId = String(msg.jobId), phaseId = String(msg.id);
   const proj = projects[projectId], copy = serverCopy(projectId);
+  if (!proj) return 'drop';
   if (isBatchOut(projectId)) return 'wait';
   const job = (proj.jobs || []).find(function (j: any) { return j && String(j.id) === jobId; });
   if (!job) return 'drop';           // deleted since, its cards with it
