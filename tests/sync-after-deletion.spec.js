@@ -69,3 +69,30 @@ test('two tabs of one browser: the one that finds out later does not put the old
   await startedClean(second);
   expect(await stored()).not.toMatch(OLD);
 });
+
+test('a browser whose copy could not be emptied does not claim it was, and starts clean once it can', async ({ browser }) => {
+  const alice = await room.join(browser, { username: 'alice' });
+  await alice.page.evaluate(() => { flushProjectsToLocalCache(); });
+  await alice.page.evaluate(() => { const real = IDBObjectStore.prototype.clear; window.failing = true; IDBObjectStore.prototype.clear = function () { const r = real.call(this); if (window.failing) this.transaction.abort(); return r; }; });
+  alice.drop();
+  await room.deleteEverything();
+  alice.online = true;
+  await alice.page.evaluate(() => roomSocket.reconnect());
+  await alice.page.waitForTimeout(1500);
+  expect(await alice.page.evaluate(() => [localStorage.getItem('aps-planner:wiped'), window.failing])).toEqual([null, true]);
+  await alice.page.evaluate(() => { window.failing = false; });
+  await startedClean(alice);
+});
+
+test('a second tab that hears of the deletion later does not clear what was made since', async ({ browser }) => {
+  const first = await room.join(browser, { username: 'alice' });
+  const second = await room.join(browser, { username: 'alice', context: first.context });
+  second.drop();
+  await room.deleteEverything();
+  await startedClean(first);
+  await first.page.evaluate(() => localStorage.setItem('aps-planner:made-since', 'yes'));
+  second.online = true;
+  await second.page.evaluate(() => roomSocket.reconnect());
+  await startedClean(second);
+  expect(await first.page.evaluate(() => localStorage.getItem('aps-planner:made-since'))).toBe('yes');
+});
