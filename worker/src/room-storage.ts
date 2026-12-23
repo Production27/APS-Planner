@@ -4,7 +4,7 @@
 // Layout v2 ("itemized"): one storage entry per job, card and calendar
 // event, plus one per project for everything else, plus a room-level
 // index:
-//   meta                                  { version: 2, projects: [pid, ...], migratedFromLegacyAt? }
+//   meta                                  { version: 2, projects: [pid, ...], migratedFromLegacyAt?, restoredAt? }
 //   p|<pid>|meta                          project minus jobs/boardCards/calendarEvents
 //   p|<pid>|j|<id>  p|<pid>|c|<id>  p|<pid>|e|<id>   one job / card / event
 // (pid and id are encodeURIComponent()-ed, so a '|' can never appear

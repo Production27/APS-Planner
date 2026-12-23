@@ -430,13 +430,13 @@ bothWays('removing an attachment keeps one a teammate just added', async ({ page
   expect((await card(page, 'ca')).attachments).toEqual([]);
 });
 
-test('changing a finish date keeps a start date a teammate changed meanwhile, and changing it back works', async ({ page }) => {
-  const srv = await open(page);
+bothWays('changing a finish date keeps a start date a teammate changed meanwhile, and changing it back works', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => editJob('a'));
   await page.locator('#jmCustomFieldsGrid [data-field="location"]').focus();
   const mate = await job(page, 'a');
   mate.tasks[0].start = '2031-01-06';
-  srv.delta({ jobs: { a: mate } });
+  await srv.receive({ jobs: { a: mate } });
   await page.waitForFunction(() => jobs.find((j) => j.id === 'a').tasks[0].start === '2031-01-06');
   for (const day of ['2031-01-20', '2031-01-07']) {
     await setHidden(row(page, 0).locator('.task-fixed-finish'), day);
@@ -445,13 +445,13 @@ test('changing a finish date keeps a start date a teammate changed meanwhile, an
   }
 });
 
-test('a finish date before the start a teammate just set is not saved: the stored dates stay, with the warning', async ({ page }) => {
-  const srv = await open(page);
+bothWays('a finish date before the start a teammate just set is not saved: the stored dates stay, with the warning', async ({ page, how }) => {
+  const srv = await open(page, { how });
   await page.evaluate(() => editJob('a'));
   await page.locator('#jmCustomFieldsGrid [data-field="location"]').focus();
   const mate = await job(page, 'a');
   mate.tasks[0].start = '2031-01-15'; mate.tasks[0].finish = '2031-01-20';
-  srv.delta({ jobs: { a: mate } });
+  await srv.receive({ jobs: { a: mate } });
   await page.waitForFunction(() => jobs.find((j) => j.id === 'a').tasks[0].start === '2031-01-15');
   await setHidden(row(page, 0).locator('.task-fixed-finish'), '2031-01-09');
   await page.evaluate(() => flushAutoSaveJobForm());
