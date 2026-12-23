@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { APP_URL, seedSession, mockRoomWebSocket } = require('./helpers');
+const { APP_URL, seedSession, mockRoomWebSocket, waitForGanttReady } = require('./helpers');
 
 // Regression tests for the Gantt reorder animation (src/views/gantt.ts).
 // This app's own sync layer echoes every change back to its sender (see
@@ -36,8 +36,7 @@ test('two overlapping renders do not make the connector jump backward', async ({
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1500);
+  await waitForGanttReady(page);
 
   const setup = await page.evaluate(() => {
     const jobA = jobs[0];
@@ -108,8 +107,7 @@ test('two overlapping renders do not make a bar jump backward', async ({ page })
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1500);
+  await waitForGanttReady(page);
 
   const setup = await page.evaluate(() => {
     const jobA = jobs[0];
@@ -181,8 +179,7 @@ test('a job-span bar\'s invisible click-target does not lag behind its own borde
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1500);
+  await waitForGanttReady(page);
 
   const setup = await page.evaluate(() => {
     const jobA = jobs[0];

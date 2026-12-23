@@ -55,7 +55,7 @@ test('bunks tab: shown when the server gives a link; the page shows the program 
 
 test('bunks tab: stays hidden when the Bunk Organizer is off, and viewers never ask', async ({ page }) => {
   const asked = await setup(page, 'admin', { status: 503, body: JSON.stringify({ error: 'off', off: true }) });
-  await page.waitForTimeout(300);
+  await expect.poll(() => asked.length).toBe(1);
   expect(asked.length).toBe(1);
   await page.locator('#area-production').click();
   await expect(page.locator('#panel-ptoday')).toHaveClass(/active/);

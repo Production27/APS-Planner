@@ -1,9 +1,13 @@
 const { test, expect } = require('@playwright/test');
-const { APP_URL, WORKER_ORIGIN, seedSession, mockRoomWebSocket, addSecondProject, fakeSessionToken } = require('./helpers');
+const { APP_URL, WORKER_ORIGIN, seedSession, mockRoomWebSocket, addSecondProject, fakeSessionToken, waitForGanttReady } = require('./helpers');
 
 test('login: a valid seeded session bypasses the login overlay', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
+  await mockRoomWebSocket(page);
   await page.goto(APP_URL);
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  await expect(page.locator('.app-nav-brand')).toBeVisible();
+  await page.waitForFunction(() => jobs.length > 0 && boardCards.length > 0);
 
   await expect(page.locator('#loginOverlay')).not.toHaveClass(/show/);
   await expect(page.locator('#jobList')).toBeAttached();
@@ -596,7 +600,7 @@ test('calendar wheel navigation: a horizontal trackpad scroll pages the month, a
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('calendar'));
   await page.waitForFunction(() => getActiveTab() === 'calendar');
-  await page.waitForTimeout(500);
+  await expect(page.locator('#panel-calendar')).toBeVisible();
 
   const before = await page.evaluate(() => {
     calendarViewDate = new Date('2026-09-15T00:00:00');
@@ -835,10 +839,8 @@ async function setupThreeSubPhases(page, { realMouse = false } = {}) {
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
   if (realMouse) {
-    // See the real-mouse bar drag test below — the tab morph has to settle
-    // before on-screen positions mean anything.
-    await page.waitForFunction(() => getActiveTab() === 'gantt');
-    await page.waitForTimeout(1500);
+    // Wait for the first visible render and scroll restoration.
+    await waitForGanttReady(page);
   }
   const ids = await page.evaluate(() => {
     const job = jobs[0];
@@ -1052,19 +1054,8 @@ test('gantt bar drag (real mouse events): dragging a bar body moves its dates, e
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
-  // switchTabMorphed() finishes its morph transition asynchronously —
-  // the panel isn't reliably laid out with real pixel dimensions until
-  // it settles, which
-  // this test's real page.mouse coordinates depend on (unlike the other
-  // Gantt tests here, which drive handlers directly and never need real
-  // on-screen positions). getActiveTab() flips before the CSS morph
-  // transition actually finishes settling the panel's layout, and under
-  // full-suite parallel load (6 workers contending for the CPU) that
-  // transition's wall-clock time stretches well past its nominal CSS
-  // duration — waiting on the tab-state condition alone still flaked, so
-  // this also gives the transition itself real room to finish.
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1500);
+  // The Gantt render follows tab activation on a timer.
+  await waitForGanttReady(page);
 
   // Every other Gantt drag test in this file drives startBarMove()/
   // onBarMoveEnd() directly, bypassing the browser's real mousedown/
@@ -1126,8 +1117,7 @@ test('regression: hovering two different Gantt date headers shows each one\'s ow
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1500);
+  await waitForGanttReady(page);
 
   // Real bug in buildDateHeader() (src/views/gantt.ts): the loop's
   // `current` Date is one object mutated in place across every
@@ -1161,8 +1151,7 @@ test('gantt zoom: zoomIn/zoomOut/resetZoom step dayWidth and clamp to [14, 80]',
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1500);
+  await waitForGanttReady(page);
 
   const result = await page.evaluate(() => {
     dayWidth = 34;
@@ -1208,7 +1197,7 @@ test('help: the ? button opens Help on the current page\'s section, the Gantt se
   const panel = page.locator('#helpPanel');
   // The key is in the Gantt section of Help now (no ⓘ on the pill).
   await expect(page.locator('#ganttKeyBtn')).toHaveCount(0);
-  await page.waitForTimeout(600);
+  await expect(btn).toBeVisible();
   await expect(panel).toBeHidden();
   await btn.click();
   await expect(panel).toBeVisible();
@@ -1242,8 +1231,7 @@ test('gantt zoom: fitToView computes a dayWidth that fits the whole visible date
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1500);
+  await waitForGanttReady(page);
 
   const result = await page.evaluate(() => {
     const job = jobs[0];
@@ -1453,7 +1441,7 @@ test('column color swatches: arrow keys move roving tabindex/focus without selec
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('board'));
-  await page.waitForTimeout(500); // switchTabMorphed's transition is async — see its own note elsewhere in this suite
+  await expect(page.locator('#panel-board')).toBeVisible();
 
   const colId = await page.evaluate(() => {
     const col = BOARD_COLUMNS[0];
@@ -1964,12 +1952,12 @@ test('error reporting: an uncaught error and an unhandled rejection both POST a 
   await page.evaluate(() => {
     setTimeout(() => { throw new Error('Playwright synthetic uncaught error'); }, 0);
   });
-  await page.waitForTimeout(100);
+  await expect.poll(() => reported.length).toBe(1);
 
   await page.evaluate(() => {
     Promise.reject(new Error('Playwright synthetic unhandled rejection'));
   });
-  await page.waitForTimeout(100);
+  await expect.poll(() => reported.length).toBe(2);
 
   expect(reported.length).toBe(2);
   const errorReport = reported.find((r) => r.kind === 'error');
@@ -1997,7 +1985,7 @@ test('error reporting: a tight error loop is capped rather than flooding the Wor
   await page.evaluate(() => {
     for (let i = 0; i < 30; i++) reportClientError('error', 'loop ' + i, {});
   });
-  await page.waitForTimeout(100);
+  await expect.poll(() => reportCount).toBe(20);
 
   expect(reportCount).toBe(20); // MAX_CLIENT_ERROR_REPORTS_PER_LOAD
 });
@@ -2089,7 +2077,7 @@ test('applyRoomSnapshot: a snapshot from a teammate is merged into local data', 
   );
   ws.send(JSON.stringify({ type: 'snapshot', projects: remoteProjects }));
 
-  await page.waitForTimeout(200);
+  await page.waitForFunction(() => getActiveProject().jobs.some(j => j.name === 'Added by a teammate'));
 
   const after = await page.evaluate(() => {
     const proj = getActiveProject();
@@ -2183,12 +2171,6 @@ test('switchTabMorphed: clicking the tab you\'re already on navigates to Home in
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
 
-  // switchTabMorphed() is asynchronous (it runs the real switch inside a
-  // View Transitions API callback) — getActiveTab() read in the same
-  // synchronous tick still reports the OLD tab. Each step here is its
-  // own evaluate() + waitForFunction() instead of
-  // one combined evaluate(), so the transition genuinely settles between
-  // the two switchTabMorphed() calls.
   await page.evaluate(() => switchTabMorphed('gantt'));
   await page.waitForFunction(() => getActiveTab() === 'gantt');
   const onGantt = await page.evaluate(() => getActiveTab());
@@ -2565,14 +2547,14 @@ test('finished trigger: a job whose card sits in a finished board drops off the 
   }, { id: ids.done, colId });
 
   await place(ids.finishedCol);
-  await page.waitForTimeout(400);
+  await expect.poll(async () => (await counts()).ganttBars).toEqual({ done: false, open: true });
   let c = await counts();
   expect(c.calendar).toEqual({ done: false, open: true });
   expect(c.flat).toEqual({ done: false, open: true });
   expect(c.ganttBars).toEqual({ done: false, open: true });
 
   await place(ids.activeCol);
-  await page.waitForTimeout(400);
+  await expect.poll(async () => (await counts()).ganttBars).toEqual({ done: true, open: true });
   c = await counts();
   expect(c.calendar).toEqual({ done: true, open: true });
   expect(c.ganttBars).toEqual({ done: true, open: true });
@@ -2591,8 +2573,8 @@ test('gantt: zoom pill buttons zoom and reset; the red Today marker appears only
     saveJobs();
     switchTab('gantt');
   });
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1500);
+  await waitForGanttReady(page);
+  await expect(page.locator('#panel-gantt .task-row').first()).toBeVisible();
 
   // The old toolbar buttons are gone; zoom lives in the pill.
   await expect(page.locator('#ganttToolbar, #ganttFitToViewBtn, #ganttScrollTodayBtn')).toHaveCount(0);
@@ -2631,8 +2613,8 @@ test('gantt: the Job header arrow shows closed / mixed / open and folds everythi
     collapseAllGantt();
     switchTab('gantt');
   });
-  await page.waitForFunction(() => getActiveTab() === 'gantt');
-  await page.waitForTimeout(1200);
+  await waitForGanttReady(page);
+  await expect(page.locator('#panel-gantt .task-row').first()).toBeVisible();
 
   const toggle = page.locator('#ganttBulkToggle');
   const folds = page.locator('#leftBody .task-row-pill:has(.task-row-pill-chev)');

@@ -22,11 +22,9 @@ test('renderJobList: search filters by name, and hides archived jobs from the ma
   await page.evaluate(() => toggleJobRail());
   await expect(page.locator('#jobList .job-card').first()).toBeVisible();
   await page.locator('#jobSearch').fill('zzz-no-such-job-zzz');
-  await page.waitForTimeout(250); // filterJobList() debounces 150ms
   await expect(page.locator('#jobList .job-card')).toHaveCount(0);
 
   await page.locator('#jobSearch').fill('');
-  await page.waitForTimeout(250);
   await expect(page.locator('#jobList .job-card').first()).toBeVisible();
 });
 
@@ -214,6 +212,5 @@ test('renderJobList: jobs are grouped by workflow item in Board order, groups co
 
   // A search shows matches even inside a collapsed group.
   await page.locator('#jobSearch').fill(moved.name);
-  await page.waitForTimeout(250);
   await expect(lastGroup.locator('.job-card')).toHaveCount(1);
 });
