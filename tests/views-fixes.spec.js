@@ -351,6 +351,7 @@ test('the once-a-minute Gantt redraw waits while a bar or stage line is being re
   const data = project();
   Object.assign(data.jobs.j0.tasks[0], { start: '2026-09-09', finish: '2026-09-15' });
   await open(page, data, 'gantt');
+  await page.clock.runFor(3000); // let the redraws of starting up finish first
   const redrawn = async (state) => {
     await page.evaluate((s) => { if (s) window[s] = {}; window.drawn = Array.from(document.querySelectorAll('#panel-gantt *')); }, state);
     await page.clock.fastForward(61000);
