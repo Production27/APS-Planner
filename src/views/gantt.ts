@@ -2233,8 +2233,12 @@ function redrawConnectorLinesLive(jobBarMap: Record<string, JobBarMapEntry[]>, l
   });
 }
 
+// Only the newest of several quick redraws restores the position. Otherwise the
+// first one jumps to today and the next puts back the 0 it read before that.
+let scrollRestore = 0;
 function restoreScrollPosition(savedScrollTop: number, savedScrollLeft: number): void {
-  requestAnimationFrame(() => {
+  cancelAnimationFrame(scrollRestore);
+  scrollRestore = requestAnimationFrame(() => {
     const tb = document.getElementById('timelineBody');
     // renderAll() calls renderGantt() unconditionally on load/refresh even
     // when Home (or any other tab) is what's actually showing — Gantt's

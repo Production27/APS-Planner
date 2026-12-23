@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { APP_URL, WORKER_ORIGIN, seedSession } = require('./helpers');
+const { APP_URL, WORKER_ORIGIN, seedSession, mockRoomWebSocket, waitForGanttReady } = require('./helpers');
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -623,4 +623,23 @@ test('A typing in the job form is not redrawn when a Gantt move settles', async 
     flushAutoSaveJobForm();
   });
   expect(await page.evaluate(() => { const t = findTask('j0', 'j0design').task; return [t.start, t.finish]; })).toEqual(['2026-09-12', '2026-09-18']);
+});
+
+test('the Gantt opens at today even when it is redrawn twice in the same moment', async ({ page }) => {
+  await seedSession(page, { role: 'admin' });
+  await mockRoomWebSocket(page);
+  await page.goto(APP_URL);
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  await page.evaluate(() => switchTabMorphed('gantt'));
+  await waitForGanttReady(page);
+  const left = await page.evaluate(async () => {
+    const body = document.getElementById('timelineBody');
+    body.scrollLeft = 0;
+    ganttFirstRender = true;
+    renderGantt();
+    renderGantt();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return body.scrollLeft;
+  });
+  expect(left).toBeGreaterThan(100);
 });
