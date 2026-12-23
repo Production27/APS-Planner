@@ -1,5 +1,6 @@
 // --- USER ACCOUNTS ---
 import { verifyRoomToken, DEFAULT_TOKEN_TTL_MS } from './room-token.ts';
+import { currentUser } from './accounts.ts';
 import type { UserRecord, Identity } from './types.ts';
 
 export function bytesToHex(bytes: Uint8Array): string {
@@ -62,12 +63,7 @@ export async function getUser(env: Env, username: string): Promise<UserRecord | 
   const raw = await env.USERS_KV.get("user:" + key);
   return raw ? (normalizeUserRecord(JSON.parse(raw)) as UserRecord) : null;
 }
-export async function putUser(env: Env, user: UserRecord): Promise<void> {
-  await env.USERS_KV.put("user:" + normalizeUsername(user.username), JSON.stringify(user));
-}
-export async function deleteUser(env: Env, username: string): Promise<void> {
-  await env.USERS_KV.delete("user:" + normalizeUsername(username));
-}
+// Changes to an account go through accounts.ts, never straight to KV.
 
 export interface RosterEntry {
   username: string;
@@ -82,12 +78,19 @@ export interface RosterEntry {
 }
 
 export async function listAllUsers(env: Env): Promise<RosterEntry[]> {
-  const list = await env.USERS_KV.list({ prefix: "user:" });
+  const names: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.USERS_KV.list({ prefix: "user:", cursor });
+    page.keys.forEach(function (k) { names.push(k.name); });
+    cursor = page.list_complete ? undefined : (page as { cursor?: string }).cursor;
+  } while (cursor);
+  const raws = await Promise.all(names.map(function (n) { return env.USERS_KV.get(n); }));
+  return toRoster(raws.filter(Boolean).map(function (raw) { return normalizeUserRecord(JSON.parse(raw as string)) as UserRecord; }));
+}
+export function toRoster(records: UserRecord[]): RosterEntry[] {
   const users: RosterEntry[] = [];
-  for (const k of list.keys) {
-    const raw = await env.USERS_KV.get(k.name);
-    if (!raw) continue;
-    const u = normalizeUserRecord(JSON.parse(raw)) as UserRecord;
+  for (const u of records) {
     users.push({ username: u.username, displayName: u.displayName, role: u.role, assignedProjectId: u.assignedProjectId, createdAt: u.createdAt, isLead: !!u.isLead, mfaEnabled: !!u.mfa, email: u.email || '', emailConfirmed: !!u.emailConfirmed });
   }
   users.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -116,45 +119,7 @@ export function isValidEmail(email: string): boolean {
 function emailKey(email: string): string {
   return "email:" + normalizeEmail(email);
 }
-// Sets (or, with '', clears) the account's email and keeps the index in
-// step. Returns an error message, or null. The caller saves the user.
-export async function setAccountEmail(env: Env, user: UserRecord, email: unknown, confirmed: boolean): Promise<string | null> {
-  const next = normalizeEmail(email);
-  const prev = normalizeEmail(user.email);
-  const me = normalizeUsername(user.username);
-  if (next === prev) {
-    if (next && confirmed) user.emailConfirmed = true;
-    return null;
-  }
-  if (next) {
-    if (!isValidEmail(next)) return "That email address doesn't look right";
-    const ownerName = await env.USERS_KV.get(emailKey(next));
-    if (ownerName && ownerName !== me) {
-      const owner = await getUser(env, ownerName);
-      if (owner && normalizeEmail(owner.email) === next) {
-        if (owner.emailConfirmed || !confirmed) {
-          return confirmed ? "That email is already used by @" + ownerName : "That email is already used by another account";
-        }
-        delete owner.email;
-        delete owner.emailConfirmed;
-        await putUser(env, owner);
-      }
-    }
-    await env.USERS_KV.put(emailKey(next), me);
-  }
-  if (prev) await clearAccountEmail(env, user);
-  if (next) { user.email = next; user.emailConfirmed = confirmed; } else { delete user.email; delete user.emailConfirmed; }
-  delete user.googleEmail;
-  return null;
-}
-export async function clearAccountEmail(env: Env, user: UserRecord): Promise<void> {
-  const prev = normalizeEmail(user.email);
-  if (!prev) return;
-  for (const key of [emailKey(prev), "sso-email:" + prev]) {
-    const owner = await env.USERS_KV.get(key);
-    if (owner === normalizeUsername(user.username)) await env.USERS_KV.delete(key);
-  }
-}
+// Setting it is setEmail() in accounts.ts.
 export async function findUserByEmail(env: Env, email: string): Promise<UserRecord | null> {
   const address = normalizeEmail(email);
   if (!address) return null;
@@ -173,8 +138,9 @@ export async function resolveSignInName(env: Env, typed: unknown): Promise<strin
 }
 
 export async function verifyCredentials(env: Env, username: string, password: string | undefined): Promise<UserRecord | null> {
-  const user = await getUser(env, username);
-  if (!user || !password) return null;
+  if (!password) return null;
+  const user = await currentUser(env, username);
+  if (!user) return null;
   const hash = await hashPasswordPBKDF2(password, user.salt);
   if (!timingSafeEqualStr(hash, user.passwordHash)) return null;
   return user;
@@ -199,21 +165,27 @@ export async function resolveIdentity(env: Env, username: string, password: stri
 // is refused, a changed role or project applies immediately, and a token
 // issued before the account's last password reset (tokensValidAfter) is
 // refused, so a reset signs out every existing session. Tokens from
-// before iat existed are dated from their expiry.
-export async function resolveIdentityFromToken(env: Env, token: string | null | undefined): Promise<Identity | null> {
+// before iat existed are dated from their expiry. `lookup` is where the
+// account is read from: KV normally, the newest copy for admin rights and
+// for the room connection (which then lasts).
+export async function resolveUser(env: Env, token: string | null | undefined, lookup: (username: string) => Promise<UserRecord | null> = (u) => getUser(env, u)): Promise<UserRecord | null> {
   const payload = await verifyRoomToken(env.ROOM_TOKEN_SECRET, token);
   if (!payload || !payload.username) return null;
   // Tickets for a half-finished sign-in (auth.ts) carry a purpose and are
   // never a session.
   if (payload.purpose) return null;
-  const user = await getUser(env, payload.username as string);
+  const user = await lookup(payload.username as string);
   if (!user) return null;
   const issuedAt = typeof payload.iat === "number" ? payload.iat : payload.exp - DEFAULT_TOKEN_TTL_MS;
   if (typeof user.tokensValidAfter === "number" && issuedAt < user.tokensValidAfter) return null;
-  return { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: user.assignedProjectId || null };
+  return user;
+}
+export async function resolveIdentityFromToken(env: Env, token: string | null | undefined, lookup?: (username: string) => Promise<UserRecord | null>): Promise<Identity | null> {
+  const user = await resolveUser(env, token, lookup);
+  return user && { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: user.assignedProjectId || null };
 }
 
-// Single entry point every authenticated JSON-body endpoint uses.
+// For the few endpoints that don't go through signedIn() (route-auth.ts).
 // passwordStep() in auth.ts (used by the /auth login endpoint and the
 // Claude connector's sign-in page) is the only remaining place a raw
 // password is verified — everything past it runs on the token it leads to.

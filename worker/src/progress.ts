@@ -8,19 +8,20 @@
 // (Design, Deliver) get no bar fill, and neither does anything the folders do not show.
 //
 //   POST /hub/progress  { token }  ->  { jobs: { jobId: { pct, cut, panel } }, tasks: { taskId: pct } }
-import type { Project, Job } from './types.ts';
-import type { HubJob, HubFile, HubSnapshot } from './hub.ts';
-import { hubJobsFor, words } from './hub.ts';
+import { bearerOf, checkKey, checks } from './route-auth.ts';
+import type { Project, Job, RoomState } from './types.ts';
+import type { HubJob, HubFile } from './hub.ts';
+import { hubJobsFor, readHub, words } from './hub.ts';
 import { cutOfFile, stem, pctOf } from './saw.ts';
 import type { HubCut } from './saw.ts';
 import { fileKey } from './built.ts';
 import type { Tapped } from './built.ts';
 import { jobUnits, isRealTask, stageName, columnsOf, isJobVisible, isProjectArchived } from './mcp/schedule.ts';
 import type { McpUser } from './mcp/schedule.ts';
-import { roomGateway } from './mcp/handler.ts';
-import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
+import { resolveUser } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
+import type { KvStorage } from './room-storage.ts';
 
 // Karl, 2026-12-11: "Show the percentage done to everyone" (it was admins only while he looked).
 export const PROGRESS_MIN_TIER = 'viewer';
@@ -256,50 +257,47 @@ export function cutStarts(projects: Record<string, Project>, hub: HubJob[], toda
   return out;
 }
 
-export async function handleHubProgress(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
+// Inside the room's Durable Object (room-do.ts /internal/progress), where the jobs and the
+// folder records are: only the finished numbers leave it. `state` is what `me` may see.
+export async function progressRequest(storage: KvStorage, state: RoomState, me: McpUser, names: boolean, today: string): Promise<ProgressOut | { list: unknown[] }> {
+  const out: ProgressOut = { jobs: {}, phases: {}, tasks: {} };
+  const hub = await readHub(storage, { plans: false });
+  Object.values(state.projects || {}).forEach((p) => {
+    if (!p || isProjectArchived(p)) return;
+    progressOf(p, hub.jobs, today, out, (job) => isJobVisible(job, p, me));
+  });
+  if (!names) return out;
+  const list: unknown[] = [];
+  Object.values(state.projects || {}).forEach((p) => Object.values((p && p.jobs) || {}).forEach((job) => {
+    const j = out.jobs[String(job.id)];
+    if (!j) return;
+    const units = jobUnits(job).map((u) => ({ phase: [u.phase, u.subPhase].filter(Boolean).join(' / '), all: out.phases[job.id + '|' + (u.phaseId || '') + (u.subPhaseId ? '|' + u.subPhaseId : '')] || null,
+      bars: u.tasks.filter((t) => isRealTask(t) && out.tasks[t.id] !== undefined).map((t) => stageName(t, columnsOf(p)) + ' ' + t.start + '..' + t.finish + ' = ' + out.tasks[t.id] + '%') })).filter((u) => u.all || u.bars.length);
+    list.push({ job: job.name, ...j, units });
+  }));
+  return { list };
+}
+
+export const handleHubProgress = checks('user+hub', async (request: Request, env: Env, cors: Record<string, string>): Promise<Response> => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
   const out: ProgressOut = { jobs: {}, phases: {}, tasks: {} };
   // The office PC (Bearer HUB_SYNC_TOKEN, as for /hub/sync) may read it too: for checking the
   // numbers and for the morning update. `names: true` adds each job's name to its entry.
-  const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   let me: McpUser;
   let names = false;
-  if (bearer) {
-    if (!secret || secret.length < 32 || !timingSafeEqualStr(bearer, secret)) return json({ error: 'unauthorized' }, 401);
+  if (bearerOf(request)) {
+    if (checkKey(request, env, 'hub') !== 'ok') return json({ error: 'unauthorized' }, 401);
     me = { username: 'office-pc', displayName: 'Office PC', role: 'admin', assignedProjectId: null };
     names = true;
   } else {
     let body: { token?: string };
     try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
-    const caller = await resolveCaller(env, body);
-    const user = caller ? await getUser(env, caller.username) : null;
+    const user = await resolveUser(env, body && body.token);
     if (!user) return json({ error: 'Invalid credentials' }, 401);
     if (!tierAtLeast(user.role, PROGRESS_MIN_TIER)) return json(out, 200);
     me = user as unknown as McpUser;
   }
-  const [state, hubRes] = await Promise.all([
-    roomGateway(env, me, 'TeamSync').read(),
-    getRoomStub(env).fetch('https://internal/internal/hub-read', { method: 'POST' }),
-  ]);
-  if (!hubRes.ok) return json(out, 200);
-  const snap = await hubRes.json() as HubSnapshot;
-  const today = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 10);   // the shop's day (Central)
-  Object.values(state.projects || {}).forEach((p) => {
-    if (!p || isProjectArchived(p)) return;
-    progressOf(p, snap.jobs || [], today, out, (job) => isJobVisible(job, p, me));
-  });
-  if (names) {
-    const list: unknown[] = [];
-    Object.values(state.projects || {}).forEach((p) => Object.values((p && p.jobs) || {}).forEach((job) => {
-      const j = out.jobs[String(job.id)];
-      if (!j) return;
-      const units = jobUnits(job).map((u) => ({ phase: [u.phase, u.subPhase].filter(Boolean).join(' / '), all: out.phases[job.id + '|' + (u.phaseId || '') + (u.subPhaseId ? '|' + u.subPhaseId : '')] || null,
-        bars: u.tasks.filter((t) => isRealTask(t) && out.tasks[t.id] !== undefined).map((t) => stageName(t, columnsOf(p)) + ' ' + t.start + '..' + t.finish + ' = ' + out.tasks[t.id] + '%') })).filter((u) => u.all || u.bars.length);
-      list.push({ job: job.name, ...j, units });
-    }));
-    return json({ list }, 200);
-  }
-  return json(out, 200);
-}
+  const res = await getRoomStub(env).fetch('https://internal/internal/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: { username: me.username, displayName: me.displayName, role: me.role, assignedProjectId: me.assignedProjectId || null }, names }) });
+  if (!res.ok) return json(out, 200);
+  return json(await res.json(), 200);
+});

@@ -12,7 +12,7 @@
 // from 'hub|', which every folder scan wipes). readHub() (hub.ts) hangs each
 // saw job on the job folder whose design file has the same name, so
 // job_status and the morning update show it with the rest.
-import { timingSafeEqualStr } from './users.ts';
+import { withKey } from './route-auth.ts';
 import { getRoomStub } from './room-stub.ts';
 import type { KvStorage } from './room-storage.ts';
 import type { HubJob } from './hub.ts';
@@ -181,26 +181,16 @@ function cutLinesEach(cuts: HubCut[]): string[] {
 
 // ---- GET /hub/saw (office PC, Bearer HUB_SYNC_TOKEN) ----
 // Everything the saws last sent, as sent: for finding saw jobs that matched no job folder.
-export async function handleSawList(request: Request, env: Env): Promise<Response> {
+export const handleSawList = withKey('hub', 'hub sync is not set up', async (request: Request, env: Env) => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-  const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!secret || secret.length < 32) return json({ error: 'hub sync is not set up' }, 503);
-  if (!given || !timingSafeEqualStr(given, secret)) return json({ error: 'unauthorized' }, 401);
   const res = await getRoomStub(env).fetch('https://internal/internal/saw-list');
   if (!res.ok) return json({ error: 'not read' }, 500);
   return json(await res.json(), 200);
-}
+});
 
 // ---- POST /hub/saw ----
-export async function handleSawSync(request: Request, env: Env): Promise<Response> {
+export const handleSawSync = withKey('saw', 'saw sync is not set up', async (request: Request, env: Env) => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-  const secret = env.SAW_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!secret || secret.length < 32) return json({ error: 'saw sync is not set up' }, 503);
-  if (!given || !timingSafeEqualStr(given, secret)) return json({ error: 'unauthorized' }, 401);
   const text = await request.text();
   if (text.length > MAX_BODY) return json({ error: 'too large' }, 413);
   let body: unknown;
@@ -210,4 +200,4 @@ export async function handleSawSync(request: Request, env: Env): Promise<Respons
   const res = await getRoomStub(env).fetch('https://internal/internal/saw-put', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(clean) });
   if (!res.ok) return json({ error: 'not saved' }, 500);
   return json({ ok: true, jobs: clean.jobs.length }, 200);
-}
+});

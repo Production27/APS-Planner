@@ -1,3 +1,4 @@
+import { answerAccount } from './test-fakes.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -61,7 +62,7 @@ async function makeEnv({ configured = true } = {}) {
   const env = {
     USERS_KV: kv, ROOM_TOKEN_SECRET: 'test-secret',
     GOOGLE_CLIENT_ID: configured ? CLIENT_ID : undefined, GOOGLE_CLIENT_SECRET: configured ? 'shh' : undefined,
-    APS_ROOM: { idFromName: (n) => ({ n }), get: () => ({ fetch: async (url, init) => { if (String(url).includes('/internal/audit')) audit.push(...JSON.parse(init.body).entries); return new Response('{}'); } }) },
+    APS_ROOM: { idFromName: (n) => ({ n }), get: () => ({ fetch: async (url, init) => { const acct = await answerAccount(env, url, init); if (acct) return acct; if (String(url).includes('/internal/audit')) audit.push(...JSON.parse(init.body).entries); return new Response('{}'); } }) },
   };
   for (const [username, role, email] of [['boss', 'admin', 'boss@aps-cut.com'], ['bob', 'editor', 'bob@aps-cut.com'], ['eve', 'editor', null], ['ola', 'editor', 'ola@outlook.com']]) {
     const salt = genSaltHex();
@@ -253,9 +254,9 @@ test('admins set each account\'s email in Manage Users; one email can\'t be on t
   await handleUsersUpdate(jreq({ token: boss, targetUsername: 'bob', newRole: 'viewer' }), env, {});
   assert.equal(JSON.parse(env.USERS_KV._store.get('user:bob')).email, 'robert@aps-cut.com');
 
-  assert.equal((await handleUsersAdd(jreq({ token: boss, newUsername: 'newbie', newPassword: 'secret1', newEmail: 'newbie@aps-cut.com' }), env, {})).status, 200);
+  assert.equal((await handleUsersAdd(jreq({ token: boss, newUsername: 'newbie', newPassword: 'secret1-12', newEmail: 'newbie@aps-cut.com' }), env, {})).status, 200);
   assert.equal(env.USERS_KV._store.get('email:newbie@aps-cut.com'), 'newbie');
-  assert.equal((await handleUsersAdd(jreq({ token: boss, newUsername: 'other', newPassword: 'secret1', newEmail: 'newbie@aps-cut.com' }), env, {})).status, 400);
+  assert.equal((await handleUsersAdd(jreq({ token: boss, newUsername: 'other', newPassword: 'secret1-12', newEmail: 'newbie@aps-cut.com' }), env, {})).status, 400);
   assert.equal(env.USERS_KV._store.get('user:other'), undefined, 'not created when the email is taken');
 
   await handleUsersRemove(jreq({ token: boss, targetUsername: 'newbie' }), env, {});
@@ -333,7 +334,7 @@ test('nobody can squat on an address: a confirmed claim takes it over from an un
   // Eve squats on a new person's address; the admin gives it to them anyway.
   await handleAccountEmail(jreq({ token: eve, password: 'pw-eve', email: 'newbie@aps-cut.com' }), env, {});
   const boss = await tokenOf(env, 'boss');
-  assert.equal((await handleUsersAdd(jreq({ token: boss, newUsername: 'newbie', newPassword: 'secret1', newEmail: 'newbie@aps-cut.com' }), env, {})).status, 200);
+  assert.equal((await handleUsersAdd(jreq({ token: boss, newUsername: 'newbie', newPassword: 'secret1-12', newEmail: 'newbie@aps-cut.com' }), env, {})).status, 200);
   assert.equal(JSON.parse(env.USERS_KV._store.get('user:eve')).email, undefined, 'removed from the squatter');
   assert.equal(env.USERS_KV._store.get('email:newbie@aps-cut.com'), 'newbie');
   // Google-confirming also wins over an unconfirmed claim.

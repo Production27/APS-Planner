@@ -12,8 +12,9 @@
 //   - off:      the alert kinds they turned off
 // Stored under its own key, notify:<username>, not on the user record (that
 // record is read on every request and shouldn't grow).
+import { signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
-import { resolveCaller, getUser } from './users.ts';
 
 const KEY_PREFIX = 'notify:';
 export const NOTIFY_KINDS = ['assigned', 'due', 'overdue', 'mention', 'comment'];
@@ -72,12 +73,7 @@ export function mergeNotifyState(state: NotifyState, patch: NotifyPatch, now: nu
   return { since: state.since, seen: prune(seen, now, null, MAX_SEEN), read: prune(read, now, KEEP_MS, MAX_READ), readUpTo, off };
 }
 
-export async function handleNotificationState(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; patch?: NotifyPatch };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  const user = caller ? await getUser(env, caller.username) : null;
-  if (!user) return jsonResponse({ error: 'Invalid credentials' }, 401, corsHeaders);
+export const handleNotificationState = signedIn('user', async ({ env, cors: corsHeaders, body, user }: Call<{ token?: string; patch?: NotifyPatch }>) => {
   const key = KEY_PREFIX + user.username;
   const now = Date.now();
   let state: NotifyState | null = null;
@@ -92,4 +88,4 @@ export async function handleNotificationState(request: Request, env: Env, corsHe
     await env.USERS_KV.put(key, JSON.stringify(state));
   }
   return jsonResponse({ state }, 200, corsHeaders);
-}
+});

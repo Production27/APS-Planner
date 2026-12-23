@@ -8,9 +8,12 @@
 //   POST /security/policy     {token, requireMfa?}          admin: read, or set, the company policy
 // The {ticket} forms are for someone the company requires to set up
 // two-step before they can finish signing in (auth.ts).
+import { checks, signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
-import { resolveCaller, getUser, putUser, verifyCredentials, normalizeUsername, bumpAuthFailure } from './users.ts';
-import { requireAdmin } from './users-admin.ts';
+import { resolveUser, verifyCredentials, normalizeUsername, bumpAuthFailure } from './users.ts';
+import { accountProblem } from './users-admin.ts';
+import { changeAccount, currentUser } from './accounts.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import { resolveTicket, issueSession, checkSecondFactor } from './auth.ts';
 import {
@@ -28,16 +31,14 @@ async function readBody(request: Request): Promise<Body | null> {
   try { return await request.json(); } catch (e) { return null; }
 }
 
-// The account acting: a signed-in session, or (allowTicket) a sign-in
+// The account acting in setup: a signed-in session, or a sign-in
 // that's waiting on two-step setup.
-async function resolveAccount(env: Env, body: Body, allowTicket: boolean): Promise<{ user: UserRecord; viaTicket: boolean } | null> {
-  if (allowTicket && body.ticket) {
+async function resolveAccount(env: Env, body: Body): Promise<{ user: UserRecord; viaTicket: boolean } | null> {
+  if (body.ticket) {
     const user = await resolveTicket(env, body.ticket, 'mfa-setup');
     return user ? { user, viaTicket: true } : null;
   }
-  const caller = await resolveCaller(env, body);
-  if (!caller) return null;
-  const user = await getUser(env, caller.username);
+  const user = await resolveUser(env, body.token, (u) => currentUser(env, u));
   return user ? { user, viaTicket: false } : null;
 }
 
@@ -45,20 +46,16 @@ async function hashAll(codes: string[]): Promise<string[]> {
   return Promise.all(codes.map(hashRecoveryCode));
 }
 
-export async function handleMfaStatus(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  const body = await readBody(request);
-  if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
-  const acct = await resolveAccount(env, body, false);
-  if (!acct) return jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders);
+export const handleMfaStatus = signedIn('user', async ({ env, cors: corsHeaders, user }: Call<Body>) => {
   const policy = await getSecurityPolicy(env);
-  const mfa = acct.user.mfa;
+  const mfa = user.mfa;
   return jsonResponse({ enabled: !!mfa, enabledAt: mfa ? mfa.enabledAt : null, recoveryCodesLeft: mfa ? mfa.recovery.length : 0, required: policy.requireMfa }, 200, corsHeaders);
-}
+}, { fresh: true });
 
-export async function handleMfaSetup(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
+export const handleMfaSetup = checks('user', async (request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> => {
   const body = await readBody(request);
   if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
-  const acct = await resolveAccount(env, body, true);
+  const acct = await resolveAccount(env, body);
   if (!acct) return jsonResponse({ error: "Invalid credentials", restart: !!body.ticket }, 401, corsHeaders);
   const user = acct.user;
   // From a live session, the password is asked again, so someone at an
@@ -69,15 +66,16 @@ export async function handleMfaSetup(request: Request, env: Env, corsHeaders: Re
   }
   if (user.mfa) return jsonResponse({ error: "Two-step verification is already on" }, 409, corsHeaders);
   const secret = generateTotpSecret();
-  user.mfaPending = { secret: await encryptSecret(env, secret), createdAt: Date.now() };
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { passwordHash: user.passwordHash, mfaSecret: null },
+    set: { mfaPending: { secret: await encryptSecret(env, secret), createdAt: Date.now() } } });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
   return jsonResponse({ secret, uri: otpauthUri(secret, user.username) }, 200, corsHeaders);
-}
+});
 
-export async function handleMfaEnable(request: Request, env: Env, corsHeaders: Record<string, string>, ctx: ExecutionContext | undefined): Promise<Response> {
+export const handleMfaEnable = checks('user', async (request: Request, env: Env, corsHeaders: Record<string, string>, ctx: ExecutionContext | undefined): Promise<Response> => {
   const body = await readBody(request);
   if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
-  const acct = await resolveAccount(env, body, true);
+  const acct = await resolveAccount(env, body);
   if (!acct) return jsonResponse({ error: "Invalid credentials", restart: !!body.ticket }, 401, corsHeaders);
   const user = acct.user;
   if (user.mfa) return jsonResponse({ error: "Two-step verification is already on" }, 409, corsHeaders);
@@ -92,22 +90,17 @@ export async function handleMfaEnable(request: Request, env: Env, corsHeaders: R
     return jsonResponse({ error: "That code didn't match — make sure you scanned the new code and try the current one." }, 400, corsHeaders);
   }
   const recoveryCodes = generateRecoveryCodes();
-  user.mfa = { secret: pending.secret, enabledAt: Date.now(), lastStep: step, recovery: await hashAll(recoveryCodes) };
-  delete user.mfaPending;
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { passwordHash: user.passwordHash, mfaSecret: null, pendingSecret: pending.secret },
+    set: { mfa: { secret: pending.secret, enabledAt: Date.now(), lastStep: step, recovery: await hashAll(recoveryCodes) } }, unset: ['mfaPending'] });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
   await recordAudit(env, { user: user.username, role: user.role, action: 'Turned on two-step verification', ip: clientIp(request) });
   if (acct.viaTicket) {
-    return issueSession(env, request, ctx, user, 'password + new two-step setup', corsHeaders, { recoveryCodes });
+    return issueSession(env, request, ctx, saved.user!, 'password + new two-step setup', corsHeaders, { recoveryCodes });
   }
   return jsonResponse({ recoveryCodes }, 200, corsHeaders);
-}
+});
 
-export async function handleMfaDisable(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  const body = await readBody(request);
-  if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
-  const acct = await resolveAccount(env, body, false);
-  if (!acct) return jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders);
-  const user = acct.user;
+export const handleMfaDisable = signedIn('user', async ({ request, env, cors: corsHeaders, body, user }: Call<Body>) => {
   if (!user.mfa) return jsonResponse({ success: true }, 200, corsHeaders);
   if ((await getSecurityPolicy(env)).requireMfa) {
     return jsonResponse({ error: "Your company requires two-step verification, so it can't be turned off." }, 403, corsHeaders);
@@ -120,54 +113,39 @@ export async function handleMfaDisable(request: Request, env: Env, corsHeaders: 
     await bumpAuthFailure(env, "authfail:" + normalizeUsername(user.username));
     return jsonResponse({ error: "That code didn't work" }, 403, corsHeaders);
   }
-  delete user.mfa;
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { passwordHash: user.passwordHash, mfaSecret: user.mfa.secret }, unset: ['mfa'] });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
   await recordAudit(env, { user: user.username, role: user.role, action: 'Turned off two-step verification', ip: clientIp(request) });
   return jsonResponse({ success: true }, 200, corsHeaders);
-}
+}, { fresh: true });
 
-export async function handleMfaRecoveryCodes(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  const body = await readBody(request);
-  if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
-  const acct = await resolveAccount(env, body, false);
-  if (!acct) return jsonResponse({ error: "Invalid credentials" }, 401, corsHeaders);
-  const user = acct.user;
+export const handleMfaRecoveryCodes = signedIn('user', async ({ request, env, cors: corsHeaders, body, user }: Call<Body>) => {
   if (!user.mfa) return jsonResponse({ error: "Two-step verification isn't on" }, 400, corsHeaders);
   if (!(await checkSecondFactor(env, user, body.code))) {
     await bumpAuthFailure(env, "authfail:" + normalizeUsername(user.username));
     return jsonResponse({ error: "That code didn't work" }, 403, corsHeaders);
   }
   const recoveryCodes = generateRecoveryCodes();
-  user.mfa.recovery = await hashAll(recoveryCodes);
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { passwordHash: user.passwordHash, mfaSecret: user.mfa.secret }, recovery: await hashAll(recoveryCodes) });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
   await recordAudit(env, { user: user.username, role: user.role, action: 'Made new two-step recovery codes', ip: clientIp(request) });
   return jsonResponse({ recoveryCodes }, 200, corsHeaders);
-}
+}, { fresh: true });
 
-export async function handleUsersResetMfa(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  const body = await readBody(request);
-  if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
-  const target = await getUser(env, normalizeUsername(body.targetUsername));
-  if (!target) return jsonResponse({ error: "User not found" }, 404, corsHeaders);
-  delete target.mfa;
-  delete target.mfaPending;
-  await putUser(env, target);
-  await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Reset two-step verification', item: target.username, ip: clientIp(request) });
+export const handleUsersResetMfa = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<Body>) => {
+  const saved = await changeAccount(env, { op: 'change', username: normalizeUsername(body.targetUsername), actor: user.username, unset: ['mfa', 'mfaPending'] });
+  if (!saved.ok) return accountProblem(saved, corsHeaders);
+  const target = saved.user!;
+  await recordAudit(env, { user: user.username, role: 'admin', action: 'Reset two-step verification', item: target.username, ip: clientIp(request) });
   return jsonResponse({ success: true }, 200, corsHeaders);
-}
+});
 
-export async function handleSecurityPolicy(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  const body = await readBody(request);
-  if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleSecurityPolicy = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<Body>) => {
   let policy = await getSecurityPolicy(env);
   if (typeof body.requireMfa === "boolean" && body.requireMfa !== policy.requireMfa) {
-    policy = Object.assign({}, policy, { requireMfa: body.requireMfa, updatedBy: admin.user!.username, updatedAt: Date.now() });
+    policy = Object.assign({}, policy, { requireMfa: body.requireMfa, updatedBy: user.username, updatedAt: Date.now() });
     await putSecurityPolicy(env, policy);
-    await recordAudit(env, { user: admin.user!.username, role: 'admin', action: body.requireMfa ? 'Required two-step verification for everyone' : 'Stopped requiring two-step verification', ip: clientIp(request) });
+    await recordAudit(env, { user: user.username, role: 'admin', action: body.requireMfa ? 'Required two-step verification for everyone' : 'Stopped requiring two-step verification', ip: clientIp(request) });
   }
   return jsonResponse({ policy }, 200, corsHeaders);
-}
+});

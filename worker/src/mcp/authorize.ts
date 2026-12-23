@@ -15,6 +15,7 @@
 // names this rid), so the consent form can't be posted by another site
 // and a ticket can't be used as a session. The same lockout counters,
 // audit entries and two-step rules as the app's sign-in apply.
+import { checks } from '../route-auth.ts';
 import { signRoomToken, base64UrlEncode } from '../room-token.ts';
 import { passwordStep, mfaStep, recordSignIn, resolveTicket, MFA_TICKET_TTL_MS } from '../auth.ts';
 import { googleActive, redeemSsoCode } from '../sso.ts';
@@ -188,7 +189,7 @@ async function toConsent(env: Env, rid: string, stored: StoredAuthRequest, user:
   return consentPage(env, rid, ticket, stored, user);
 }
 
-export async function handleAuthorize(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> {
+export const handleAuthorize = checks('public', async (request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> => {
   const helpers = oauthHelpers(env);
   if (!helpers) return errorPage(env, 'The Claude connector isn\'t set up on this TeamSync server yet.', 503);
   const url = new URL(request.url);
@@ -285,4 +286,4 @@ export async function handleAuthorize(request: Request, env: Env, ctx: Execution
   }
 
   return errorPage(env, 'That form didn\'t arrive properly. Start again from Claude.');
-}
+});

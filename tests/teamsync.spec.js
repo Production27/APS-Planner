@@ -2378,6 +2378,24 @@ test('maintenance mode: a non-admin sees the full-screen overlay when it is acti
   await expect(page.locator('#maintenanceOverlayMessage')).toHaveText('Testing a maintenance window.');
 });
 
+test('maintenance mode: told over the room connection, without waiting for the next check, and an older answer does not undo it', async ({ page }) => {
+  await seedSession(page, { role: 'viewer' });
+  let room;
+  await page.routeWebSocket(/\/room\?/, (ws) => { room = ws; ws.send(JSON.stringify({ type: 'snapshot', projects: {} })); });
+  await page.route(WORKER_ORIGIN + '/maintenance-status*', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false, message: '' }) });
+  });
+  await page.goto(APP_URL);
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  room.send('pong'); // the answer to a background tab's ping is ignored
+  room.send(JSON.stringify({ type: 'maintenance', status: { active: true, message: 'Back at 5' } }));
+  await expect(page.locator('#maintenanceOverlayMessage')).toHaveText('Back at 5');
+  await page.evaluate(() => checkMaintenanceStatus());
+  await expect(page.locator('#maintenanceOverlay')).toHaveClass(/show/);
+  room.send(JSON.stringify({ type: 'maintenance', status: { active: false, message: '' } }));
+  await expect(page.locator('#maintenanceOverlay')).not.toHaveClass(/show/);
+});
+
 test('maintenance mode: an admin does not see the overlay even while it is active', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);

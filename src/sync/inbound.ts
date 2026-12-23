@@ -31,6 +31,7 @@ import { renderJobListWhenVisible } from '../views/job-list';
 import { renderJobChatIfShown } from '../views/job-chat';
 import { refreshVisibleStage } from '../app/stage-today';
 import { refreshNotifications } from '../app/notifications';
+import { maintenancePushed } from '../app/maintenance';
 
 // Ambient globals this file shares verbatim with other src/ files
 // (roomEverConnected, activeProjectId, projects, latestPresenceUsers,
@@ -73,6 +74,7 @@ function handleRoomMessage(msg: any): void {
     refreshNotifications();
     return;
   }
+  if (msg.type === 'maintenance') { maintenancePushed(msg.status); return; }
   if (msg.type === 'presence') {
     latestPresenceUsers = msg.users || [];
     renderPresenceAvatars();

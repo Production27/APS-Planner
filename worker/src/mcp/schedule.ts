@@ -10,6 +10,7 @@
 //   - linked-reference jobs (read-only copies from another project) are
 //     never shown or edited here.
 import { tierAtLeast } from '../tiers.ts';
+import { centralDay } from '../central-day.ts';
 import { isJobVisibleTo } from '../calendar-feed.ts';
 import type { RoomState, Project, Job, BoardCard, UserRecord } from '../types.ts';
 
@@ -46,9 +47,6 @@ export function fmtDay(day: string): string {
 export function fmtRange(start: string, finish: string): string {
   if (!start && !finish) return 'no dates';
   return fmtDay(start) + '–' + fmtDay(finish);
-}
-export function todayUtc(now: number): string {
-  return new Date(now).toISOString().slice(0, 10);
 }
 
 // ---- Projects ----
@@ -341,7 +339,7 @@ export function buildNewJob(project: Project, opts: { name: string; color: strin
   // syncCardColumns() moves it if its dates say so; each landing runs that
   // column's automation once.
   runColumnEntryActions(card, columns);
-  const derived = deriveColumnForTasks(tasks, columns, todayUtc(now), card.column);
+  const derived = deriveColumnForTasks(tasks, columns, centralDay(now), card.column);
   if (derived && derived !== card.column) { card.column = derived; runColumnEntryActions(card, columns); }
   return { job, card: card as BoardCard };
 }

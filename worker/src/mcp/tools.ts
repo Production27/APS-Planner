@@ -23,8 +23,8 @@ import type { McpUser, ScheduleRow, StageDates, JobUnit } from './schedule.ts';
 import { isSafeIdString } from '../room-state.ts';
 import { hubJobsFor, jobStatusText, bunkPlanText } from '../hub.ts';
 import type { HubSnapshot } from '../hub.ts';
-import { todayUtc } from './schedule.ts';
-import { reportFactsText, reportText, cleanReport, shopDay } from '../report.ts';
+import { centralDay } from '../central-day.ts';
+import { reportFactsText, reportText, cleanReport } from '../report.ts';
 import type { DailyReport, ReportRead } from '../report.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -423,7 +423,7 @@ export const TOOLS: ToolDef[] = [
       const job = getJob(project, ctx.user, jobId);
       const snap = await readHubFor(ctx, 'job_status');
       const matches = hubJobsFor(job, project, snap.jobs || []);
-      const today = todayUtc(ctx.now());
+      const today = centralDay(ctx.now());
       return {
         text: jobStatusText(job, project, matches, snap.meta, today),
         structured: { projectId, jobId, name: String(job.name || ''), today, scannedAt: snap.meta ? snap.meta.scannedAt : null, folders: matches },
@@ -1074,7 +1074,7 @@ export const TOOLS: ToolDef[] = [
       try { last = ctx.reports ? (await ctx.reports.read()).report : null; } catch (e) { console.error('report_facts: last report read failed:', e); }
       const text = reportFactsText(state, ctx.user, snap, ctx.now(), last);
       // Claude is shown the structured result when there is one, so the facts ride in it too.
-      return { text, structured: { today: shopDay(ctx.now()), scannedAt: snap.meta ? snap.meta.scannedAt : null, lastReport: last ? last.date : null, facts: text } };
+      return { text, structured: { today: centralDay(ctx.now()), scannedAt: snap.meta ? snap.meta.scannedAt : null, lastReport: last ? last.date : null, facts: text } };
     },
   },
   {
@@ -1126,7 +1126,7 @@ export const TOOLS: ToolDef[] = [
       const clean = cleanReport(args);
       if ('error' in clean) throw new ToolError('The report was not saved: ' + clean.error);
       const dryRun = bool(args, 'dryRun');
-      const report: DailyReport = { date: shopDay(ctx.now()), headline: clean.headline, sections: clean.sections, writtenAt: ctx.now(), by: ctx.user.displayName + ' (via ' + (ctx.via || 'Claude') + ')' };
+      const report: DailyReport = { date: centralDay(ctx.now()), headline: clean.headline, sections: clean.sections, writtenAt: ctx.now(), by: ctx.user.displayName + ' (via ' + (ctx.via || 'Claude') + ')' };
       const count = report.sections.reduce((n, sct) => n + sct.items.length, 0);
       if (dryRun) return { text: 'Preview only, nothing saved.\n' + reportText(report), structured: { dryRun: true, saved: false, date: report.date, items: count } };
       await refuseDuringMaintenance(ctx);

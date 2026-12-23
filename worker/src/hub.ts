@@ -16,10 +16,11 @@
 //                     Built page (built.ts); read only when that page asks
 // Every sync replaces the whole set. It is a copy of what the drive shows, so
 // losing it costs nothing: the next scan writes it again.
+import { signedIn, withKey } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
+import { listAll } from './r2.ts';
 import type { Project, Job } from './types.ts';
 import type { KvStorage } from './room-storage.ts';
-import { timingSafeEqualStr, resolveCaller, getUser } from './users.ts';
-import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 import { jobUnits, isRealTask, isRealDay, stageName, columnsOf, customerOf, cardsOf, fmtDay, fmtRange, primaryCard } from './mcp/schedule.ts';
 
@@ -231,9 +232,14 @@ export async function writeHub(storage: KvStorage, meta: { scannedAt: string; so
   });
 }
 
-export async function readHub(storage: KvStorage): Promise<HubSnapshot> {
+// The bunk plans are by far the largest part: { plans: false } leaves them
+// where they are, for everything that doesn't look at bunks or trucks.
+export async function readHub(storage: KvStorage, opts: { plans?: boolean } = {}): Promise<HubSnapshot> {
   // the job records and the plans; the panel rows (hub|w|) stay where they are
-  const [metaRow, jobRows, planRows] = await Promise.all([storage.get<HubMeta>(META_KEY), storage.list<unknown>({ prefix: JOB_PREFIX }), storage.list<unknown>({ prefix: PLAN_PREFIX })]);
+  const [metaRow, jobRows, planRows] = await Promise.all([
+    storage.get<HubMeta>(META_KEY), storage.list<unknown>({ prefix: JOB_PREFIX }),
+    opts.plans === false ? new Map<string, unknown>() : storage.list<unknown>({ prefix: PLAN_PREFIX }),
+  ]);
   const rows = new Map<string, unknown>([...jobRows, ...planRows]);
   if (metaRow) rows.set(META_KEY, metaRow);
   let meta: HubMeta | null = null;
@@ -267,13 +273,8 @@ export async function readWalls(storage: KvStorage, hubId: string): Promise<Map<
 }
 
 // ---- POST /hub/sync (the office PC's scanner) ----
-export async function handleHubSync(request: Request, env: Env): Promise<Response> {
+export const handleHubSync = withKey('hub', 'hub sync is not set up', async (request: Request, env: Env) => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-  const secret = env.HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!secret || secret.length < 32) return json({ error: 'hub sync is not set up' }, 503);
-  if (!given || !timingSafeEqualStr(given, secret)) return json({ error: 'unauthorized' }, 401);
   const len = Number(request.headers.get('Content-Length') || 0);
   if (len > HUB_MAX_BODY) return json({ error: 'too large' }, 413);
   const text = await request.text();
@@ -287,7 +288,7 @@ export async function handleHubSync(request: Request, env: Env): Promise<Respons
   });
   if (!res.ok) return json({ error: 'not saved' }, 500);
   return json({ ok: true, jobs: clean.jobs.length }, 200);
-}
+});
 
 // ---- POST /hub/folders (the job window's link button) ----
 // The job folders the office PC last saw that have a Drive link, newest year first, for picking a job's
@@ -298,19 +299,17 @@ export function folderList(jobs: HubJob[]): HubFolder[] {
     name: String(j.folder || '').split('/').pop() || j.name, customer: j.customer, year: j.year, po: j.po, link: j.link as string,
   })).sort((a, b) => (b.year - a.year) || a.customer.localeCompare(b.customer) || a.name.localeCompare(b.name));
 }
-export async function handleHubFolders(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
-  const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
-  const caller = await resolveCaller(env, body);
-  const user = caller ? await getUser(env, caller.username) : null;
-  if (!user) return json({ error: 'Invalid credentials' }, 401);
-  if (!tierAtLeast(user.role, 'editor')) return json({ error: 'Only people who can change jobs can link a folder.' }, 403);
-  const res = await getRoomStub(env).fetch('https://internal/internal/hub-read', { method: 'POST' });
-  if (!res.ok) return json({ error: 'not available' }, 500);
-  const snap = await res.json() as HubSnapshot;
-  return json({ folders: folderList(snap.jobs || []), scannedAt: snap.meta ? snap.meta.scannedAt : '' }, 200);
+// Inside the room's Durable Object (room-do.ts /internal/hub-folders).
+export async function hubFolders(storage: KvStorage): Promise<{ folders: ReturnType<typeof folderList>; scannedAt: string }> {
+  const snap = await readHub(storage, { plans: false });
+  return { folders: folderList(snap.jobs), scannedAt: snap.meta ? snap.meta.scannedAt : '' };
 }
+export const handleHubFolders = signedIn('editor', async ({ env, cors }: Call<{ token?: string }>) => {
+  const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
+  const res = await getRoomStub(env).fetch('https://internal/internal/hub-folders', { method: 'POST' });
+  if (!res.ok) return json({ error: 'not available' }, 500);
+  return json(await res.json(), 200);
+}, { denied: 'Only people who can change jobs can link a folder.' });
 
 // ---- Which job folders belong to a TeamSync job ----
 const STOP = new Set(['the', 'apartments', 'apartment', 'apts', 'and', 'phase', 'building', 'bldg']);
@@ -562,24 +561,29 @@ export function bunkPlanText(name: string, saves: HubBunkSave[], ask: BunkAsk): 
 export const WEB_PLAN_PREFIX = 'bunk-organizer/saved_jobs/_hub/';
 const SIDE = new Set(['garage', 'garages', 'shed', 'sheds', 'carport', 'carports']);
 
-export async function readWebPlans(bucket: R2Bucket | undefined): Promise<HubBunkSave[]> {
+// How many files are fetched at once.
+const PLAN_READS = 25;
+
+// Every plan there is. `keep` cuts each one down (or drops it, with null) as it
+// is read, so a caller that needs little of them never holds them all.
+export async function readWebPlans(bucket: R2Bucket | undefined, keep: (plan: HubBunkSave) => HubBunkSave | null = (p) => p): Promise<HubBunkSave[]> {
   if (!bucket) return [];
+  const keys = (await listAll(bucket, WEB_PLAN_PREFIX)).map((o) => o.key).filter((k) => /\.json$/.test(k));
   const out: HubBunkSave[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await bucket.list({ prefix: WEB_PLAN_PREFIX, cursor });
-    for (const o of page.objects.slice(0, 200)) {
-      if (!/\.json$/.test(o.key)) continue;
-      const obj = await bucket.get(o.key);
-      if (!obj) continue;
-      let raw: AnyObj;
-      try { raw = JSON.parse(await obj.text()); } catch (e) { continue; }
-      const plan = cleanBunkPlan(raw);
-      if (!plan) continue;
-      out.push({ project: s(raw.project), floor: s(raw.floor, 40), bunks: plan.bunks.length, walls: null, savedAt: plan.updatedAt.replace('T', ' '), plan, web: true });
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor && out.length < 200);
+  let unread = 0;
+  for (let i = 0; i < keys.length; i += PLAN_READS) {
+    const batch = await Promise.all(keys.slice(i, i + PLAN_READS).map(async (key) => {
+      try {
+        const obj = await bucket.get(key);
+        if (!obj) return null; // deleted since the listing
+        const raw = JSON.parse(await obj.text()) as AnyObj;
+        const plan = cleanBunkPlan(raw);
+        return plan && keep({ project: s(raw.project), floor: s(raw.floor, 40), bunks: plan.bunks.length, walls: null, savedAt: plan.updatedAt.replace('T', ' '), plan, web: true });
+      } catch (e) { unread++; return null; }
+    }));
+    batch.forEach((p) => { if (p) out.push(p); });
+  }
+  if (unread) console.error('web bunk plans: ' + unread + ' of ' + keys.length + ' could not be read');
   return out;
 }
 

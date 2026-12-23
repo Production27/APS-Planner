@@ -13,14 +13,19 @@
 //        returns the session.
 // A ticket is a short-lived signed token with a `purpose`; it proves the
 // password was right and is refused everywhere a session is expected.
+import { anyone, checks } from './route-auth.ts';
+import type { OpenCall } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { signRoomToken, verifyRoomToken } from './room-token.ts';
 import { recordAudit, clientIp } from './audit.ts';
+import { personAllowed } from './rate-limit.ts';
 import {
-  normalizeUsername, verifyCredentials, getUser, putUser, resolveSignInName,
+  normalizeUsername, verifyCredentials, resolveSignInName,
   AUTH_MAX_FAILURES_PER_USERNAME, AUTH_MAX_FAILURES_PER_IP,
   getAuthFailureCount, bumpAuthFailure
 } from './users.ts';
+import { changeAccount, currentUser } from './accounts.ts';
+import type { AccountOp } from './accounts.ts';
 import { getSecurityPolicy, verifyTotp, decryptSecret, looksLikeRecoveryCode, hashRecoveryCode } from './mfa.ts';
 import type { UserRecord } from './types.ts';
 
@@ -65,31 +70,34 @@ export async function issueSession(env: Env, request: Request, ctx: ExecutionCon
 export async function resolveTicket(env: Env, ticket: unknown, purpose: string): Promise<UserRecord | null> {
   const payload = await verifyRoomToken(env.ROOM_TOKEN_SECRET, typeof ticket === "string" ? ticket : null);
   if (!payload || payload.purpose !== purpose || typeof payload.username !== "string") return null;
-  const user = await getUser(env, payload.username);
+  const user = await currentUser(env, payload.username);
   if (!user) return null;
   if (typeof user.tokensValidAfter === "number" && typeof payload.iat === "number" && payload.iat < user.tokensValidAfter) return null;
   return user;
 }
 
 // Checks a 6-digit authenticator code or an unused recovery code against
-// the account's two-step settings. On success the account record is
-// updated in place (lastStep advanced / recovery code used up) and the
-// caller must save it. Returns how it matched, or null.
+// the account's two-step settings, and uses it up (code step advanced /
+// recovery code removed) so the same one can't be used twice, not even by two
+// requests at the same moment. Returns how it matched, or null.
 export async function checkSecondFactor(env: Env, user: UserRecord, code: unknown): Promise<'code' | 'recovery' | null> {
+  const spend = async (what: { step?: number; recovery?: string }): Promise<boolean> => {
+    const r = await changeAccount(env, Object.assign({ op: 'spendCode', username: user.username, mfaSecret: user.mfa!.secret }, what) as Extract<AccountOp, { op: 'spendCode' }>);
+    if (r.problem === 'unsaved') throw new Error(r.error);
+    if (r.ok) user.mfa = r.user!.mfa;
+    return r.ok;
+  };
   if (!user.mfa || typeof code !== "string") return null;
   if (looksLikeRecoveryCode(code)) {
     const hash = await hashRecoveryCode(code);
-    const idx = user.mfa.recovery.indexOf(hash);
-    if (idx === -1) return null;
-    user.mfa.recovery.splice(idx, 1);
-    return 'recovery';
+    if (user.mfa.recovery.indexOf(hash) === -1) return null;
+    return (await spend({ recovery: hash })) ? 'recovery' : null;
   }
   const secret = await decryptSecret(env, user.mfa.secret);
   if (!secret) return null;
   const step = await verifyTotp(secret, code, Date.now(), user.mfa.lastStep);
   if (step === null) return null;
-  user.mfa.lastStep = step;
-  return 'code';
+  return (await spend({ step })) ? 'code' : null;
 }
 
 // ---- The sign-in rules, shared by the app's /auth + /auth/mfa and the
@@ -111,6 +119,8 @@ export async function passwordStep(env: Env, request: Request, ctx: ExecutionCon
   // get extra tries.
   const signInName = await resolveSignInName(env, typed);
   const keys = failKeys(request, signInName);
+  // Refused without an audit row each, so a flood can't fill the log either.
+  if (!(await personAllowed(env, request, signInName))) return { kind: 'locked' };
   if (await isLockedOut(env, keys)) {
     // Skips verifyCredentials()/the PBKDF2 hash entirely once locked out.
     const blocked = recordAudit(env, Object.assign({ user: signInName, action: 'Sign-in blocked (too many attempts)', ip: clientIp(request) }, details));
@@ -136,6 +146,7 @@ export async function passwordStep(env: Env, request: Request, ctx: ExecutionCon
 export async function mfaStep(env: Env, request: Request, ctx: ExecutionContext | undefined, user: UserRecord, code: unknown, via?: string): Promise<'locked' | 'bad' | 'code' | 'recovery'> {
   const details = via ? { details: via } : {};
   const keys = failKeys(request, user.username);
+  if (!(await personAllowed(env, request, user.username))) return 'locked';
   if (await isLockedOut(env, keys)) {
     const wait = later(ctx, recordAudit(env, Object.assign({ user: user.username, action: 'Sign-in blocked (too many attempts)', ip: clientIp(request) }, details))); if (wait) await wait;
     return 'locked';
@@ -147,11 +158,10 @@ export async function mfaStep(env: Env, request: Request, ctx: ExecutionContext 
     const wait = later(ctx, bump); if (wait) await wait;
     return 'bad';
   }
-  await putUser(env, user);
   return matched;
 }
 
-export async function handleAuth(request: Request, env: Env, corsHeaders: Record<string, string>, ctx: ExecutionContext | undefined): Promise<Response> {
+export const handleAuth = checks('public', async (request: Request, env: Env, corsHeaders: Record<string, string>, ctx: ExecutionContext | undefined): Promise<Response> => {
   if (request.method !== "POST") {
     return jsonResponse({ error: "Method not allowed" }, 405, corsHeaders);
   }
@@ -175,12 +185,10 @@ export async function handleAuth(request: Request, env: Env, corsHeaders: Record
     return jsonResponse({ mfaSetupRequired: true, ticket }, 200, corsHeaders);
   }
   return issueSession(env, request, ctx, step.user, 'password', corsHeaders);
-}
+});
 
 // POST /auth/mfa {ticket, code} — the second half of a two-step sign-in.
-export async function handleAuthMfa(request: Request, env: Env, corsHeaders: Record<string, string>, ctx: ExecutionContext | undefined): Promise<Response> {
-  let body: { ticket?: string; code?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
+export const handleAuthMfa = anyone(async ({ request, env, cors: corsHeaders, ctx, body }: OpenCall<{ ticket?: string; code?: string }>) => {
 
   const user = await resolveTicket(env, body.ticket, 'mfa');
   if (!user) return jsonResponse({ error: "Your sign-in timed out — enter your password again.", restart: true }, 401, corsHeaders);
@@ -193,4 +201,4 @@ export async function handleAuthMfa(request: Request, env: Env, corsHeaders: Rec
   return issueSession(env, request, ctx, user,
     matched === 'recovery' ? 'password + recovery code (' + remaining + ' left)' : 'password + authenticator code',
     corsHeaders, matched === 'recovery' ? { recoveryCodesLeft: remaining } : undefined);
-}
+});

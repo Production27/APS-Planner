@@ -4,9 +4,9 @@
 // admin has their own "seen up to" time in KV, so the badge clears on every
 // device once they've opened the menu. An admin's own actions never count
 // against them.
+import { signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
-import { resolveCaller } from './users.ts';
-import { requireAdmin } from './users-admin.ts';
 import { ADMIN_NOTICE_LOG_KEY } from './audit.ts';
 import { CLIENT_ERROR_LOG_KEY } from './errors.ts';
 
@@ -33,12 +33,8 @@ async function readList(env: Env, key: string): Promise<any[]> {
 }
 
 // POST { token } -> { items, unread, seenAt }
-export async function handleAdminNotices(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
-  const me = admin.user!.username;
+export const handleAdminNotices = signedIn('admin', async ({ env, cors: corsHeaders, user }: Call<{ token?: string }>) => {
+  const me = user.username;
 
   const account: NoticeItem[] = (await readList(env, ADMIN_NOTICE_LOG_KEY))
     .filter(function (n) { return n && n.user !== me; })
@@ -50,21 +46,17 @@ export async function handleAdminNotices(request: Request, env: Env, corsHeaders
   const seenAt = Number(await env.USERS_KV.get(SEEN_KEY_PREFIX + me)) || 0;
   const unread = all.filter(function (n) { return n.at > seenAt; }).length;
   return jsonResponse({ items: all.slice(0, ADMIN_NOTICES_RETURNED), unread: unread, seenAt: seenAt }, 200, corsHeaders);
-}
+});
 
 // POST { token, at } — marks everything up to `at` as seen. The client
 // sends the newest time it actually showed, so a notice arriving while the
 // menu was open still counts as new.
-export async function handleAdminNoticesSeen(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; at?: number };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleAdminNoticesSeen = signedIn('admin', async ({ env, cors: corsHeaders, body, user }: Call<{ token?: string; at?: number }>) => {
   const at = Number(body.at);
   if (!Number.isFinite(at) || at <= 0) return jsonResponse({ error: "Invalid time" }, 400, corsHeaders);
-  const key = SEEN_KEY_PREFIX + admin.user!.username;
+  const key = SEEN_KEY_PREFIX + user.username;
   const prev = Number(await env.USERS_KV.get(key)) || 0;
   const next = Math.max(prev, Math.min(at, Date.now()));
   if (next !== prev) await env.USERS_KV.put(key, String(next));
   return jsonResponse({ success: true, seenAt: next }, 200, corsHeaders);
-}
+});
