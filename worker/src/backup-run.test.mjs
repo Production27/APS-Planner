@@ -246,6 +246,41 @@ test('clearing out: past the first page of names, told in the audit log first, d
   assert.equal(list.backups.length, t.keys('backups/').length);
 });
 
+test('a copy that was not in the announced list is announced itself before it goes', async () => {
+  const t = setup();
+  const start = Date.now(), all = [];
+  t.kv.set(RETENTION_KEY, JSON.stringify({ since: 0, listed: [] }));
+  for (let i = 0; i < 60; i++) all.push(named('teamsync', start - i * 6 * HOUR));
+  all.forEach((k) => t.r2.set(k, '{}'));
+  const said = () => [...t.state._store].filter(([k, v]) => k.startsWith('audit|') && v.action.startsWith('Old backups')).flatMap(([, v]) => v.details.split(', ')).map((n) => 'backups/' + n);
+  const realNow = Date.now;
+  try {
+    for (const day of [0, 2, 4, 6]) {
+      const before = new Set(said());
+      Date.now = () => start + day * DAYS;
+      await runBackup(t.env);
+      all.filter((k) => !t.r2.store.has(k)).forEach((k) => assert.ok(before.has(k), 'day ' + day + ': ' + k));
+    }
+  } finally { Date.now = realNow; }
+  assert.ok(all.some((k) => !t.r2.store.has(k)), 'something did go');
+});
+
+test('an accounts restore that stopped at the settings is finished by running it again', async () => {
+  const t = setup();
+  t.kv.set('notify:bob', '{"a":1}');
+  await runBackup(t.env);
+  await t.room.accounts.run({ op: 'remove', username: 'bob' });
+  t.kv.delete('notify:bob');
+  const put = t.env.USERS_KV.put, restore = () => call(t, handleRestoreBackup, { key: 'backups-accounts/latest.json', accounts: ['bob'], confirm: 'RESTORE' });
+  t.env.USERS_KV.put = async (k, v) => { if (k === 'notify:bob') throw new Error('KV'); return put(k, v); };
+  assert.equal((await restore()).status, 500);
+  t.env.USERS_KV.put = put;
+  assert.deepEqual((await (await call(t, handleRestoreBackup, { key: 'backups-accounts/latest.json' })).json()).missing, ['bob'], 'still offered');
+  assert.equal((await restore()).status, 200);
+  assert.equal(t.kv.get('notify:bob'), '{"a":1}');
+  assert.ok((await t.room.accounts.current('bob')).user);
+});
+
 test('copies from before these rules stay until they are 60 days old', async () => {
   const t = setup();
   const start = Date.now(), old = [];

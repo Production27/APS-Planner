@@ -4,6 +4,7 @@
 // External backup FILE shape (v3: jobs/boardCards/calendarEvents as
 // arrays, deletedIds, boardColumns, fieldOptions, header) is kept stable
 // for continuity with existing backups and the client's downloadBackupFile().
+import { waitingAccounts } from './accounts.ts';
 import { signedIn } from './route-auth.ts';
 import type { Call } from './route-auth.ts';
 import { recordAudit, clientIp } from './audit.ts';
@@ -145,31 +146,32 @@ export async function readBackupStatus(env: Env): Promise<BackupStatus> {
 }
 
 // ---- Clearing old copies (backup-retention.ts) ----
-// 'backup-retention' in KV: when these rules first ran, and which folders have
-// had their first clear-out written in the audit log.
+// 'backup-retention' in KV: when these rules first ran, and for each part the
+// files the audit log says will go next. Only those go, on the run after, and
+// only if the rules still say so.
 export const RETENTION_KEY = 'backup-retention';
-interface Retention { since: number; listed: string[] }
+interface Retention { since: number; next?: Partial<Record<BackupPart, string[]>> }
 
 const bucketOf = (env: Env, part: BackupPart) => (part === 'accounts' ? accountsBucket(env) : env.BACKUP_BUCKET);
 
 async function clearOld(env: Env, part: BackupPart, now: number): Promise<void> {
   const bucket = bucketOf(env, part), raw = await env.USERS_KV.get(RETENTION_KEY);
   if (!bucket) return;
-  const saved: Retention = raw ? JSON.parse(raw) : { since: now, listed: [] };
+  const saved: Retention = raw ? JSON.parse(raw) : { since: now };
   if (!raw) await env.USERS_KV.put(RETENTION_KEY, JSON.stringify(saved));
   const drop = expiredBackups((await listAll(bucket, PART_FOLDER[part])).map((o) => o.key), now, saved.since);
-  if (!drop.length) return;
-  if (saved.listed.indexOf(part) === -1) {
-    // The first time, only say what will go. It goes on the next run.
-    const entries = [];
-    for (let i = 0; i < drop.length; i += 50) entries.push({ at: now, user: 'TeamSync', action: 'Old backups to be cleared on the next run', item: PART_FOLDER[part], details: drop.slice(i, i + 50).map((k) => k.slice(PART_FOLDER[part].length)).join(', ') });
+  const told = new Set((saved.next && saved.next[part]) || []);
+  const go = drop.filter((k) => told.has(k)), later = drop.filter((k) => !told.has(k));
+  for (let i = 0; i < go.length; i += 1000) await bucket.delete(go.slice(i, i + 1000));
+  if (!later.length && !told.size) return;
+  const entries = [];
+  for (let i = 0; i < later.length; i += 50) entries.push({ at: now, user: 'TeamSync', action: 'Old backups to be cleared on the next run', item: PART_FOLDER[part], details: later.slice(i, i + 50).map((k) => k.slice(PART_FOLDER[part].length)).join(', ') });
+  if (entries.length) {
     const res = await getRoomStub(env).fetch('https://internal/internal/audit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries }) });
     if (!res.ok) throw new Error('Could not write the list to the audit log: ' + res.status);
-    saved.listed.push(part);
-    await env.USERS_KV.put(RETENTION_KEY, JSON.stringify(saved));
-    return;
   }
-  for (let i = 0; i < drop.length; i += 1000) await bucket.delete(drop.slice(i, i + 1000));
+  saved.next = Object.assign({}, saved.next, { [part]: later });
+  await env.USERS_KV.put(RETENTION_KEY, JSON.stringify(saved));
 }
 
 // Every part, each on its own: one that fails is recorded and told to the
@@ -282,7 +284,9 @@ export const handleListBackups = signedIn('admin', async ({ env, cors: corsHeade
     if (!at && p === part && p === 'projects' && backups.length) at = new Date(backups[0].uploaded).getTime();
     status[p] = { lastGoodAt: at, overdue: at ? Date.now() - at > BACKUP_OVERDUE_MS : p === 'projects', error: saved[p] && saved[p]!.error };
   });
-  return jsonResponse({ backups, part, status }, 200, corsHeaders);
+  // Account changes KV hasn't taken yet: to look at before a rollback (docs/rollback.md).
+  const accountsWaiting = await waitingAccounts(env).catch(() => null);
+  return jsonResponse({ backups, part, status, accountsWaiting }, 200, corsHeaders);
 });
 
 // POST-only, credentials in the JSON body — was GET with

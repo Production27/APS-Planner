@@ -161,7 +161,7 @@
   "401 | application/json | * | {\"error\":\"Invalid credentials\"}": "nobody, forged, hub key, saw key, wrong key, hub key, not set up, saw key, not set up",
   "400 | application/json | * | {\"error\":\"Invalid JSON body\"}": "garbled, hub key, garbled, saw key, garbled",
   "403 | application/json | * | {\"error\":\"Admin access required\"}": "demoted admin, viewer, commenter, editor, projectAdmin",
-  "200 | application/json | * | backups,part,status": "admin"
+  "200 | application/json | * | accountsWaiting,backups,part,status": "admin"
  },
  "GET /list-backups": {
   "404 | text/plain | * | Not found": "admin"
