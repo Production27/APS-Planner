@@ -1996,10 +1996,7 @@ function changeStoredAttachments(target: AttachmentTarget, change: (list: Attach
   saveBoardCards();
   logActivity('updated card "' + card.title + '"');
   if (isPanelActive('board')) renderBoard();
-  if (editingCardId === card.id) {
-    draftAttachments = card.attachments.slice();
-    renderAttachments();
-  }
+  refreshCardAttachmentsIfOpen(card);
   refreshJobAttachmentsIfOpen(card.id);
   return true;
 }
@@ -2108,6 +2105,12 @@ const CARD_ATTACHMENT_PANEL_CONFIG: AttachmentPanelConfig = {
   removeHandlerName: 'removeAttachment',
   getTarget: function () { return editingCardId == null ? null : { projectId: activeProjectId as string, cardId: editingCardId }; },
 };
+// The card window's list, when it is this card that is open.
+function refreshCardAttachmentsIfOpen(card: BoardCard): void {
+  if (editingCardId !== card.id) return;
+  draftAttachments = (card.attachments || []).slice();
+  renderAttachments();
+}
 function renderAttachments(): void { renderAttachmentPanel(CARD_ATTACHMENT_PANEL_CONFIG); }
 function handleAttachmentUpload(e: Event): void { handleAttachmentPanelUpload(e, CARD_ATTACHMENT_PANEL_CONFIG); }
 function removeAttachment(id: number | string): void { removeAttachmentPanelItem(id, CARD_ATTACHMENT_PANEL_CONFIG); }
