@@ -34,11 +34,12 @@ import { addMonths, toIsoDate, formatTimeLabel, timeToMinutes, getDaysDiff } fro
 import { genId } from '../utils/id';
 import { escapeHtml } from '../utils/html';
 import { darkenColor, ganttPastel, ganttPastelHex, softChip } from '../utils/color';
+import { applyTaskDrag } from './task-drag';
 import { findJob, findTask, getPhaseCard } from '../core/models';
 import { openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownLabelText, onPanelResize, isPanelActive } from '../utils/ui';
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
-import { ensureUserRosterLoaded } from '../app/user-roster';
+import { whenUserRosterLoads } from '../app/user-roster';
 import { renderCalBarsInto, type CalBarProps, type CalBarContent, type CalBarSegmentBlock } from './calendar-bar';
 import { renderWeekHourLabelsInto, renderWeekHourColsInto, type HourLabel, type WeekHourColumn, type WeekTimedEvent } from './calendar-hourgrid';
 import { getCalendarViewOptions, filterCalendarJobs, renderCalendarFilterBar } from './calendar-filters';
@@ -104,6 +105,8 @@ interface CalDragState {
   calEventSourceDate: string | null;
   moved: boolean;
   cellWidth: number;
+  startY: number;
+  rowTops: number[];
 }
 
 // Deliberately loose local types rather than reusing Job/Task from
@@ -204,14 +207,21 @@ function getCalendarEventOccurrences(evt: CalendarEvent, rangeStart: Date | null
   } else {
     const until = evt.repeatUntil ? new Date(evt.repeatUntil + 'T00:00:00') : defaultRepeatUntil(anchor);
     let cursor = new Date(anchor);
+    // Older tabs keyed exceptions by repeatedly adding one month to the
+    // previous result. Keep those edits readable after a short month.
+    let legacy = anchor;
     let guard = 0;
     while (cursor <= until && guard < 500) {
       const dateStr = toIsoDate(cursor);
-      theoretical.push({ sourceDate: dateStr, start: dateStr, time: evt.time || '', duration: evt.duration || 1 });
+      const oldKey = toIsoDate(legacy);
+      const sourceDate = evt.repeat === 'monthly' && !evt.exceptions?.[dateStr] && evt.exceptions?.[oldKey] ? oldKey : dateStr;
+      theoretical.push({ sourceDate, start: dateStr, time: evt.time || '', duration: evt.duration || 1 });
       if (evt.repeat === 'daily') cursor.setDate(cursor.getDate() + 1);
       else if (evt.repeat === 'weekly') cursor.setDate(cursor.getDate() + 7);
-      else if (evt.repeat === 'monthly') cursor = addMonths(cursor, 1);
-      else break; // unrecognized repeat value — treat as non-repeating
+      else if (evt.repeat === 'monthly') {
+        legacy = addMonths(legacy, 1);
+        cursor = addMonths(anchor, guard + 1);
+      } else break; // unrecognized repeat value — treat as non-repeating
       guard++;
     }
   }
@@ -382,7 +392,7 @@ function toggleCalendarEventVisibilityFields(preSelected: string[] | null): void
   const selected = preSelected || collectCalendarEventVisibilityMembers();
   if (!cachedUserRoster) {
     list.innerHTML = '<span class="cf-multiselect-loading">Loading team roster…</span>';
-    ensureUserRosterLoaded().then(function () { toggleCalendarEventVisibilityFields(selected); });
+    whenUserRosterLoads('calendarEvent', function () { toggleCalendarEventVisibilityFields(selected); });
     return;
   }
   list.innerHTML = cachedUserRoster.length
@@ -442,7 +452,13 @@ function saveCalendarEventFromModal(): void {
   const repeatUntil = (document.getElementById('ce_repeat_until') as HTMLInputElement).value;
   const color = (document.getElementById('ce_color') as HTMLInputElement).value;
   const visibility = (document.getElementById('ce_visibility') as HTMLSelectElement).value;
-  const visibleMembers = visibility === 'members' ? collectCalendarEventVisibilityMembers() : [];
+  let visibleMembers = visibility === 'members' ? collectCalendarEventVisibilityMembers() : [];
+  // The member list hasn't loaded, so nothing on it was drawn or ticked:
+  // keep who the event was already shared with instead of saving "nobody".
+  if (visibility === 'members' && !cachedUserRoster) {
+    const stored = editingCalendarEventId ? calendarEvents.find((e) => e.id === editingCalendarEventId) : null;
+    visibleMembers = (stored && stored.visibleMembers) || [];
+  }
 
   if (editingCalendarEventId) {
     const evt = calendarEvents.find((e) => e.id === editingCalendarEventId);
@@ -1515,6 +1531,9 @@ function handleCalBarMouseDown(e: MouseEvent): void {
     // Read once here instead of on every mousemove tick (see
     // applyCalBarMouseMove()) — a day cell's width can't change mid-drag,
     // there's nothing to invalidate by caching it up front.
+    startY: e.clientY,
+    rowTops: Array.from(document.querySelectorAll('.cal-day[data-col="0"]'),
+      cell => cell.getBoundingClientRect().top),
     cellWidth: (document.querySelector('.cal-day') as HTMLElement | null)?.offsetWidth || 1,
   };
 
@@ -1567,7 +1586,17 @@ function handleCalBarMouseMove(e: MouseEvent): void {
   requestAnimationFrame(function () {
     calBarMoveRafPending = false;
     if (calDragState && calBarMoveLatestEvent) applyCalBarMouseMove(calBarMoveLatestEvent);
+    calBarMoveLatestEvent = null;
   });
+}
+
+// Month rows can have different heights depending on their event lanes.
+function calendarDragOffset(state: CalDragState, e: MouseEvent) {
+  const columns = Math.round((e.clientX - state.startX) / state.cellWidth);
+  const row = (y: number) => Math.max(0, state.rowTops.filter(top => top <= y).length - 1);
+  const from = row(state.startY);
+  const to = state.dragType === 'move' ? row(e.clientY) : from;
+  return { columns, days: columns + 7 * (to - from), dy: (state.rowTops[to] || 0) - (state.rowTops[from] || 0) };
 }
 
 function applyCalBarMouseMove(e: MouseEvent): void {
@@ -1581,16 +1610,17 @@ function applyCalBarMouseMove(e: MouseEvent): void {
   // real tasks merged into one — there's no single task to reschedule, so
   // it's read-only the same way, and a click-drag just opens the job.
   if (!hasMinTier('editor') || (calDragState.task && calDragState.task.isJobSpan)) return;
-  const { bar, dragType, startX, origLeft, origWidth, duration, startDateObj, finishDateObj, job, task, cellWidth } = calDragState;
+  const { bar, dragType, startX, origLeft, origWidth, duration, startDateObj, finishDateObj, job, cellWidth } = calDragState;
   const deltaX = e.clientX - startX;
-  const deltaDays = Math.round(deltaX / cellWidth);
+  const { columns, days: deltaDays, dy } = calendarDragOffset(calDragState, e);
 
-  if (Math.abs(deltaX) > 3) calDragState.moved = true;
+  if (Math.abs(deltaX) > 3 || dy !== 0) calDragState.moved = true;
 
   const tt = document.getElementById('tooltip')!;
 
   if (dragType === 'move') {
-    bar.style.left = (origLeft + deltaDays * cellWidth) + 'px';
+    bar.style.left = (origLeft + columns * cellWidth) + 'px';
+    bar.style.translate = '0 ' + dy + 'px';
     const newStart = new Date(startDateObj);
     newStart.setDate(newStart.getDate() + deltaDays);
     const newFinish = new Date(newStart);
@@ -1627,10 +1657,16 @@ function applyCalBarMouseMove(e: MouseEvent): void {
 
 function handleCalBarMouseUp(e: MouseEvent): void {
   if (!calDragState) return;
-  const { jobId, taskId, job, bar, dragType, moved, duration, startDateObj, finishDateObj, task, isCalendarEvent, calEventId, calEventSourceDate, phaseId } = calDragState;
+  // A fast drop can beat the last animation frame.
+  if (calBarMoveLatestEvent) applyCalBarMouseMove(e);
+  calBarMoveLatestEvent = null;
+  const { jobId, taskId, job, bar, dragType, moved, duration, startDateObj, finishDateObj, isCalendarEvent, calEventId, calEventSourceDate, phaseId } = calDragState;
   document.removeEventListener('mousemove', handleCalBarMouseMove);
   document.removeEventListener('mouseup', handleCalBarMouseUp);
   bar.classList.remove('cal-dragging', 'cal-resizing');
+  bar.style.translate = '';
+  bar.style.left = calDragState.origLeft + 'px';
+  bar.style.width = calDragState.origWidth + 'px';
   hideTooltip();
 
   const isMobile = window.matchMedia('(max-width: 480px), (max-height: 480px)').matches;
@@ -1661,9 +1697,7 @@ function handleCalBarMouseUp(e: MouseEvent): void {
     return;
   }
 
-  const cellWidth = (document.querySelector('.cal-day') as HTMLElement | null)?.offsetWidth || 1;
-  const deltaX = e.clientX - calDragState.startX;
-  const deltaDays = Math.round(deltaX / cellWidth);
+  const { days: deltaDays } = calendarDragOffset(calDragState, e);
 
   if (isCalendarEvent) {
     if (deltaDays !== 0) {
@@ -1716,44 +1750,20 @@ function handleCalBarMouseUp(e: MouseEvent): void {
       refreshJobFormIfOpen(jobId);
       showToast('Due date updated', 'success');
     }
-  } else if (dragType === 'move' && deltaDays !== 0) {
-    const newStart = new Date(startDateObj);
-    newStart.setDate(newStart.getDate() + deltaDays);
-    const newFinish = new Date(newStart);
-    newFinish.setDate(newFinish.getDate() + duration - 1);
-    task.start = toIsoDate(newStart);
-    task.finish = toIsoDate(newFinish);
+  } else if (deltaDays !== 0) {
+    const task = applyTaskDrag(jobId, taskId, dragType, deltaDays);
+    if (!task) {
+      calDragState = null;
+      renderCalendar();
+      return;
+    }
     saveJobs();
     logActivity('rescheduled job "' + task.name + '"');
     if (isPanelActive('gantt')) renderGantt();
     renderJobList();
     if (isPanelActive('board')) renderBoard();
     refreshJobFormIfOpen(jobId);
-    showToast('Job dates updated', 'success');
-  } else if (dragType === 'right') {
-    const newDuration = Math.max(1, duration + deltaDays);
-    const newFinish = new Date(startDateObj);
-    newFinish.setDate(newFinish.getDate() + newDuration - 1);
-    task.finish = toIsoDate(newFinish);
-    saveJobs();
-    logActivity('rescheduled job "' + task.name + '"');
-    if (isPanelActive('gantt')) renderGantt();
-    renderJobList();
-    if (isPanelActive('board')) renderBoard();
-    refreshJobFormIfOpen(jobId);
-    showToast('Finish date updated', 'success');
-  } else if (dragType === 'left') {
-    const newDuration = Math.max(1, duration - deltaDays);
-    const newStart = new Date(finishDateObj);
-    newStart.setDate(newStart.getDate() - (newDuration - 1));
-    task.start = toIsoDate(newStart);
-    saveJobs();
-    logActivity('rescheduled job "' + task.name + '"');
-    if (isPanelActive('gantt')) renderGantt();
-    renderJobList();
-    if (isPanelActive('board')) renderBoard();
-    refreshJobFormIfOpen(jobId);
-    showToast('Start date updated', 'success');
+    showToast(dragType === 'right' ? 'Finish date updated' : dragType === 'left' ? 'Start date updated' : 'Job dates updated', 'success');
   }
 
   calDragState = null;

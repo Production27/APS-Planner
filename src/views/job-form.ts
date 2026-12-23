@@ -18,19 +18,19 @@
 // src/core/jobs.ts. The linked-job data model (getOtherFixedProjectId/
 // isLinkEnabledLocally/linkJobs/setJobLinkEnabled/unlinkJobById), real in
 // src/app/project.ts, is referenced here as an ambient global instead.
-import type { Job, Phase, Task, BoardCard } from '../core/types';
+import type { Job, Phase, SubPhase, Task, BoardCard } from '../core/types';
 import { offerUndo } from '../app/undo';
 import { findJob, getJobPhases, getPhaseSubUnits, getPhaseCard, getPrimaryPhaseCard } from '../core/models';
 import { escapeHtml } from '../utils/html';
 import { genId } from '../utils/id';
 import { getBusinessDaysDiff, addBusinessDays, toIsoDate } from '../utils/date';
-import { createAutosaveController } from '../utils/autosave';
+import { createAutosaveController, newFieldEdits, noteFieldEdit, applyFieldEdits } from '../utils/autosave';
 import { showToast, isPanelActive } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
 import { queueSharedSync } from '../sync/outbound';
 import { renderGantt } from './gantt';
 import { renderCalendar } from './calendar';
-import { renderBoard, renderFieldDefHtml, renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem } from './board';
+import { renderBoard, renderFieldDefHtml, renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem, type AttachmentTarget } from './board';
 import { renderJobList, archiveJob, restoreJob } from './job-list';
 import { renderJobComments } from './job-comments';
 import { refreshFolderButtons } from './job-folder';
@@ -107,10 +107,8 @@ function buildDateCell(className: string, initialIso: string, label: string): { 
   return { wrap: wrap, input: input, display: display };
 }
 
-// Holds the full per-column task list (including any hidden-from-schedule
-// columns that don't get a row below) so autoSaveJobForm() can carry their
-// data forward untouched instead of trying to read a row that was never
-// rendered.
+// The task list the grid was last drawn from. A new job that isn't saved yet
+// has no other copy of its tasks, so autoSaveJobForm() creates it from this.
 let currentGridTasks: Task[] = [];
 
 export function renderFixedTaskGrid(taskList: Task[]): void {
@@ -186,9 +184,17 @@ export function renderFixedTaskGrid(taskList: Task[]): void {
       if (dur > 0) durationInput.value = String(dur);
     }
 
+    const saveRow = function (): void {
+      jobEdits.tasks[t.id] = {
+        start: startInput.value, finish: finishInput.value, columnId: t.columnId || (col && col.id),
+        phaseId: editingPhaseId, subPhaseId: editingSubPhaseId, cardId: shownPhaseCardId(),
+      };
+      scheduleAutoSaveJobForm();
+    };
+
     startInput.addEventListener('change', function () {
       renderDateDisplayContent(startCell.display, startInput.value);
-      if (!startInput.value) return;
+      if (!startInput.value) { saveRow(); return; }
       // A start date with nothing else set yet defaults to this board's
       // configured duration (see the board's ⋮ settings) — otherwise keep
       // whatever duration/finish relationship already exists.
@@ -197,13 +203,13 @@ export function renderFixedTaskGrid(taskList: Task[]): void {
       }
       if (durationInput.value) applyDurationToFinish();
       else applyFinishToDuration();
-      scheduleAutoSaveJobForm();
+      saveRow();
     });
-    durationInput.addEventListener('change', function () { applyDurationToFinish(); scheduleAutoSaveJobForm(); });
+    durationInput.addEventListener('change', function () { applyDurationToFinish(); saveRow(); });
     finishInput.addEventListener('change', function () {
       renderDateDisplayContent(finishCell.display, finishInput.value);
       applyFinishToDuration();
-      scheduleAutoSaveJobForm();
+      saveRow();
     });
 
     row.appendChild(swatch);
@@ -322,6 +328,11 @@ export function renderJobSubPhaseStrip(job: Job | null, phase: Phase | null): vo
 // Re-renders every phase-scoped part of the open job form for whichever
 // phase is now selected — same fields editJob() seeds on first open.
 export function renderJobFormForPhase(job: Job): void {
+  // Whatever was changed on the phase shown until now is saved first; a date
+  // pair still incomplete after that is dropped along with its warning.
+  flushAutoSaveJobForm();
+  jobEdits = newJobEdits();
+  showTaskRowWarnings([]);
   const phase = getJobPhases(job).find(function (p) { return (p.id || null) === (editingPhaseId || null); }) || getJobPhases(job)[0];
   editingPhaseId = phase.id || null;
   renderJobPhaseStrip(job);
@@ -499,7 +510,7 @@ function restoreDeletedPhase(jobId: string, phaseIdx: number, phaseCopy: Phase, 
   saveJobs();
   saveBoardCards();
   logActivity('restored deleted phase "' + restored.name + '" on job "' + job.name + '"');
-  if (editingJobId === jobId) { editingPhaseId = newPhaseId; editingSubPhaseId = null; renderJobFormForPhase(job); }
+  if (editingJobId === jobId) { flushAutoSaveJobForm(); editingPhaseId = newPhaseId; editingSubPhaseId = null; renderJobFormForPhase(job); }
   renderJobList();
   if (isPanelActive('gantt')) renderGantt();
   if (isPanelActive('calendar')) renderCalendar();
@@ -763,6 +774,9 @@ export function addNewJob(): void {
   // Whatever job was open before (if any) gets its pending autosave
   // committed before we swap the form over to a blank draft.
   flushAutoSaveJobForm();
+  jobEdits = newJobEdits();
+  endDraft();
+  draftTarget = { projectId: activeProjectId as string, cardId: null };
   setJobNameHint(false);
   showTaskRowWarnings([]);
   editingJobId = null;
@@ -801,9 +815,9 @@ export function addNewJob(): void {
 }
 
 export function editJob(jobId: string, phaseId?: string | null, subPhaseId?: string | null): void {
-  // Whatever job was open before (if any, and if different) gets its
-  // pending autosave committed before we swap the form to this one.
-  if (editingJobId !== jobId) flushAutoSaveJobForm();
+  // Whatever was being changed gets saved before we swap the form to this
+  // job (or to another phase of the same one).
+  flushAutoSaveJobForm();
   const found = findJob(jobId);
   if (!found) return;
   // Defense-in-depth to match every list-render's own filter (see
@@ -816,6 +830,7 @@ export function editJob(jobId: string, phaseId?: string | null, subPhaseId?: str
   if (!isJobVisibleToMe(found.job)) return;
   const job = found.job;
 
+  endDraft();
   editingJobId = jobId;
   // phaseId undefined (e.g. the sidebar's plain click) means "whatever was
   // last selected, or the first phase" — only an explicit phaseId (from a
@@ -852,10 +867,7 @@ export function editJob(jobId: string, phaseId?: string | null, subPhaseId?: str
   const newCommentImportantEl = document.getElementById('newJobCommentImportant') as HTMLInputElement | null;
   if (newCommentImportantEl) newCommentImportantEl.checked = false;
   renderJobComments(job);
-  document.querySelectorAll('.color-preset').forEach((p) => {
-    (p as HTMLElement).classList.toggle('selected', (p as HTMLElement).dataset.color === job.color);
-  });
-  updateJobColorSwatch();
+  showJobColor(job.color);
   toggleJobColorPanel(false);
 
   const archiveBtn = document.getElementById('archiveBtn') as HTMLElement;
@@ -900,6 +912,11 @@ export function refreshJobFormIfOpen(jobId: string): void {
     return;
   }
   const job = found.job;
+  // Everything below is drawn from what's stored, with changes made here that
+  // aren't saved yet (jobEdits) on top, so neither side hides the other.
+  const nameEl = document.getElementById('f_job') as HTMLInputElement;
+  if (document.activeElement !== nameEl) nameEl.value = jobEdits.name !== undefined ? jobEdits.name : job.name;
+  showJobColor(jobEdits.color !== undefined ? jobEdits.color : job.color);
   const phase = getJobPhases(job).find(function (p) { return (p.id || null) === (editingPhaseId || null); }) || getJobPhases(job)[0];
   editingPhaseId = phase.id || null;
   renderJobPhaseStrip(job);
@@ -907,14 +924,15 @@ export function refreshJobFormIfOpen(jobId: string): void {
   const subUnit = getPhaseSubUnits(phase).find(function (s) { return (s.id || null) === (editingSubPhaseId || null); }) || getPhaseSubUnits(phase)[0];
   editingSubPhaseId = subUnit.id || null;
   renderJobSubPhaseStrip(job, phase);
-  renderFixedTaskGrid(subUnit.tasks);
+  renderFixedTaskGrid(subUnit.tasks.map(function (t) {
+    const edit = jobEdits.tasks[t.id];
+    return edit ? Object.assign({}, t, { start: edit.start, finish: edit.finish }) : t;
+  }));
   const card = getPhaseCard(job, editingPhaseId);
   if (!card) return;
   const dueEl = document.getElementById('f_due') as HTMLInputElement | null;
-  if (dueEl) dueEl.value = card.due || '';
-  const primaryCard = getPrimaryPhaseCard(job);
-  renderJobCustomFieldsGrid((primaryCard && primaryCard.customFields) || {});
-  renderJobTeamFieldsGrid((primaryCard && primaryCard.customFields) || {});
+  if (dueEl) dueEl.value = jobEdits.due && jobEdits.due.cardId === card.id ? jobEdits.due.value : (card.due || '');
+  redrawJobFormFields();
   jmDraftAttachments = JSON.parse(JSON.stringify(card.attachments || []));
   renderJobAttachments();
 }
@@ -928,6 +946,9 @@ export function refreshJobFormIfOpen(jobId: string): void {
 //  - A brand-new job is never pushed into `jobs` (and never synced to the
 //    team) until it has a non-blank name — so an abandoned "+ Add Job"
 //    with nothing typed leaves no trace.
+//  - Only what was actually changed here is saved (jobEdits), on top of the
+//    job as it is stored at that moment. Opening and closing a job writes
+//    nothing, and editing one field never writes another one back.
 //  - An EXISTING job's name is never overwritten with blank — clearing the
 //    field just shows a hint and keeps the last saved name until it's
 //    fixed, instead of corrupting shared data other people can see.
@@ -941,7 +962,62 @@ export function flushAutoSaveJobForm(): void { jobAutosave.flush(); }
 // Use before destructive transitions (deleting/clearing the job this form
 // is open on) so a pending timer can't fire afterward and resurrect it
 // from stale form values.
-export function cancelPendingJobAutosave(): void { jobAutosave.cancel(); }
+export function cancelPendingJobAutosave(): void { jobAutosave.cancel(); jobEdits = newJobEdits(); }
+
+// What has been changed in this form and not saved yet. Due date and task
+// dates remember where they belong, since a remote change can move the form
+// to another phase while they wait.
+interface TaskEdit {
+  start: string;
+  finish: string;
+  columnId?: string;
+  phaseId: string | null;
+  subPhaseId: string | null;
+  cardId: string | null;
+}
+interface JobEdits {
+  name?: string;
+  color?: string;
+  due?: { value: string; cardId: string | null };
+  fields: ReturnType<typeof newFieldEdits>;
+  tasks: Record<string, TaskEdit>; // by task id
+}
+function newJobEdits(): JobEdits { return { fields: newFieldEdits(), tasks: {} }; }
+let jobEdits: JobEdits = newJobEdits();
+
+// The new job being filled in, as far as attachments are concerned: null once
+// a real job is open. See AttachmentTarget (board.ts).
+let draftTarget: AttachmentTarget | null = null;
+function endDraft(): void {
+  if (draftTarget && draftTarget.cardId === null) draftTarget.gone = true;
+  draftTarget = null;
+}
+
+// The card of the phase on screen; null for a new job.
+function shownPhaseCardId(): string | null {
+  const found = editingJobId ? findJob(editingJobId) : null;
+  const card = found ? getPhaseCard(found.job, editingPhaseId) : undefined;
+  return card ? card.id : null;
+}
+
+function isBadDatePair(e: { start: string; finish: string }): boolean {
+  return !e.start !== !e.finish || (!!e.start && e.start > e.finish);
+}
+
+// The stored task an edit was made on. By id, or by its board in the same
+// phase when the id is gone (task ids are made up again when a phase's list
+// is rebuilt to match the boards).
+function findEditedTask(job: Job, taskId: string, edit: TaskEdit): Task | null {
+  let sameSpot: SubPhase | null = null;
+  for (const phase of getJobPhases(job)) {
+    for (const unit of getPhaseSubUnits(phase)) {
+      const task = unit.tasks.find(function (t) { return t.id === taskId; });
+      if (task) return task;
+      if ((phase.id || null) === (edit.phaseId || null) && (unit.id || null) === (edit.subPhaseId || null)) sameSpot = unit;
+    }
+  }
+  return (sameSpot && edit.columnId && sameSpot.tasks.find(function (t) { return t.columnId === edit.columnId; })) || null;
+}
 
 export function setJobNameHint(show: boolean): void {
   const hint = document.getElementById('f_job_hint');
@@ -961,132 +1037,106 @@ export function autoSaveJobForm(): void {
   // hosts these fields isn't even in the DOM (defensive; shouldn't happen).
   if ((document.getElementById('jobForm') as HTMLElement).style.display === 'none') return;
   if (!BOARD_COLUMNS.length) return;
+  if (!hasMinTier('editor')) { jobEdits = newJobEdits(); return; }
 
-  const name = (document.getElementById('f_job') as HTMLInputElement).value.trim();
-  const color = (document.getElementById('f_color') as HTMLInputElement).value;
   const existing = editingJobId ? findJob(editingJobId) : null;
+  if (editingJobId && !existing) {
+    // Deleted by someone else while it was open here. This used to save the
+    // form as a new job, bringing the deleted one back.
+    refreshJobFormIfOpen(editingJobId);
+    return;
+  }
   let job: Job | null = existing ? existing.job : null;
-  const isNewDraft = !job;
-  // A brand-new draft has no phases yet (opt-in, added afterward via the
-  // phase strip once the job is real) — always editingPhaseId=null then.
-  // IMPORTANT: getJobPhases()/getPhaseSubUnits() always return SOMETHING
-  // (a synthetic single-entry wrapper when there's no real phases/
-  // subPhases array) so every OTHER read-only consumer can stay agnostic
-  // to whether a job is split. That wrapper is a fresh, thrown-away object
-  // each call though — writing to its .tasks only reassigns the wrapper's
-  // own property, never job.tasks/phase.tasks itself. So unlike every
-  // read-only use of these helpers elsewhere, the actual SAVE target here
-  // must only ever be a real array entry — targetPhase/targetSubUnit stay
-  // null (falling through to job.tasks) unless job.phases/phase.subPhases
-  // genuinely exist, never just because the helper always returns *a*
-  // phase-shaped object. (Bug found in review: this used to check
-  // `if (targetPhase)` — always truthy since the helper never returns
-  // null — so an unphased job's date edits silently never reached
-  // job.tasks at all.)
-  const targetPhase = (job && job.phases && job.phases.length)
-    ? getJobPhases(job).find(function (p) { return (p.id || null) === (editingPhaseId || null); })
-    : null;
-  const targetSubUnit = (targetPhase && targetPhase.subPhases && targetPhase.subPhases.length)
-    ? getPhaseSubUnits(targetPhase).find(function (s) { return (s.id || null) === (editingSubPhaseId || null); })
-    : null;
-  const taskSaveTarget = targetSubUnit || targetPhase; // null falls through to job.tasks below
 
-  if (isNewDraft && !name) {
-    // Waiting on a name before this draft becomes a real, shared job.
+  if (!job && !(jobEdits.name || '').trim()) {
+    // Waiting on a name before this draft becomes a real, shared job. What
+    // was filled in so far stays in jobEdits until then.
     setJobNameHint(true);
     return;
   }
   setJobNameHint(false);
 
+  const edits = jobEdits;
+  jobEdits = newJobEdits();
+  let changed = false;
+  let justCreated = false;
+
+  // An unusable date pair isn't saved, but stays waiting here so that filling
+  // in the other half saves both.
   const warnings: string[] = [];
-  const cleanedTasks: Task[] = [];
-  for (let i = 0; i < BOARD_COLUMNS.length; i++) {
-    const col = BOARD_COLUMNS[i];
-    const label = col.label;
-    // Prior known-good value for this slot: the live phase's task if one
-    // exists, otherwise whatever the grid was last rendered with (covers
-    // a still-unmaterialized draft, which has no tasks yet).
-    const priorTask = (taskSaveTarget && taskSaveTarget.tasks && taskSaveTarget.tasks[i]) || currentGridTasks[i] || null;
-
-    if ((col as any).hideFromSchedule) {
-      cleanedTasks.push(priorTask ? Object.assign({}, priorTask, { columnId: col.id, order: i }) : {
-        id: genId(), name: label, columnId: col.id, start: '', finish: '', notes: '', color: col.color || '#3949ab', order: i,
-      });
-      continue;
-    }
-
-    const row = document.querySelector('#taskRows .task-fixed-row[data-index="' + i + '"]') as HTMLElement | null;
-    if (!row) continue; // shouldn't happen while col is visible, but don't block save over it
-
-    const rowStart = ((row.querySelector('.task-fixed-start') as HTMLInputElement).value || '').trim();
-    const rowFinish = ((row.querySelector('.task-fixed-finish') as HTMLInputElement).value || '').trim();
-
-    let useStart = rowStart, useFinish = rowFinish;
-    const badRange = !!(rowStart && rowFinish && new Date(rowStart) > new Date(rowFinish));
-    const halfSet = (rowStart && !rowFinish) || (!rowStart && rowFinish);
-    if (badRange || halfSet) {
-      warnings.push(label);
-      useStart = (priorTask && priorTask.start) || '';
-      useFinish = (priorTask && priorTask.finish) || '';
-    }
-
-    cleanedTasks.push({
-      id: row.dataset.taskId || (priorTask && priorTask.id) || genId(),
-      name: label,
-      columnId: col.id,
-      start: useStart,
-      finish: useFinish,
-      // No per-task notes column in this compact grid anymore — carry
-      // forward whatever was already there (e.g. from before this change,
-      // or the description field) rather than a UI wiping it silently.
-      notes: (priorTask && priorTask.notes) || '',
-      color: row.dataset.color || color,
-      order: i,
-    });
-  }
+  const goodTasks: Record<string, TaskEdit> = {};
+  Object.keys(edits.tasks).forEach(function (taskId) {
+    const edit = edits.tasks[taskId];
+    if (!isBadDatePair(edit)) { goodTasks[taskId] = edit; return; }
+    jobEdits.tasks[taskId] = edit;
+    const col = BOARD_COLUMNS.find(function (c) { return c.id === edit.columnId; });
+    warnings.push(col ? col.label : 'A task');
+  });
   showTaskRowWarnings(warnings);
 
-  let justCreated = false;
+  const name = (edits.name || '').trim();
   if (job) {
-    if (name) job.name = name; // never blank an existing job's name
-    job.color = color;
-    if (taskSaveTarget) {
-      taskSaveTarget.tasks = cleanedTasks;
-    } else {
-      job.tasks = cleanedTasks;
-    }
-    // A date change counts as "the schedule changed" (Section 5) — release
-    // any manual column override so auto-sync resumes right away instead
-    // of waiting out the 24h window.
-    const linkedCard = getPhaseCard(job, editingPhaseId);
-    if (linkedCard) { (linkedCard as any).manualColumn = null; (linkedCard as any).manualColumnUntil = null; }
+    if (name && name !== job.name) { job.name = name; changed = true; } // never blank an existing job's name
+    if (edits.color !== undefined && edits.color !== job.color) { job.color = edits.color; changed = true; }
+
+    if (Object.keys(goodTasks).length) ensureJobTasksMatchColumns(job);
+    Object.keys(goodTasks).forEach(function (taskId) {
+      const edit = goodTasks[taskId];
+      const task = findEditedTask(job!, taskId, edit);
+      if (!task || ((task.start || '') === edit.start && (task.finish || '') === edit.finish)) return;
+      task.start = edit.start;
+      task.finish = edit.finish;
+      changed = true;
+      // A date change counts as "the schedule changed" (Section 5) — release
+      // any manual column override so auto-sync resumes right away instead
+      // of waiting out the 24h window.
+      const card = boardCards.find(function (c) { return c.id === edit.cardId; });
+      if (card && (card.manualColumn || card.manualColumnUntil)) { card.manualColumn = null; card.manualColumnUntil = null; }
+    });
   } else {
-    job = { id: genId(), name: name, color: color, archived: false, comments: [], tasks: cleanedTasks };
+    job = {
+      id: genId(), name: name, color: edits.color || (document.getElementById('f_color') as HTMLInputElement).value,
+      archived: false, comments: [],
+      tasks: currentGridTasks.map(function (t) {
+        const edit = goodTasks[t.id];
+        return edit ? Object.assign({}, t, { start: edit.start, finish: edit.finish }) : t;
+      }),
+    };
     jobs.push(job);
     editingJobId = job.id;
     editingTaskId = job.tasks![0] ? job.tasks![0].id : null;
     ensureJobHasCards(job); // give it a board card immediately, not just on next load
     editingPhaseId = null;
     justCreated = true;
+    changed = true;
   }
 
   // The selected phase's card carries due/attachments — the same fields
-  // the Board's quick-edit popup manages, so whichever place last saved
-  // wins (same last-write-wins model already used everywhere else in this
-  // app). Checklists are no longer edited here at all — see the "My
-  // Checklist" tab — so this never touches card.checklists/
-  // checklistAssignees; whatever's there stays exactly as My Checklist
-  // last left it. Custom fields (PM/Foreman/etc.) are job-wide, not
-  // per-phase, so they always go on the primary (first-phase) card
-  // regardless of which phase tab is selected — see getPrimaryPhaseCard().
-  const cardToUpdate = getPhaseCard(job, editingPhaseId);
-  if (cardToUpdate) {
-    cardToUpdate.due = (document.getElementById('f_due') as HTMLInputElement).value;
-    cardToUpdate.attachments = jmDraftAttachments as any;
+  // the Board's quick-edit popup manages. Attachments save by themselves the
+  // moment one is added or removed (changeStoredAttachments() in board.ts);
+  // only a new job's wait for its card, here. Checklists are no longer edited
+  // here at all — see the "My Checklist" tab. Custom fields (PM/Foreman/etc.)
+  // are job-wide, not per-phase, so they always go on the primary
+  // (first-phase) card regardless of which phase tab is selected — see
+  // getPrimaryPhaseCard().
+  const newCard = justCreated ? getPhaseCard(job, null) : undefined;
+  if (newCard) {
+    newCard.attachments = (jmDraftAttachments || []).slice();
+    if (draftTarget) draftTarget.cardId = newCard.id;
   }
-  const primaryCardToUpdate = getPrimaryPhaseCard(job);
-  if (primaryCardToUpdate) primaryCardToUpdate.customFields = collectJobCustomFieldValues();
+  if (edits.due) {
+    const dueCardId = edits.due.cardId;
+    const card = newCard || boardCards.find(function (c) { return c.id === dueCardId; });
+    if (card && (card.due || '') !== edits.due.value) { card.due = edits.due.value; changed = true; }
+  }
+  const primaryCard = getPrimaryPhaseCard(job);
+  if (primaryCard) {
+    const stored = primaryCard.customFields || {};
+    const fields = applyFieldEdits(stored, edits.fields);
+    if (fields !== stored) { primaryCard.customFields = fields; changed = true; }
+  }
 
+  if (!changed) return;
   saveJobs();
   logActivity((justCreated ? 'added job' : 'updated job') + ' "' + job.name + '"');
   renderJobList();
@@ -1126,21 +1176,26 @@ export function initJobFormAutosaveListeners(): void {
   const nameEl = document.getElementById('f_job') as HTMLInputElement;
   nameEl.addEventListener('input', function () {
     setJobNameHint(!nameEl.value.trim());
+    jobEdits.name = nameEl.value;
     scheduleAutoSaveJobForm();
   });
 
-  document.getElementById('f_color')!.addEventListener('input', scheduleAutoSaveJobForm);
-  document.getElementById('f_due')!.addEventListener('change', scheduleAutoSaveJobForm);
+  const colorEl = document.getElementById('f_color') as HTMLInputElement;
+  colorEl.addEventListener('input', function () { jobEdits.color = colorEl.value; scheduleAutoSaveJobForm(); });
+  const dueEl = document.getElementById('f_due') as HTMLInputElement;
+  dueEl.addEventListener('change', function () {
+    jobEdits.due = { value: dueEl.value, cardId: shownPhaseCardId() };
+    scheduleAutoSaveJobForm();
+  });
 
   // Custom field inputs/selects are rebuilt on every renderJobCustomFieldsGrid()
   // call, so delegate from the static parent instead of binding per-field.
-  const grid = document.getElementById('jmCustomFieldsGrid')!;
-  grid.addEventListener('input', function (e) { if ((e.target as HTMLElement).dataset.field) scheduleAutoSaveJobForm(); });
-  grid.addEventListener('change', function (e) { if ((e.target as HTMLElement).dataset.field) scheduleAutoSaveJobForm(); });
-
-  const teamGrid = document.getElementById('jmTeamFieldsGrid')!;
-  teamGrid.addEventListener('input', function (e) { if ((e.target as HTMLElement).dataset.field) scheduleAutoSaveJobForm(); });
-  teamGrid.addEventListener('change', function (e) { if ((e.target as HTMLElement).dataset.field) scheduleAutoSaveJobForm(); });
+  const onField = function (e: Event) { if (noteFieldEdit(jobEdits.fields, e)) scheduleAutoSaveJobForm(); };
+  ['jmCustomFieldsGrid', 'jmTeamFieldsGrid'].forEach(function (id) {
+    const grid = document.getElementById(id)!;
+    grid.addEventListener('input', onField);
+    grid.addEventListener('change', onField);
+  });
 
   // Leaving any field in the form (tab/click to another field, or away
   // entirely) flushes immediately instead of waiting out the debounce.
@@ -1151,6 +1206,8 @@ export function cancelEdit(): void {
   // Closing the form still commits whatever was last typed — there's no
   // "discard" anymore now that edits save as you go.
   flushAutoSaveJobForm();
+  jobEdits = newJobEdits();
+  endDraft();
   editingJobId = null;
   editingTaskId = null;
   setJobNameHint(false);
@@ -1175,10 +1232,19 @@ export function buildColorPresets(): void {
       container.querySelectorAll('.color-preset').forEach((p) => p.classList.remove('selected'));
       div.classList.add('selected');
       updateJobColorSwatch();
+      jobEdits.color = c;
       scheduleAutoSaveJobForm();
     };
     container.appendChild(div);
   });
+}
+
+function showJobColor(color: string): void {
+  (document.getElementById('f_color') as HTMLInputElement).value = color;
+  document.querySelectorAll('#colorPresets .color-preset').forEach((p) => {
+    p.classList.toggle('selected', (p as HTMLElement).dataset.color === color);
+  });
+  updateJobColorSwatch();
 }
 
 export function updateJobColorSwatch(): void {
@@ -1224,7 +1290,7 @@ export function renderJobCustomFieldsGrid(values: Record<string, unknown>): void
   const grid = document.getElementById('jmCustomFieldsGrid');
   if (!grid) return;
   const defs = CUSTOM_FIELD_DEFS.filter((d) => TEAM_FIELD_KEYS.indexOf(d.key) === -1);
-  grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', function () { renderJobCustomFieldsGrid(collectJobCustomFieldValues()); }, 'jm')).join('');
+  grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', redrawJobFormFields, 'jm')).join('');
   refreshFolderButtons(); // the folder / link buttons next to Duplicate (job-folder.ts)
   applyPermissionGating(); // rebuilt on every job-form open, outside renderAll()'s own sweep
 }
@@ -1236,8 +1302,23 @@ export function renderJobTeamFieldsGrid(values: Record<string, unknown>): void {
   const grid = document.getElementById('jmTeamFieldsGrid');
   if (!grid) return;
   const defs = CUSTOM_FIELD_DEFS.filter((d) => TEAM_FIELD_KEYS.indexOf(d.key) !== -1);
-  grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', function () { renderJobTeamFieldsGrid(collectJobCustomFieldValues()); }, 'jm')).join('');
+  grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', redrawJobTeamFields, 'jm')).join('');
   applyPermissionGating();
+}
+
+// The open job's stored fields (none for a new job), with anything not saved
+// yet on top.
+function currentJobFields(): Record<string, unknown> {
+  const found = editingJobId ? findJob(editingJobId) : null;
+  const card = found ? getPrimaryPhaseCard(found.job) : undefined;
+  return applyFieldEdits((card && card.customFields) || {}, jobEdits.fields);
+}
+function isJobFormOpen(): boolean { return (document.getElementById('jobForm') as HTMLElement).style.display !== 'none'; }
+export function redrawJobTeamFields(): void { if (isJobFormOpen()) renderJobTeamFieldsGrid(currentJobFields()); }
+export function redrawJobFormFields(): void {
+  if (!isJobFormOpen()) return;
+  renderJobCustomFieldsGrid(currentJobFields());
+  redrawJobTeamFields();
 }
 
 export function collectJobCustomFieldValues(): Record<string, unknown> {
@@ -1259,8 +1340,20 @@ const JM_ATTACHMENT_PANEL_CONFIG = {
   draftArraySetter: function (arr: unknown[]) { jmDraftAttachments = arr; },
   containerId: 'jmAttachmentItems',
   removeHandlerName: 'removeJobAttachment',
-  flushFn: flushAutoSaveJobForm,
+  getTarget: function (): AttachmentTarget | null {
+    if (!editingJobId) return draftTarget;
+    const cardId = shownPhaseCardId();
+    return cardId === null ? null : { projectId: activeProjectId as string, cardId: cardId };
+  },
 };
 export function renderJobAttachments(): void { renderAttachmentPanel(JM_ATTACHMENT_PANEL_CONFIG); }
 export function handleJobAttachmentUpload(e: Event): void { handleAttachmentPanelUpload(e, JM_ATTACHMENT_PANEL_CONFIG); }
-export function removeJobAttachment(id: number): void { removeAttachmentPanelItem(id, JM_ATTACHMENT_PANEL_CONFIG); }
+export function removeJobAttachment(id: number | string): void { removeAttachmentPanelItem(id, JM_ATTACHMENT_PANEL_CONFIG); }
+// The open job's list changed in storage (an upload finished, or the card
+// window changed it). Only the list is redrawn, not a field being typed in.
+export function refreshJobAttachmentsIfOpen(cardId: string): void {
+  if (!editingJobId || shownPhaseCardId() !== cardId) return;
+  const card = boardCards.find(function (c) { return c.id === cardId; });
+  jmDraftAttachments = ((card && card.attachments) || []).slice();
+  renderJobAttachments();
+}

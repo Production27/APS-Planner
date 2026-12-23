@@ -19,6 +19,7 @@
 //                    { token, action: "trucks" }                    the Deliver page: how many trucks the Bunk
 //                                                                   Organizer planned, per job and floor
 //   Bearer HUB_SYNC_TOKEN + { action: "all" }                       every tap (the office PC keeps a copy)
+import { bearerOf, checkKey, checks } from './route-auth.ts';
 import type { Project, Job, RoomState } from './types.ts';
 import type { KvStorage } from './room-storage.ts';
 import type { HubJob, HubFile, HubBunkPlan, HubBunkSave } from './hub.ts';
@@ -27,7 +28,7 @@ import { partOf, progressOf } from './progress.ts';
 import type { ProgressOut } from './progress.ts';
 import { isJobVisible, cardsOf, columnsOf, isProjectArchived, jobUnits, isRealTask, stageName, addDays } from './mcp/schedule.ts';
 import type { McpUser } from './mcp/schedule.ts';
-import { resolveCaller, getUser, timingSafeEqualStr } from './users.ts';
+import { resolveUser } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
 import { cutToday } from './cut.ts';
@@ -277,7 +278,7 @@ function slimPlan(b: HubBunkSave): HubBunkSave | null {
 export async function builtRequest(storage: KvStorage, state: RoomState, body: AnyObj, today: string): Promise<{ status: number; data: unknown }> {
   const me = body.user as McpUser;
   if (body.action === 'all') return { status: 200, data: { rows: Array.from((await readBuilt(storage)).values()) } };
-  const hub = await readHub(storage);
+  const hub = await readHub(storage, { plans: ['cut', 'today', 'jobs'].indexOf(String(body.action)) === -1 });
   const canMark = tierAtLeast(me.role, BUILT_MIN_TIER);
   const hasPanels = (h: HubJob) => h.design.some((f) => (f.w || 0) > 0);
   if (body.action === 'cut') return { status: 200, data: cutToday(state, hub.jobs, await readSaws(storage), me, today) };
@@ -340,21 +341,17 @@ export async function builtRequest(storage: KvStorage, state: RoomState, body: A
   return { status: 200, data: Object.assign({ job: { projectId: body.projectId, jobId: job.id, name: job.name }, canMark, today }, builtView(folders, walls, taps)) };
 }
 
-export async function handleHubBuilt(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
+export const handleHubBuilt = checks('user+hub', async (request: Request, env: Env, cors: Record<string, string>): Promise<Response> => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors) });
   let body: AnyObj;
   try { body = await request.json(); } catch (e) { return json({ error: 'Invalid JSON body' }, 400); }
-  const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   let me: McpUser;
-  if (bearer) {
-    if (!secret || secret.length < 32 || !timingSafeEqualStr(bearer, secret)) return json({ error: 'unauthorized' }, 401);
+  if (bearerOf(request)) {
+    if (checkKey(request, env, 'hub') !== 'ok') return json({ error: 'unauthorized' }, 401);
     if (body.action === 'set') return json({ error: 'the office PC only reads' }, 403);
     me = { username: 'office-pc', displayName: 'Office PC', role: 'admin', assignedProjectId: null };
   } else {
-    const caller = await resolveCaller(env, body);
-    const user = caller ? await getUser(env, caller.username) : null;
+    const user = await resolveUser(env, body && body.token);
     if (!user) return json({ error: 'Invalid credentials' }, 401);
     if (body.action === 'all') return json({ error: 'not allowed' }, 403);
     me = { username: user.username, displayName: user.displayName, role: user.role, assignedProjectId: (user as AnyObj).assignedProjectId || null };
@@ -362,11 +359,11 @@ export async function handleHubBuilt(request: Request, env: Env, cors: Record<st
   // the web Bunk Organizer's plans live in R2, which the room cannot read: the Deliver page's trucks
   let web: HubBunkSave[] = [];
   if (body.action === 'trucks') {
-    try { web = (await readWebPlans((env as unknown as { BACKUP_BUCKET?: R2Bucket }).BACKUP_BUCKET)).map(slimPlan).filter((x): x is HubBunkSave => !!x); } catch (e) { console.error('web bunk plans:', e); }
+    try { web = await readWebPlans((env as unknown as { BACKUP_BUCKET?: R2Bucket }).BACKUP_BUCKET, slimPlan); } catch (e) { console.error('web bunk plans:', e); }
   }
   const res = await getRoomStub(env).fetch('https://internal/internal/built', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: body.action, projectId: body.projectId, jobId: body.jobId, hub: body.hub, panels: body.panels, built: body.built, day: body.day, web, user: me }),
   });
   return json(await res.json().catch(() => ({ error: 'not available' })), res.status);
-}
+});

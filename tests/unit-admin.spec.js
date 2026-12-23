@@ -48,6 +48,40 @@ test('triggerBackupNow: posts to trigger-backup and refreshes the list', async (
   await expect(page.locator('#backupsListStatus')).toHaveText('0 backup(s) — most recent first');
 });
 
+test('Backups window: shows the age of the last good copy, warns when a part is behind, and restores accounts by name', async ({ page }) => {
+  await seedSession(page, { role: 'admin' });
+  await mockRoomWebSocket(page);
+  await page.goto(APP_URL);
+  await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
+  const asked = [], restores = [];
+  const status = {
+    projects: { lastGoodAt: Date.now() - 3 * 3600000 - 1000, overdue: false }, shop: { lastGoodAt: null, overdue: false },
+    audit: { lastGoodAt: null, overdue: false }, accounts: { lastGoodAt: null, overdue: false, error: 'x' },
+  };
+  await page.route(WORKER_ORIGIN + '/list-backups', (route) => {
+    const part = JSON.parse(route.request().postData()).part;
+    asked.push(part);
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ part, status, backups: [{ key: part === 'accounts' ? 'backups-accounts/accounts-1.json' : 'backups/teamsync-1.json', date: 'today' }] }) });
+  });
+  await page.route(WORKER_ORIGIN + '/restore-backup', (route) => {
+    const body = JSON.parse(route.request().postData());
+    restores.push(body);
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body.accounts ? { success: true } : { missing: ['cat', 'dan'] }) });
+  });
+  await page.evaluate(() => openBackupsModal());
+  const line = page.locator('#backupsListStatus');
+  await expect(line).toContainText('1 backup(s) — most recent first. Last good one: 3 hours ago.');
+  await expect(line).toContainText('Not backed up on time: Accounts.');
+  await expect(page.locator('#backupsList [data-action="download"]')).toHaveCount(1);
+  await line.locator('select').selectOption('accounts');
+  await expect(page.locator('#backupsList [data-action="download"]')).toHaveCount(0);
+  expect(asked).toEqual(['projects', 'accounts']);
+  await page.evaluate(() => { const answers = ['Cat, nobody', 'RESTORE']; window.prompt = () => answers.shift(); });
+  await page.locator('#backupsList [data-action="restore"]').click();
+  await expect.poll(() => restores.length).toBe(2);
+  expect(restores[1]).toMatchObject({ key: 'backups-accounts/accounts-1.json', confirm: 'RESTORE', accounts: ['cat'] });
+});
+
 test('restoreBackupFile: declining the initial confirm cancels without calling the Worker', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
@@ -167,7 +201,7 @@ test('submitUserForm: rejects a missing username or a too-short password before 
   await page.locator('#userFormUsername').fill('newguy');
   await page.locator('#userFormPassword').fill('short');
   await page.evaluate(() => submitUserForm());
-  await expect(page.locator('#userFormHint')).toHaveText('Password must be at least 6 characters.');
+  await expect(page.locator('#userFormHint')).toHaveText('Password must be at least 8 characters.');
   expect(addCalled).toBe(false);
 });
 
@@ -221,7 +255,7 @@ test('resetUserPasswordUI: an empty prompt cancels, a filled one resets the targ
   expect(capturedBody.newPassword).toBe('newpassword123');
 });
 
-test('removeUserUI: declining the confirm leaves the account intact; accepting removes it and clears the roster cache', async ({ page }) => {
+test('removeUserUI: declining the confirm leaves the account intact; accepting removes it and fetches the team list again', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   let removeCalled = false;
@@ -230,6 +264,11 @@ test('removeUserUI: declining the confirm leaves the account intact; accepting r
     route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
   await page.route(WORKER_ORIGIN + '/users/list', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ users: [] }) });
+  });
+  let rosterCalls = 0;
+  await page.route(WORKER_ORIGIN + '/users/roster', (route) => {
+    rosterCalls++;
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ users: [] }) });
   });
   await page.goto(APP_URL);
@@ -241,9 +280,10 @@ test('removeUserUI: declining the confirm leaves the account intact; accepting r
   expect(removeCalled).toBe(false);
 
   await page.evaluate(() => { cachedUserRoster = [{ username: 'bob', displayName: 'Bob Builder' }]; });
+  const callsBefore = rosterCalls;
   page.once('dialog', (d) => d.accept());
   await page.evaluate(() => removeUserUI('bob', 'Bob Builder'));
   await expect.poll(() => removeCalled).toBe(true);
-  const rosterAfter = await page.evaluate(() => cachedUserRoster);
-  expect(rosterAfter).toBeNull();
+  // Asked for again; the old list stays in use until the answer is here.
+  await expect.poll(() => rosterCalls).toBe(callsBefore + 1);
 });

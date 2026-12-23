@@ -21,10 +21,14 @@
 // and 'off' can find and delete the old one. A feed stops working when its
 // account is removed or has its password reset (tokensValidAfter), the
 // same as a signed-in session.
+import { checks, signedIn } from './route-auth.ts';
+import type { Call } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
-import { resolveCaller, getUser, putUser, bytesToHex } from './users.ts';
+import { getUser, bytesToHex } from './users.ts';
 import { tierAtLeast } from './tiers.ts';
 import { getRoomStub } from './room-stub.ts';
+import { changeAccount } from './accounts.ts';
+import { accountProblem } from './users-admin.ts';
 import { recordAudit, clientIp } from './audit.ts';
 import type { RoomState, Project, UserRecord } from './types.ts';
 
@@ -42,33 +46,32 @@ export function newFeedToken(): string {
   return bytesToHex(bytes);
 }
 
-export async function handleCalendarFeedLink(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; action?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  const user = caller ? await getUser(env, caller.username) : null;
-  if (!user) return jsonResponse({ error: 'Invalid credentials' }, 401, corsHeaders);
+export const handleCalendarFeedLink = signedIn('user', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; action?: string }>) => {
   const action = body.action === 'reset' || body.action === 'off' ? body.action : 'get';
   const old = typeof user.calFeedToken === 'string' ? user.calFeedToken : '';
 
   if (action === 'get' && old && (await env.USERS_KV.get(FEED_KEY_PREFIX + old))) {
     return jsonResponse({ feedToken: old }, 200, corsHeaders);
   }
-  if (old) await env.USERS_KV.delete(FEED_KEY_PREFIX + old);
   if (action === 'off') {
-    delete user.calFeedToken;
-    await putUser(env, user);
+    const off = await changeAccount(env, { op: 'change', username: user.username, unset: ['calFeedToken'] });
+    if (!off.ok) return accountProblem(off, corsHeaders);
+    if (old) await env.USERS_KV.delete(FEED_KEY_PREFIX + old);
     if (old) await recordAudit(env, { user: user.username, role: user.role, action: 'Turned off calendar link', ip: clientIp(request), details: '' });
     return jsonResponse({ feedToken: null }, 200, corsHeaders);
   }
   const feedToken = newFeedToken();
   const rec: FeedRecord = { username: user.username, createdAt: Date.now() };
   await env.USERS_KV.put(FEED_KEY_PREFIX + feedToken, JSON.stringify(rec));
-  user.calFeedToken = feedToken;
-  await putUser(env, user);
+  const saved = await changeAccount(env, { op: 'change', username: user.username, expect: { calFeedToken: old || null }, set: { calFeedToken: feedToken } });
+  if (!saved.ok) {
+    await env.USERS_KV.delete(FEED_KEY_PREFIX + feedToken);
+    return accountProblem(saved, corsHeaders);
+  }
+  if (old) await env.USERS_KV.delete(FEED_KEY_PREFIX + old);
   await recordAudit(env, { user: user.username, role: user.role, action: old ? 'Reset calendar link' : 'Created calendar link', ip: clientIp(request), details: '' });
   return jsonResponse({ feedToken }, 200, corsHeaders);
-}
+}, { fresh: true });
 
 // Resolves a feed token to its (still valid) account, or null.
 export async function resolveFeedUser(env: Env, feedToken: string): Promise<UserRecord | null> {
@@ -83,7 +86,7 @@ export async function resolveFeedUser(env: Env, feedToken: string): Promise<User
   return user;
 }
 
-export async function handleCalendarFeed(env: Env, corsHeaders: Record<string, string>, url: URL): Promise<Response> {
+export const handleCalendarFeed = checks('public', async (env: Env, corsHeaders: Record<string, string>, url: URL): Promise<Response> => {
   const m = /^\/cal\/([^/]+)\/([^/]+?)(?:\/([^/]+))?\.ics$/.exec(url.pathname);
   const notFound = () => new Response('Not found', { status: 404, headers: corsHeaders });
   if (!m) return notFound();
@@ -106,7 +109,7 @@ export async function handleCalendarFeed(env: Env, corsHeaders: Record<string, s
       'Cache-Control': 'private, max-age=300',
     },
   });
-}
+});
 
 // ---- Building the calendar (mirrors src/app/ics.ts) ----
 
@@ -184,29 +187,37 @@ export function isEventVisibleTo(evt: AnyObj, user: UserRecord): boolean {
 export function eventOccurrences(evt: AnyObj, from: string, to: string): { sourceDate: string; start: string; finish: string; time: string }[] {
   const startStr = validDate(evt.start);
   if (!startStr) return [];
-  const theoretical: string[] = [];
+  const theoretical: { sourceDate: string; date: string }[] = [];
   if (!evt.repeat || evt.repeat === 'none') {
-    theoretical.push(startStr);
+    theoretical.push({ sourceDate: startStr, date: startStr });
   } else {
     const anchor = parseDay(startStr);
     const until = validDate(evt.repeatUntil) ? parseDay(evt.repeatUntil) : addMonths(anchor, 6);
     let cursor = new Date(anchor);
+    // Older tabs keyed exceptions by repeatedly adding one month to the
+    // previous result. Keep those edits readable after a short month.
+    let legacy = anchor;
     let guard = 0;
     while (cursor <= until && guard < 500) {
-      theoretical.push(isoDay(cursor));
+      const dateStr = isoDay(cursor);
+      const oldKey = isoDay(legacy);
+      const sourceDate = evt.repeat === 'monthly' && !evt.exceptions?.[dateStr] && evt.exceptions?.[oldKey] ? oldKey : dateStr;
+      theoretical.push({ sourceDate, date: dateStr });
       if (evt.repeat === 'daily') cursor.setUTCDate(cursor.getUTCDate() + 1);
       else if (evt.repeat === 'weekly') cursor.setUTCDate(cursor.getUTCDate() + 7);
-      else if (evt.repeat === 'monthly') cursor = addMonths(cursor, 1);
-      else break;
+      else if (evt.repeat === 'monthly') {
+        legacy = addMonths(legacy, 1);
+        cursor = addMonths(anchor, guard + 1);
+      } else break;
       guard++;
     }
   }
   const exceptions: AnyObj = evt.exceptions || {};
   const out: { sourceDate: string; start: string; finish: string; time: string }[] = [];
-  theoretical.forEach((sourceDate) => {
+  theoretical.forEach(({ sourceDate, date }) => {
     const ex = exceptions[sourceDate];
     if (ex && ex.skip) return;
-    const start = validDate(ex && ex.start) || sourceDate;
+    const start = validDate(ex && ex.start) || date;
     const time = ex && ex.time !== undefined ? ex.time : (evt.time || '');
     const duration = (ex && ex.duration) || evt.duration || 1;
     const finish = addDays(start, duration - 1);

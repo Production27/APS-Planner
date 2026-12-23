@@ -29,7 +29,7 @@ export function isPanelActive(tab: string): boolean {
 // Keyboard/screen-reader behavior (A5), applied here once for all of them:
 // the .modal-box becomes a labelled role="dialog" (aria-modal), focus moves
 // into it on open and back to whatever had it on close, Tab stays inside
-// while it's open, and Escape presses the dialog's own close button — the
+// while it's open, and Escape (src/app/boot.ts) presses the dialog's own close button — the
 // one marked data-modal-close in index.html (so it runs exactly what that
 // button already does — autosave flushes included — rather than a second,
 // generic close path). Marked explicitly, not matched by id: the Security
@@ -83,6 +83,17 @@ function topOpenModal(): HTMLElement | null {
   return open.length ? open[open.length - 1] as HTMLElement : null;
 }
 
+// Closes the dialog on top, if one is open, through its own close button.
+// True if there was one, even one without a close button: Escape must not
+// then go on to close whatever is behind it.
+export function closeTopModal(): boolean {
+  const overlay = topOpenModal();
+  if (!overlay) return false;
+  const closeBtn = Array.prototype.filter.call(modalBox(overlay).querySelectorAll('[data-modal-close]'), isShown)[0] as HTMLElement | undefined;
+  if (closeBtn) closeBtn.click();
+  return true;
+}
+
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function initModalKeyboard(): void {
@@ -93,15 +104,10 @@ export function initModalKeyboard(): void {
     if (tt && tt.classList.contains('show')) hideTooltip();
   });
   document.addEventListener('keydown', function (e: KeyboardEvent) {
+    if (e.key !== 'Tab') return;
     const overlay = topOpenModal();
     if (!overlay) return;
     const box = modalBox(overlay);
-    if (e.key === 'Escape') {
-      const closeBtn = Array.prototype.filter.call(box.querySelectorAll('[data-modal-close]'), isShown)[0] as HTMLElement | undefined;
-      if (closeBtn) { e.preventDefault(); closeBtn.click(); }
-      return;
-    }
-    if (e.key !== 'Tab') return;
     const items = Array.prototype.filter.call(box.querySelectorAll(FOCUSABLE), isShown) as HTMLElement[];
     if (!items.length) { e.preventDefault(); box.focus(); return; }
     const first = items[0], last = items[items.length - 1];
@@ -118,7 +124,11 @@ export function showToast(msg: string, type?: string): void {
   // Read out by screen readers without moving focus (WCAG 4.1.3, A5).
   toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
   const icons: Record<string, string> = { success: '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right: var(--s-0-75)" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" fill="#28a745"/><path d="M8 12.5l2.5 2.5L16 9.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>', error: '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right: var(--s-0-75)" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" fill="#dc3545"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>', info: '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right: var(--s-0-75)" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" fill="#3949ab"/><rect x="11" y="10" width="2" height="7" rx="1" fill="#fff"/><circle cx="12" cy="7.3" r="1.3" fill="#fff"/></svg>' };
-  toast.innerHTML = '<span>' + (icons[type || ''] || '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right: var(--s-0-75)" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" fill="#3949ab"/><rect x="11" y="10" width="2" height="7" rx="1" fill="#fff"/><circle cx="12" cy="7.3" r="1.3" fill="#fff"/></svg>') + '</span><span>' + msg + '</span>';
+  toast.innerHTML = '<span>' + (icons[type || ''] || '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right: var(--s-0-75)" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" fill="#3949ab"/><rect x="11" y="10" width="2" height="7" rx="1" fill="#fff"/><circle cx="12" cy="7.3" r="1.3" fill="#fff"/></svg>') + '</span>';
+  // As text, never HTML: messages carry job, board and project names.
+  const text = document.createElement('span');
+  text.textContent = msg;
+  toast.appendChild(text);
   container.appendChild(toast);
   setTimeout(() => {
     toast.style.animation = 'none';

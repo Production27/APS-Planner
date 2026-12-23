@@ -2,7 +2,9 @@
 // token is available), the fresh-device loading overlay, the global
 // Escape-key and click-outside handlers, mergeTombstones(), and the
 // boot() IIFE itself (awaits a session token, then calls init()).
-import { loadDarkModePref, closeThemeModal } from './theme';
+import { loadDarkModePref } from './theme';
+import { isNotificationsOpen, closeNotifications } from './notifications';
+import { isAssistantOpen, closeAssistant } from './assistant';
 import { maybeShowTutorialPrompt } from './onboarding';
 import { getSessionToken } from '../auth/login';
 import { decodeSessionTokenPayload } from '../auth/session';
@@ -12,13 +14,12 @@ import { confirmLoadedProjects } from '../sync/server-copy';
 import { isBusyEditing, setupRoomSync } from '../sync/connection';
 import { refreshActiveProjectFromShared, afterChanges } from '../sync/inbound';
 import { renderGantt, hideDatePopover, setupScrollSync, isGanttReorderAnimating } from '../views/gantt';
-import { initCalendarDragHandlers, buildCalendarEventColorPresets, closeCalendarEventModal } from '../views/calendar';
-import { closeAllColSettings, initCardFormAutosaveListeners, closeManageFields, closeCardModal } from '../views/board';
-import { closeAllMsDropdowns, isPanelActive, initModalKeyboard } from '../utils/ui';
+import { initCalendarDragHandlers, buildCalendarEventColorPresets } from '../views/calendar';
+import { closeAllColSettings, initCardFormAutosaveListeners } from '../views/board';
+import { closeAllMsDropdowns, closeTopModal, isPanelActive, initModalKeyboard } from '../utils/ui';
 import { closeSettingsMenu } from './settings-menu';
-import { loadLinkEnabledPref, loadProjects, readLocalProjectsText, enforceFixedProjectSet, loadActiveProjectData, renderAll, freshLocalSeed } from './project';
+import { loadLinkEnabledPref, loadProjects, readLocalProjectsText, enforceFixedProjectSet, loadActiveProjectData, renderAll, refreshSchedule, freshLocalSeed } from './project';
 import { syncCardColumns } from '../core/jobs';
-import { closeDeleteJobModal } from '../views/job-list';
 import { cancelEdit, initJobFormAutosaveListeners, buildColorPresets } from '../views/job-form';
 import { initStaticEventListeners } from './static-event-wiring';
 import { updateAccountButton } from './account-nav';
@@ -95,7 +96,14 @@ export function init(savedText?: string | null): void {
   initJobFormAutosaveListeners();
   initCardFormAutosaveListeners();
   maybeShowTutorialPrompt();
+  let day = new Date().toDateString();
+  const checkDay = () => {
+    const now = new Date().toDateString();
+    if (day !== now && !document.hidden) { day = now; refreshSchedule(true); }
+  };
+  document.addEventListener('visibilitychange', checkDay);
   setInterval(() => {
+    checkDay();
     if (isPanelActive('gantt') && !barMoveState && !isGanttReorderAnimating()) renderGantt();
     syncCardColumns();
     // Safety net: a remote update deferred while isBusyEditing() was true
@@ -115,9 +123,15 @@ export function init(savedText?: string | null): void {
 // opened/switched to a different job" apart from "this click was genuinely
 // outside and nothing else touched editingJobId."
 let editingJobIdAtMouseDown: string | null = null;
-document.addEventListener('mousedown', function () {
+let mouseDownTarget: EventTarget | null = null;
+// A menu or member list open over everything else when the click began: a
+// click elsewhere closes that and nothing under it.
+let menuOpenAtMouseDown = false;
+document.addEventListener('mousedown', function (e) {
   editingJobIdAtMouseDown = editingJobId;
-});
+  mouseDownTarget = e.target;
+  menuOpenAtMouseDown = !!document.querySelector('.ms-dropdown.open, #settingsDropdown.show, #accountDropdown.show');
+}, true);
 
 document.addEventListener('click', function (e) {
   const target = e.target as HTMLElement;
@@ -132,6 +146,17 @@ document.addEventListener('click', function (e) {
   // Close member multi-select dropdowns (Members custom field, calendar
   // event "Visible to")
   if (!target.closest('.ms-dropdown')) closeAllMsDropdowns();
+
+  const menuWasOpen = menuOpenAtMouseDown;
+  const pressedOn = mouseDownTarget;
+  menuOpenAtMouseDown = false; // a click from the keyboard has no mousedown of its own
+  mouseDownTarget = null;
+  if (menuWasOpen) return;
+
+  if (BACKDROP_CLOSES.indexOf(target.id) !== -1) {
+    if (pressedOn === target) closeTopModal();
+    return;
+  }
 
   // Close the job drawer on a click outside it — but not for a click that
   // opened/switched it in the first place (a Gantt bar or Calendar entry
@@ -158,50 +183,30 @@ document.addEventListener('click', function (e) {
   }
 });
 
+// Escape closes one thing at a time: whatever is on top. Menus and pickers
+// with their own Escape handling (Help, the job card menu, @mentions, a board's
+// settings) mark the event handled or stop it, so it does nothing more here.
+function closeTopLayer(): boolean {
+  if (document.querySelector('.ms-dropdown.open')) { closeAllMsDropdowns(); return true; }
+  if (closeTopModal()) return true;
+  if (document.querySelector('#settingsDropdown.show, #accountDropdown.show')) { closeSettingsMenu(); return true; }
+  if (isNotificationsOpen()) { closeNotifications(true); return true; }
+  if (isAssistantOpen()) { closeAssistant(true); return true; }
+  const datePopover = document.getElementById('datePopover');
+  if (datePopover && datePopover.classList.contains('show')) { hideDatePopover(); return true; }
+  const jobFormEl = document.getElementById('jobForm');
+  if (jobFormEl && jobFormEl.style.display !== 'none') { cancelEdit(); return true; }
+  return false;
+}
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape') {
-    closeDeleteJobModal();
-    closeCardModal();
-    const calendarEventModalEl = document.getElementById('calendarEventModal');
-    if (calendarEventModalEl && calendarEventModalEl.classList.contains('show')) closeCalendarEventModal();
-    closeSettingsMenu();
-    const manageFieldsModalEl = document.getElementById('manageFieldsModal');
-    if (manageFieldsModalEl && manageFieldsModalEl.classList.contains('show')) closeManageFields();
-    const themeModalEl = document.getElementById('themeModal');
-    if (themeModalEl && themeModalEl.classList.contains('show')) closeThemeModal();
-    closeAllMsDropdowns();
-    hideDatePopover();
-    const jobFormEl = document.getElementById('jobForm');
-    if (jobFormEl && jobFormEl.style.display !== 'none') cancelEdit();
-  }
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  if (closeTopLayer()) e.preventDefault();
 });
 
-// Every getElementById(...) below is guarded — none of these elements
-// should ever be missing from the markup, but an unguarded
-// getElementById('x').addEventListener(...) throws immediately if one
-// ever is, and inside the shared Escape-key handler above that used to
-// silently kill every close-call listed AFTER the missing one in the
-// same keypress, not just the one for the missing element.
-{
-  const deleteModal = document.getElementById('deleteModal');
-  if (deleteModal) deleteModal.addEventListener('click', function (e) { if (e.target === this) closeDeleteJobModal(); });
-}
-{
-  const cardModal = document.getElementById('cardModal');
-  if (cardModal) cardModal.addEventListener('click', function (e) { if (e.target === this) closeCardModal(); });
-}
-{
-  const calendarEventModalEl = document.getElementById('calendarEventModal');
-  if (calendarEventModalEl) calendarEventModalEl.addEventListener('click', function (e) { if (e.target === this) closeCalendarEventModal(); });
-}
-{
-  const manageFieldsModalEl = document.getElementById('manageFieldsModal');
-  if (manageFieldsModalEl) manageFieldsModalEl.addEventListener('click', function (e) { if (e.target === this) closeManageFields(); });
-}
-{
-  const themeModalEl = document.getElementById('themeModal');
-  if (themeModalEl) themeModalEl.addEventListener('click', function (e) { if (e.target === this) closeThemeModal(); });
-}
+// The dialogs that close on a click beside them (on the backdrop). The press
+// has to start there too, so selecting text in a box and letting go outside
+// it doesn't count.
+const BACKDROP_CLOSES = ['deleteModal', 'cardModal', 'calendarEventModal', 'manageFieldsModal', 'themeModal'];
 
 {
   const headerSubtitle = document.getElementById('headerSubtitle');

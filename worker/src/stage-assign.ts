@@ -16,9 +16,10 @@
 //        takes open items off those jobs' checklist for a stage (items = their texts; leave out
 //        for all of them), the same as removing them on the card. For jobs a step does not
 //        apply to: a parent-company job is not invoiced, a time-off entry is not a job.
+import { withKey } from './route-auth.ts';
 import type { Project } from './types.ts';
 import type { McpMessage } from './room-do.ts';
-import { listAllUsers, getUser, timingSafeEqualStr } from './users.ts';
+import { listAllUsers, getUser } from './users.ts';
 import { roomGateway } from './mcp/handler.ts';
 import { columnsOf, cardsOf, findColumn, isProjectArchived } from './mcp/schedule.ts';
 import type { McpUser } from './mcp/schedule.ts';
@@ -131,13 +132,8 @@ export function dropItems(project: Project, projectId: string, jobIds: string[],
   return { messages, stage: String(col.label || ''), items, cards };
 }
 
-export async function handleHubStages(request: Request, env: Env): Promise<Response> {
+export const handleHubStages = withKey('hub', 'hub sync is not set up', async (request: Request, env: Env) => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-  const secret = (env as unknown as { HUB_SYNC_TOKEN?: string }).HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!secret || secret.length < 32) return json({ error: 'hub sync is not set up' }, 503);
-  if (!given || !timingSafeEqualStr(given, secret)) return json({ error: 'unauthorized' }, 401);
   let body: AnyObj;
   try { body = await request.json(); } catch (e) { return json({ error: 'bad json' }, 400); }
   const me: McpUser = { username: 'office-pc', displayName: 'Claude', role: 'admin', assignedProjectId: null };
@@ -177,4 +173,4 @@ export async function handleHubStages(request: Request, env: Env): Promise<Respo
     return json(Object.assign({ saved: true }, summary), 200);
   }
   return json({ error: 'action must be "list", "assign" or "drop"' }, 400);
-}
+});

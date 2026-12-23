@@ -22,7 +22,7 @@ async function tokenFor(env, user) {
 }
 
 function makeRequest(body) {
-  return { json: async () => body };
+  return new Request('https://x/report-error', { method: 'POST', body: JSON.stringify(body) });
 }
 
 test('handleReportError accepts an unauthenticated report and stores it', async () => {

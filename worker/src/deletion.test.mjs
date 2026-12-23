@@ -25,7 +25,8 @@ async function makeEnv() {
     kv.set('user:' + u.username, JSON.stringify(u));
   }
   kv.set('authfail:someone', '2');
-  const r2 = new Map([['backups/teamsync-1.json', 'b1'], ['backups/teamsync-2.json', 'b2'], ['attachments/x.pdf', 'x'], ['other/keep.txt', 'k']]);
+  const r2 = new Map([['backups/teamsync-1.json', 'b1'], ['backups/teamsync-2.json', 'b2'], ['attachments/x.pdf', 'x'], ['other/keep.txt', 'k'],
+    ...['backups-shop/a.json', 'backups-audit/2026-12-01.json', 'backups-accounts/latest.json', 'trash/attachments/y.pdf', 'sawfiles/1', 'bunk-organizer/saved_jobs/x.json'].map((k) => [k, 'x'])]);
   const state = makeFakeState([]);
   const room = new ApsRoom(state, {});
   const p = blankProject('Advanced');
@@ -33,7 +34,7 @@ async function makeEnv() {
   room.roomState = { projects: { p1: p } };
   await state.storage.put({ 'p|p1|j|j1': { id: 'j1' }, meta: { v: 2 } });
   let backupsRun = 0;
-  return {
+  const env = {
     ROOM_TOKEN_SECRET: 'test-secret',
     USERS_KV: {
       async get(k) { return kv.has(k) ? kv.get(k) : null; },
@@ -53,11 +54,13 @@ async function makeEnv() {
         return { objects, truncated: false };
       },
       async delete(keys) { (Array.isArray(keys) ? keys : [keys]).forEach((k) => r2.delete(k)); },
-      async put(k, v) { r2.set(k, v); backupsRun++; },
+      async put(k, v) { r2.set(k, v); if (k.startsWith('backups/')) backupsRun++; },
     },
     APS_ROOM: { idFromName: (n) => ({ n }), get: () => ({ fetch: (url, init) => room.fetch(new Request(url, init)) }) },
     _kv: kv, _r2: r2, _state: state, _room: room, get _backupsRun() { return backupsRun; },
   };
+  room.accounts.kv = env.USERS_KV;
+  return env;
 }
 const tokenFor = (username, role) => signRoomToken('test-secret', { username, displayName: username, role, assignedProjectId: null });
 const req = (body) => ({ json: async () => body, headers: new Headers({ 'CF-Connecting-IP': '192.0.2.5' }) });
@@ -110,7 +113,7 @@ test('nothing is deleted when no deletion is scheduled, or before its date', asy
   assert.equal(await runDueDeletion(env), false);
   await schedule(env);
   assert.equal(await runDueDeletion(env, Date.now() + DELETION_DELAY_MS - 60000), false);
-  assert.equal(env._r2.size, 4);
+  assert.equal(env._r2.size, 10);
   assert.ok(env._kv.has('user:boss'));
   assert.ok(env._state._store.has('p|p1|j|j1'));
 });
@@ -130,6 +133,23 @@ test('once due, everything is deleted: project data, audit trail, backups, attac
   assert.equal(ws._closed.code, 4002, 'connected users are disconnected');
   const reloaded = await env._room.loadRoomState();
   assert.deepEqual(Object.keys(reloaded.projects).length, 0, 'the room starts empty');
+});
+
+test('a deletion that fails half-way stays scheduled and finishes on the next run; the mailbox is wiped too', async () => {
+  const env = await makeEnv();
+  await schedule(env);
+  const due = Date.now() + DELETION_DELAY_MS + 1000;
+  const wiped = [], inner = env.APS_ROOM.get;
+  env.APS_ROOM.get = (id) => ({ fetch: (url, init) => { if (url.endsWith('/wipe')) wiped.push(id.n); return id.n === 'aps-claude-mail' ? Promise.resolve(new Response('{}')) : inner(id).fetch(url, init); } });
+  const del = env.USERS_KV.delete;
+  let left = 3;
+  env.USERS_KV.delete = async (k) => { if (!left--) throw new Error('KV down'); return del(k); };
+  await assert.rejects(runDueDeletion(env, due));
+  assert.ok(env._kv.has(DELETION_KV_KEY));
+  env.USERS_KV.delete = del;
+  assert.equal(await runDueDeletion(env, due), true);
+  assert.equal(env._kv.size, 0);
+  assert.deepEqual(wiped.slice(0, 2), ['aps-production-room', 'aps-claude-mail']);
 });
 
 test('the scheduled job runs a due deletion instead of that run\'s backup, and backs up normally otherwise', async () => {

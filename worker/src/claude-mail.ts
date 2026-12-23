@@ -16,11 +16,11 @@
 //
 // Storage: a separate instance of the room Durable Object ('aps-claude-mail'),
 // so mail never sits in, or is backed up with, the schedule.
+import { withKey } from './route-auth.ts';
 import PostalMime from 'postal-mime';
 import { EmailMessage } from 'cloudflare:email';
-import { timingSafeEqualStr } from './users.ts';
 import { getRoomStub } from './room-stub.ts';
-import { shopDay } from './report.ts';
+import { centralDay } from './central-day.ts';
 import type { DailyReport } from './report.ts';
 import type { KvStorage } from './room-storage.ts';
 import { fmtDay } from './mcp/schedule.ts';
@@ -36,7 +36,7 @@ const MAX_SEND = 60000;
 
 export interface InMail { id: string; receivedAt: number; subject: string; text: string; messageId: string; references: string }
 
-function mailStub(env: Env): DurableObjectStub {
+export function mailStub(env: Env): DurableObjectStub {
   return env.APS_ROOM.get(env.APS_ROOM.idFromName('aps-claude-mail'));
 }
 
@@ -182,13 +182,8 @@ export function reportMail(r: DailyReport): OutMail {
 }
 
 // ---- /hub/mail/* (the office PC) ----
-export async function handleHubMail(request: Request, env: Env, path: string): Promise<Response> {
+export const handleHubMail = withKey('hub', 'hub is not set up', async (request: Request, env: Env, path: string) => {
   const json = (data: unknown, status: number) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-  const secret = env.HUB_SYNC_TOKEN || '';
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!secret || secret.length < 32) return json({ error: 'hub is not set up' }, 503);
-  if (!given || !timingSafeEqualStr(given, secret)) return json({ error: 'unauthorized' }, 401);
 
   if (path === 'listen') {
     if (request.headers.get('Upgrade') !== 'websocket') return json({ error: 'expected a websocket' }, 426);
@@ -213,7 +208,7 @@ export async function handleHubMail(request: Request, env: Env, path: string): P
     if (path === 'send-report') {
       const res = await getRoomStub(env).fetch('https://internal/internal/report-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const got = await res.json() as { report: DailyReport | null };
-      const today = shopDay(Date.now());
+      const today = centralDay(Date.now());
       if (!got.report || got.report.date !== today) return json({ error: 'no report was saved for ' + today }, 409);
       const m = reportMail(got.report);
       await sendToOwner(env, m);
@@ -224,4 +219,4 @@ export async function handleHubMail(request: Request, env: Env, path: string): P
     return json({ error: 'not sent: ' + (e instanceof Error ? e.message : String(e)).slice(0, 300) }, 502);
   }
   return json({ error: 'not found' }, 404);
-}
+});

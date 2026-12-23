@@ -122,13 +122,15 @@ export interface UserRecord {
   // been shown to the user but not yet confirmed with a code.
   mfa?: { secret: string; enabledAt: number; lastStep: number; recovery: string[] };
   mfaPending?: { secret: string; createdAt: number };
-  // Optional email, any provider (see setAccountEmail() in users.ts): sign
+  // Optional email, any provider (see setEmail() in accounts.ts): sign
   // in with it instead of the username, and "Sign in with Google" matches
   // on it. googleEmail is the short-lived earlier name, read as email.
   email?: string;
   // False for an email the person typed in themselves and hasn't proven.
   emailConfirmed?: boolean;
   googleEmail?: string;
+  // Counts the changes made through accounts.ts (which copy is newer).
+  acctRev?: number;
   [key: string]: unknown;
 }
 

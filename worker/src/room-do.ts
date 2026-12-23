@@ -10,14 +10,19 @@ import {
 } from './room-state.ts';
 import { readItemizedRoom, writeFullRoom, writeRoomChange, migrateLegacyRoom, LEGACY_KEY } from './room-storage.ts';
 import type { KvStorage } from './room-storage.ts';
-import { writeHub, readHub } from './hub.ts';
+import { writeHub, readHub, hubFolders } from './hub.ts';
 import type { HubJob } from './hub.ts';
 import { writeReport, readReport } from './report.ts';
 import type { DailyReport } from './report.ts';
 import { putMail, listMail, doneMail } from './claude-mail.ts';
 import { writeSaw, readSaws } from './saw.ts';
-import { cutStarts } from './progress.ts';
+import { cutStarts, progressRequest } from './progress.ts';
 import { builtRequest } from './built.ts';
+import { centralDay } from './central-day.ts';
+import { backupRows } from './backup-rows.ts';
+import { attachmentsRequest } from './attachment-files.ts';
+import { AccountStore } from './accounts.ts';
+import type { AccountOp } from './accounts.ts';
 import type { SawJob } from './saw.ts';
 import type { InMail } from './claude-mail.ts';
 import type { UpsertProjectBatchMessage } from './room-state.ts';
@@ -29,10 +34,10 @@ import { describeChange, auditKey, AUDIT_PREFIX, AUDIT_RETENTION_DAYS } from './
 import type { AuditEntry } from './audit.ts';
 
 // A presence entry is dropped from the broadcast if its connection hasn't
-// sent a setPresence heartbeat in this long — well above the client's
-// heartbeat interval so a couple of missed beats (backgrounded tab,
-// brief network hiccup) don't cause a false prune.
-const PRESENCE_STALE_MS = 90 * 1000;
+// been heard from in this long — well above the client's heartbeat (once a
+// minute; 25 seconds in older ones) so a couple of missed beats
+// (backgrounded tab, brief network hiccup) don't cause a false prune.
+const PRESENCE_STALE_MS = 180 * 1000;
 
 // Connections that see the same data share a scope: every admin and every
 // unrestricted account sees everything; a restricted account sees only its
@@ -153,6 +158,7 @@ export class ApsRoom {
   state: DurableObjectState;
   env: Env;
   roomState: RoomState | null;
+  accounts: AccountStore;
   auditSeq = 0;
   lastAuditPruneAt = 0;
 
@@ -160,6 +166,7 @@ export class ApsRoom {
     this.state = state;
     this.env = env;
     this.roomState = null;
+    this.accounts = new AccountStore(state.storage as unknown as KvStorage, env.USERS_KV);
 
     if (typeof WebSocketRequestResponsePair !== 'undefined' && this.state.setWebSocketAutoResponse) {
       this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -284,6 +291,31 @@ export class ApsRoom {
       return new Response('ok');
     }
 
+    // Maintenance mode was turned on or off (maintenance.ts): tell every open app.
+    if (url.pathname === '/internal/maintenance' && request.method === 'POST') {
+      const payload = JSON.stringify({ type: 'maintenance', status: await request.json() });
+      for (const ws of this.state.getWebSockets()) { try { ws.send(payload); } catch (e) { /* dead socket */ } }
+      return new Response('ok');
+    }
+
+    // Account changes, one at a time (accounts.ts).
+    if (url.pathname === '/internal/account' && request.method === 'POST') {
+      const out = await this.accounts.run(await request.json() as AccountOp);
+      return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // Which attached files are in use (attachment-files.ts).
+    if (url.pathname === '/internal/attachments' && request.method === 'POST') {
+      const out = await attachmentsRequest(this.state.storage as unknown as KvStorage, await this.loadRoomState(), await request.json());
+      return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // The rows a backup keeps besides the projects (backup-rows.ts).
+    if (url.pathname === '/internal/backup-rows' && request.method === 'POST') {
+      const res = await backupRows(this.state.storage as unknown as KvStorage, await request.json());
+      return new Response(JSON.stringify(res.data), { status: res.status, headers: { 'Content-Type': 'application/json' } });
+    }
+
     if (url.pathname === '/internal/audit' && request.method === 'POST') {
       let body: { entries?: AuditEntry[] };
       try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
@@ -383,11 +415,22 @@ export class ApsRoom {
       return new Response(JSON.stringify(snap), { headers: { 'Content-Type': 'application/json' } });
     }
 
+    if (url.pathname === '/internal/hub-folders' && request.method === 'POST') {
+      return new Response(JSON.stringify(await hubFolders(this.state.storage as unknown as KvStorage)), { headers: { 'Content-Type': 'application/json' } });
+    }
+    // How far along each job is (progress.ts), worked out here from what `user` may see.
+    if (url.pathname === '/internal/progress' && request.method === 'POST') {
+      const body = await request.json() as { user: RoomAttachment; names?: boolean };
+      const seen = filterRoomStateForAttachment(await this.loadRoomState(), body.user);
+      const out = await progressRequest(this.state.storage as unknown as KvStorage, seen, body.user, !!body.names, centralDay(Date.now()));
+      return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
+    }
+
     // Panels built (built.ts): the Built page's reads and taps.
     if (url.pathname === '/internal/built' && request.method === 'POST') {
       let body: Record<string, unknown>;
       try { body = await request.json(); } catch (e) { return new Response('bad json', { status: 400 }); }
-      const today = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 10);   // the shop's day (Central)
+      const today = centralDay(Date.now());
       const res = await builtRequest(this.state.storage as unknown as KvStorage, await this.loadRoomState(), body, today);
       return new Response(JSON.stringify(res.data), { status: res.status, headers: { 'Content-Type': 'application/json' } });
     }
@@ -395,7 +438,7 @@ export class ApsRoom {
     if (url.pathname === '/internal/saw-list') {
       const saws = await readSaws(this.state.storage as unknown as KvStorage);
       // which saw jobs landed on a job folder (the rest matched no design file)
-      const hub = await readHub(this.state.storage as unknown as KvStorage);
+      const hub = await readHub(this.state.storage as unknown as KvStorage, { plans: false });
       const matched: Record<string, string> = {};
       hub.jobs.forEach((h) => (h.cut || []).forEach((c) => { matched[c.job.toLowerCase()] = (h.po ? h.po + ' ' : '') + h.name; }));
       return new Response(JSON.stringify({ saws, matched }), { headers: { 'Content-Type': 'application/json' } });
@@ -410,8 +453,8 @@ export class ApsRoom {
       // to that day (progress.ts cutStarts). Never lets a problem here fail the saw's report.
       let moved = 0;
       try {
-        const hub = await readHub(this.state.storage as unknown as KvStorage);
-        const today = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 10);
+        const hub = await readHub(this.state.storage as unknown as KvStorage, { plans: false });
+        const today = centralDay(Date.now());
         const roomState = await this.loadRoomState();
         const who = { username: 'saw-report', displayName: body.saw + ' (saw report)', role: 'editor', assignedProjectId: null, ip: 'saw-report', via: 'Saw report', view: null, projectId: null } as unknown as RoomAttachment;
         for (const m of cutStarts(roomState.projects || {}, hub.jobs, today)) {
@@ -464,8 +507,6 @@ export class ApsRoom {
       const pair = new WebSocketPair();
       this.state.acceptWebSocket(pair[1]);
       pair[1].serializeAttachment({ mail: true, username: 'office-pc', displayName: 'Office PC', role: 'viewer', assignedProjectId: null, view: null, projectId: null });
-      // "ping" is answered "pong" without waking this object.
-      this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
@@ -479,7 +520,7 @@ export class ApsRoom {
   async handleWebSocketUpgrade(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const token = url.searchParams.get('token');
-    const identity = await resolveIdentityFromToken(this.env, token);
+    const identity = await resolveIdentityFromToken(this.env, token, async (u) => (await this.accounts.current(u)).user);
     if (!identity) {
       return new Response('Unauthorized', { status: 401 });
     }
@@ -512,7 +553,7 @@ export class ApsRoom {
     server.serializeAttachment(attachment);
     const roomState = await this.loadRoomState();
     server.send(snapshotPayload(roomState, attachment));
-    this.broadcastPresence();
+    this.broadcastPresence({ to: server });
   }
 
   // Presence (who's currently looking at which tab/project) is
@@ -553,17 +594,29 @@ export class ApsRoom {
     this.broadcastPresence();
   }
 
-  broadcastPresence(): void {
+  // Sent only when the list differs from the last one sent (a heartbeat
+  // alone changes nothing), and always to `to`, a connection that has just
+  // opened. `gone` is a connection that is closing.
+  //
+  // A tab in the background sends a bare "ping" instead of its heartbeat: the
+  // runtime answers it without waking this object and notes the time, which
+  // counts here as having been heard from.
+  private lastPresence = '';
+  broadcastPresence(opts: { to?: WebSocket; gone?: WebSocket } = {}): void {
     const now = Date.now();
     const users: { username: string; displayName: string; view: string | null; projectId: string | null; sessionId: string | null }[] = [];
     for (const ws of this.state.getWebSockets()) {
       const a = ws.deserializeAttachment() as RoomAttachment | null;
-      if (!a) continue;
-      if (a.lastSeen && (now - a.lastSeen) > PRESENCE_STALE_MS) continue;
+      if (!a || ws === opts.gone) continue;
+      const pinged = this.state.getWebSocketAutoResponseTimestamp ? this.state.getWebSocketAutoResponseTimestamp(ws) : null;
+      if (a.lastSeen && (now - Math.max(a.lastSeen, pinged ? pinged.getTime() : 0)) > PRESENCE_STALE_MS) continue;
       users.push({ username: a.username, displayName: a.displayName, view: a.view || null, projectId: a.projectId || null, sessionId: a.sessionId || null });
     }
     const payload = JSON.stringify({ type: 'presence', users: users });
+    const changed = payload !== this.lastPresence;
+    this.lastPresence = payload;
     for (const ws of this.state.getWebSockets()) {
+      if (!changed && ws !== opts.to) continue;
       try { ws.send(payload); } catch (e) { /* dead socket — webSocketClose() cleans up */ }
     }
   }
@@ -812,7 +865,7 @@ export class ApsRoom {
     try { ws.close(code, reason); } catch (e) {}
     // So everyone else's presence list drops this person promptly
     // instead of waiting for the next unrelated broadcast.
-    this.broadcastPresence();
+    this.broadcastPresence({ gone: ws });
   }
 
   async webSocketError(ws: WebSocket, error: unknown): Promise<void> {

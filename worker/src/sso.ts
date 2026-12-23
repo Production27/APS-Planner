@@ -35,11 +35,13 @@
 // GOOGLE_CLIENT_SECRET; without them Google sign-in stays unavailable.
 // Microsoft (Entra ID) can be added later as a second provider with the
 // same shape.
+import { anyone, checks, signedIn } from './route-auth.ts';
+import type { Call, OpenCall } from './route-auth.ts';
 import { jsonResponse } from './http.ts';
 import { base64UrlEncode, base64UrlDecode, signRoomToken } from './room-token.ts';
 import { recordAudit, clientIp } from './audit.ts';
-import { getUser, putUser, resolveCaller, normalizeEmail, findUserByEmail, setAccountEmail } from './users.ts';
-import { requireAdmin } from './users-admin.ts';
+import { getUser, normalizeEmail, findUserByEmail } from './users.ts';
+import { changeAccount } from './accounts.ts';
 import { issueSession, resolveTicket } from './auth.ts';
 import type { UserRecord } from './types.ts';
 
@@ -192,12 +194,12 @@ function readCookie(request: Request, name: string): string {
 }
 
 // Public: what the sign-in screen should offer.
-export async function handleSsoConfig(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
+export const handleSsoConfig = checks('public', async (request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> => {
   const { active, settings } = await googleActive(env);
   return jsonResponse({ google: active }, 200, corsHeaders);
-}
+});
 
-export async function handleGoogleStart(request: Request, env: Env, url: URL): Promise<Response> {
+export const handleGoogleStart = checks('public', async (request: Request, env: Env, url: URL): Promise<Response> => {
   const returnUrl = url.searchParams.get('return') || '';
   if (!isAllowedReturn(returnUrl) && !isConnectorReturn(returnUrl, url.origin)) return new Response('Sign-in was started from a page that isn\'t TeamSync.', { status: 400 });
   const { active, settings } = await googleActive(env);
@@ -231,9 +233,9 @@ export async function handleGoogleStart(request: Request, env: Env, url: URL): P
   return redirect(GOOGLE_AUTH_URL + '?' + params.toString(), {
     'Set-Cookie': STATE_COOKIE + '=' + state + '; Path=/sso; Max-Age=' + STATE_TTL_SECONDS + '; HttpOnly; Secure; SameSite=Lax',
   });
-}
+});
 
-export async function handleGoogleCallback(request: Request, env: Env, url: URL, ctx: ExecutionContext | undefined): Promise<Response> {
+export const handleGoogleCallback = checks('public', async (request: Request, env: Env, url: URL, ctx: ExecutionContext | undefined): Promise<Response> => {
   const state = url.searchParams.get('state') || '';
   const raw = state ? await env.USERS_KV.get('sso-state:' + state) : null;
   if (!raw) return new Response('This sign-in link has expired. Go back to TeamSync and try again.', { status: 400 });
@@ -278,11 +280,11 @@ export async function handleGoogleCallback(request: Request, env: Env, url: URL,
     return fail('domain', email + ' is not in an allowed Google Workspace domain', email);
   }
   if (saved.linkUsername) {
-    const target = await getUser(env, saved.linkUsername);
-    if (!target) return fail('failed', 'account to connect no longer exists', saved.linkUsername);
-    const error = await setAccountEmail(env, target, email, true);
-    if (error) return fail('email_taken', email + ': ' + error, target.username);
-    await putUser(env, target);
+    const linked = await changeAccount(env, { op: 'change', username: saved.linkUsername, email: { address: email, confirmed: true } });
+    if (linked.problem === 'missing') return fail('failed', 'account to connect no longer exists', saved.linkUsername);
+    if (linked.problem === 'email') return fail('email_taken', email + ': ' + linked.error, saved.linkUsername);
+    if (!linked.ok) return fail('failed', String(linked.error), saved.linkUsername);
+    const target = linked.user!;
     await recordAudit(env, { user: target.username, role: target.role, action: 'Connected Google account', ip, details: email + ' (email confirmed)' });
     return backToApp(saved.returnUrl, { sso_linked: email });
   }
@@ -294,16 +296,14 @@ export async function handleGoogleCallback(request: Request, env: Env, url: URL,
   const oneTime = randomToken(24);
   await env.USERS_KV.put('sso-code:' + oneTime, JSON.stringify({ username: user.username, email }), { expirationTtl: CODE_TTL_SECONDS });
   return backToApp(saved.returnUrl, { sso_code: oneTime });
-}
+});
 
-export async function handleSsoRedeem(request: Request, env: Env, corsHeaders: Record<string, string>, ctx: ExecutionContext | undefined): Promise<Response> {
-  let body: { code?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders); }
+export const handleSsoRedeem = anyone(async ({ request, env, cors: corsHeaders, ctx, body }: OpenCall<{ code?: string }>) => {
   const redeemed = await redeemSsoCode(env, body.code);
   if (redeemed === 'expired') return jsonResponse({ error: 'That sign-in has expired — try again.' }, 401, corsHeaders);
   if (redeemed === 'changed') return jsonResponse({ error: 'That account has changed — try again.' }, 401, corsHeaders);
   return issueSession(env, request, ctx, redeemed.user, 'Google (' + redeemed.email + ')', corsHeaders);
-}
+});
 
 // Swaps a one-time code from the Google callback (single use) for the
 // account it was issued to, re-checked against the account as it is now.
@@ -321,23 +321,15 @@ export async function redeemSsoCode(env: Env, code: unknown): Promise<{ user: Us
 
 // POST {token} -> {ticket}: starts "Connect Google account" for the
 // signed-in person (see the top of this file).
-export async function handleSsoLinkTicket(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders); }
-  const caller = await resolveCaller(env, body);
-  if (!caller) return jsonResponse({ error: 'Invalid credentials' }, 401, corsHeaders);
+export const handleSsoLinkTicket = signedIn('user', async ({ env, cors: corsHeaders, user }: Call<{ token?: string }>) => {
   if (!(await googleActive(env)).active) return jsonResponse({ error: 'Sign in with Google isn\'t turned on' }, 400, corsHeaders);
-  const ticket = await signRoomToken(env.ROOM_TOKEN_SECRET, { purpose: 'sso-link', username: caller.username }, 5 * 60 * 1000);
+  const ticket = await signRoomToken(env.ROOM_TOKEN_SECRET, { purpose: 'sso-link', username: user.username }, 5 * 60 * 1000);
   return jsonResponse({ ticket }, 200, corsHeaders);
-}
+});
 
 // Admin: read or change the Google sign-in settings.
 // POST {token, googleEnabled?, allowedDomains?}
-export async function handleSsoSettings(request: Request, env: Env, corsHeaders: Record<string, string>): Promise<Response> {
-  let body: { token?: string; googleEnabled?: unknown; allowedDomains?: unknown };
-  try { body = await request.json(); } catch (e) { return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders); }
-  const admin = await requireAdmin(env, await resolveCaller(env, body), corsHeaders);
-  if (admin.error) return admin.error;
+export const handleSsoSettings = signedIn('admin', async ({ request, env, cors: corsHeaders, body, user }: Call<{ token?: string; googleEnabled?: unknown; allowedDomains?: unknown }>) => {
   const current = await getSsoSettings(env);
   const next: SsoSettings = Object.assign({}, current);
   if (typeof body.googleEnabled === 'boolean') next.googleEnabled = body.googleEnabled;
@@ -349,10 +341,10 @@ export async function handleSsoSettings(request: Request, env: Env, corsHeaders:
   }
   const changed = JSON.stringify([next.googleEnabled, next.allowedDomains]) !== JSON.stringify([current.googleEnabled, current.allowedDomains]);
   if (changed) {
-    next.updatedBy = admin.user!.username;
+    next.updatedBy = user.username;
     next.updatedAt = Date.now();
     await env.USERS_KV.put(SSO_SETTINGS_KEY, JSON.stringify(next));
-    await recordAudit(env, { user: admin.user!.username, role: 'admin', action: 'Changed Google sign-in settings', ip: clientIp(request),
+    await recordAudit(env, { user: user.username, role: 'admin', action: 'Changed Google sign-in settings', ip: clientIp(request),
       details: 'on: ' + (next.googleEnabled ? 'yes' : 'no') + ', domains: ' + (next.allowedDomains.join(' ') || 'any') });
   }
   return jsonResponse({
@@ -360,5 +352,5 @@ export async function handleSsoSettings(request: Request, env: Env, corsHeaders:
     configured: googleConfigured(env),
     redirectUri: new URL(request.url).origin + '/sso/google/callback',
   }, 200, corsHeaders);
-}
+});
 

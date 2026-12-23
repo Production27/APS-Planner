@@ -74,10 +74,24 @@ export function fillOfPiece(pct: number, totalDays: number, offset: number, days
   return Math.max(0, Math.min(1, filled / days));
 }
 
+let polling = false;
+
 // Called from renderAll(): fetches the numbers when they are older than five minutes and calls
 // `changed` when they differ from what is on screen. Quiet on failure (offline, signed out).
-export function ensureProgressLoaded(changed: () => void): void {
-  if (loading || Date.now() - loadedAt < FRESH_MS) return;
+export function ensureProgressLoaded(changed: () => void, force = false): void {
+  if (!polling) {
+    polling = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = () => {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      ensureProgressLoaded(changed, true);
+      timer = setTimeout(poll, FRESH_MS);
+    };
+    document.addEventListener('visibilitychange', poll);
+    if (!document.hidden) timer = setTimeout(poll, FRESH_MS);
+  }
+  if (document.hidden || loading || (!force && Date.now() - loadedAt < FRESH_MS)) return;
   loading = true;
   postUsersEndpoint('hub/progress').then((d) => {
     const before = JSON.stringify([jobs, phases, tasks]);

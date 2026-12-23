@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isSafeInlineImageType, handleAttachmentUpload, handleAttachmentDelete, MAX_ATTACHMENT_SIZE_BYTES } from './attachments.ts';
+import { answerAccount } from './test-fakes.mjs';
 import { signRoomToken } from './room-token.ts';
 
 function makeFakeEnv() {
   const objects = new Map();
   const kv = new Map();
-  return {
+  const env = {
     ROOM_TOKEN_SECRET: 'test-secret',
     // Tokens are checked against the current account (users.ts).
     USERS_KV: {
@@ -18,8 +19,11 @@ function makeFakeEnv() {
       async get(key) { return objects.has(key) ? objects.get(key) : null; },
       async delete(key) { objects.delete(key); }
     },
+    // The room says no card uses the file (attachment-files.test.mjs has the rest).
+    APS_ROOM: { idFromName: () => 'id', get: () => ({ fetch: async (url, init) => (await answerAccount(env, url, init)) || new Response('{"used":false}') }) },
     _objects: objects
   };
+  return env;
 }
 
 async function tokenFor(env, role) {

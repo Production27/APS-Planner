@@ -8,6 +8,8 @@ import { findJob, getJobPhases } from '../core/models';
 import { hasMinTier } from '../auth/permissions';
 import { toggleMyChecklistItemDone } from '../views/checklist';
 import { openEditCard } from '../views/board';
+import { refreshBuilt } from './built';
+import { isPanelActive } from '../utils/ui';
 import { refreshAreas } from './areas';
 
 export const stage = (re: RegExp): BoardColumn | undefined => BOARD_COLUMNS.find((c) => re.test(String(c.label || '').trim().toLowerCase()));
@@ -101,7 +103,7 @@ export const isOpened = (tab: string, cardId: string) => opened.has(tab + '|' + 
 interface Page { tab: string; body: string; draw: () => void }
 const pages: Page[] = [];
 const shownPage = () => pages.find((p) => { const el = document.getElementById('panel-' + p.tab); return !!el && el.classList.contains('active'); });
-const isBusy = (p: Page) => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('#' + p.body));
+let pendingPage: Page | undefined;
 
 // Redraws a page and, for someone working by keyboard, puts them back on the control they used.
 let byPointer = false;
@@ -138,6 +140,12 @@ export function registerPage(page: Page): void {
   pages.push(page);
   const body = document.getElementById(page.body);
   if (!body) return;
+  body.addEventListener('focusout', () => {
+    if (pendingPage !== page) return;
+    setTimeout(() => {
+      if (pendingPage === page && shownPage() === page) redrawIfShown();
+    }, 0);
+  });
   body.addEventListener('pointerdown', () => { byPointer = true; }, true);
   body.addEventListener('keydown', () => { byPointer = false; }, true);
   body.addEventListener('click', (e) => {
@@ -164,7 +172,17 @@ export function registerPage(page: Page): void {
 // person is in the middle of a tap on it.
 export function redrawIfShown(tab?: string): void {
   const p = shownPage();
-  if (p && (!tab || p.tab === tab) && !isBusy(p)) p.draw();
+  if (!p || (tab && p.tab !== tab)) return;
+  const body = document.getElementById(p.body);
+  if (!body) return;
+  if (body.contains(document.activeElement)) {
+    if (p.tab !== 'home') pendingPage = p;
+    return;
+  }
+  pendingPage = undefined;
+  const top = body.scrollTop;
+  p.draw();
+  body.scrollTop = top;
 }
 
 // ---- Which pages show ----
@@ -172,6 +190,14 @@ export function redrawIfShown(tab?: string): void {
 let shopOn = false;
 export const shopPagesOn = () => shopOn;
 export function setShopPages(on: boolean): void { shopOn = on; }
+export function refreshVisibleStage(): void {
+  // Home also registers a page, but inbound already renders it separately.
+  const built = isPanelActive('built');
+  if (!built && (!shownPage() || isPanelActive('home'))) return;
+  refreshStagePages();
+  if (built) void refreshBuilt();
+}
+
 export function refreshStagePages(): void {
   refreshAreas();
   redrawIfShown();

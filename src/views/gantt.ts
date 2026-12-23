@@ -35,6 +35,7 @@ import { safeJsonParse } from '../utils/id';
 import { toIsoDate, getDaysDiff, formatDate } from '../utils/date';
 import { escapeHtml } from '../utils/html';
 import { tintedTextColor, ganttPastel, ganttPastelHex, softChip, boardColumnColors, JOB_NAME_CONTRAST } from '../utils/color';
+import { applyTaskDrag } from './task-drag';
 import { findJob, findTask, getJobPhases, getPhaseSubUnits, getPhaseCard } from '../core/models';
 import { buildDateHeaderCells, renderDateHeaderInto } from './gantt-date-header';
 import { renderFocusBannerInto } from './gantt-focus-banner';
@@ -435,25 +436,18 @@ function applyBarResizeMove(e: MouseEvent): void {
 
 function onBarResizeEnd(e: MouseEvent): void {
   if (!barResizeState) return;
-  const { side, jobId, taskId, task, currentDuration, initialDuration, bar } = barResizeState;
+  const { side, jobId, taskId, currentDuration, initialDuration, bar } = barResizeState;
   document.removeEventListener('mousemove', onBarResizeMove);
   document.removeEventListener('mouseup', onBarResizeEnd);
   bar.classList.remove('resizing');
   hideTooltip();
 
   if (currentDuration !== initialDuration) {
-    if (side === 'right') {
-      const newFinish = new Date(barResizeState.startDateObj!);
-      newFinish.setDate(newFinish.getDate() + currentDuration - 1);
-      task.finish = toIsoDate(newFinish);
-      cascadeShiftLaterTasks(jobId, taskId, currentDuration - initialDuration);
-    } else {
-      const newStart = new Date(barResizeState.finishDateObj!);
-      newStart.setDate(newStart.getDate() - (currentDuration - 1));
-      task.start = toIsoDate(newStart);
-      cascadeShiftLaterTasks(jobId, taskId, 0);
-    }
+    const delta = currentDuration - initialDuration;
+    const task = applyTaskDrag(jobId, taskId, side, side === 'right' ? delta : -delta);
     barResizeState = null;
+    if (!task) { renderGantt(); return; }
+    cascadeShiftLaterTasks(jobId, taskId, side === 'right' ? delta : 0);
     renderGantt();
     // Deferred past the render above — see onBarMoveEnd()'s own comment on
     // why saving/logging/the job list/the toast shouldn't share the same
@@ -544,17 +538,17 @@ function applyTickResizeMove(e: MouseEvent): void {
 
 function onTickResizeEnd(e: MouseEvent): void {
   if (!tickResizeState) return;
-  const { jobId, taskId, task, currentDuration, initialDuration } = tickResizeState;
+  const { jobId, taskId, currentDuration, initialDuration } = tickResizeState;
   document.removeEventListener('mousemove', onTickResizeMove);
   document.removeEventListener('mouseup', onTickResizeEnd);
   hideTooltip();
 
   if (currentDuration !== initialDuration) {
-    const newFinish = new Date(tickResizeState.startDateObj);
-    newFinish.setDate(newFinish.getDate() + currentDuration - 1);
-    task.finish = toIsoDate(newFinish);
-    cascadeShiftLaterTasks(jobId, taskId, currentDuration - initialDuration);
+    const delta = currentDuration - initialDuration;
+    const task = applyTaskDrag(jobId, taskId, 'right', delta);
     tickResizeState = null;
+    if (!task) { renderGantt(); return; }
+    cascadeShiftLaterTasks(jobId, taskId, delta);
     renderGantt();
     // Deferred past the render above — see onBarMoveEnd()'s own comment.
     setTimeout(function () {
@@ -752,7 +746,7 @@ function applyBarMoveMove(e: MouseEvent): void {
 
 function onBarMoveEnd(e: MouseEvent): void {
   if (!barMoveState) return;
-  const { task, taskId, deltaDays, moved, duration, startDateObj, bar, jobId, isJobSpan, phaseId, subPhaseId } = barMoveState;
+  const { taskId, deltaDays, moved, startDateObj, bar, jobId, isJobSpan, phaseId, subPhaseId } = barMoveState;
   document.removeEventListener('mousemove', onBarMoveMove);
   document.removeEventListener('mouseup', onBarMoveEnd);
   bar.classList.remove('moving');
@@ -867,12 +861,13 @@ function onBarMoveEnd(e: MouseEvent): void {
     }
     bar.dataset.dragged = 'true';
   } else if (moved && deltaDays !== 0) {
-    const newStart = new Date(startDateObj);
-    newStart.setDate(newStart.getDate() + deltaDays);
-    const newFinish = new Date(newStart);
-    newFinish.setDate(newFinish.getDate() + duration - 1);
-    task.start = toIsoDate(newStart);
-    task.finish = toIsoDate(newFinish);
+    const task = applyTaskDrag(jobId, taskId, 'move', deltaDays);
+    if (!task) {
+      bar.dataset.dragged = 'true';
+      barMoveState = null;
+      renderGantt();
+      return;
+    }
     // Keep the rest of the job's schedule in order — see
     // cascadeShiftLaterTasks() for the later/earlier rules.
     cascadeShiftLaterTasks(jobId, taskId, deltaDays);

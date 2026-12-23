@@ -61,7 +61,7 @@ import { ensureJobTasksMatchColumns, setCardColumn, syncCardColumns } from '../c
 import { escapeHtml } from '../utils/html';
 import { refreshFolderButtons, safeFolderLink } from './job-folder';
 import { genId } from '../utils/id';
-import { createAutosaveController } from '../utils/autosave';
+import { createAutosaveController, newFieldEdits, noteFieldEdit, applyFieldEdits } from '../utils/autosave';
 import { tintedTextColor, JOB_NAME_CONTRAST, BOARD_COLORS, boardColumnColors } from '../utils/color';
 import { openModal, closeModal, showToast, onPanelResize, toggleMsDropdown, msSetAll, msDropdownLabelText, isPanelActive } from '../utils/ui';
 import { hasMinTier } from '../auth/permissions';
@@ -69,10 +69,12 @@ import { getStoredSessionToken } from '../auth/session';
 import { fetchWithReauth } from '../app/worker-client';
 import { cardProgress, stagePct, designPct } from '../app/progress';
 import { offerUndo } from '../app/undo';
+import { pushProjectToShared } from '../sync/outbound';
 import { archiveJob } from './job-list';
+import { redrawJobFormFields, refreshJobAttachmentsIfOpen } from './job-form';
 import { ensureCardChecklists, isChecklistStageVisibleToMe, confirmChecklistBeforeMove } from './checklist';
 import { buildHomeStageSummary, buildHomeStalledRows, computeColumnStalledFloors } from './home';
-import { displayNameForUsername, getLeadRoster, ensureUserRosterLoaded } from '../app/user-roster';
+import { displayNameForUsername, getLeadRoster, whenUserRosterLoads } from '../app/user-roster';
 import { renderBoardCardsInto, type BoardCardProps, type CardMetaLine, type CardDueBadge, type CardStalledBadge, type CardChecklistBadge } from './board-card';
 import { renderBoardColumnsChromeInto, type BoardColumnChromeProps, type SelectOption, type ColorSwatch, type AddColumnFormProps } from './board-column-chrome';
 
@@ -86,14 +88,10 @@ declare global {
   var draftAttachments: unknown[];
   // eslint-disable-next-line no-var
   var fieldOptions: Record<string, string[]>;
-  function renderFixedTaskGrid(taskList: Task[]): void;
   function saveBoardCards(): void;
   function saveWorkflowItems(): void;
   function saveFieldOptions(): void;
   function renderCalendar(): void;
-  function renderJobCustomFieldsGrid(values: Record<string, unknown>): void;
-  function renderJobTeamFieldsGrid(values: Record<string, unknown>): void;
-  function collectJobCustomFieldValues(): Record<string, unknown>;
   function deleteCardFromShared(projectId: string | null, cardId: string): void;
   function isFinishedColumn(col: BoardColumn): boolean;
   function openManageColumnChecklist(colId: string, event?: Event): void;
@@ -119,8 +117,7 @@ export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
   // Real-account single-select, same source as Members (cachedUserRoster)
   // just one value instead of an array — see renderCustomFieldsGrid()'s
   // 'user-select' branch. Existing free-text values (from before this
-  // change) won't match any option here and will just show blank until
-  // re-picked from the real list.
+  // change) don't match an account; they show as typed (getLeadRoster()).
   { key: 'pm', label: 'Project Manager', type: 'user-select' },
   { key: 'foreman', label: 'Project Lead/Foreman', type: 'user-select' },
   { key: 'customer', label: 'Customer', type: 'select' },
@@ -200,6 +197,7 @@ function handleColumnDragEnd(e: DragEvent): void {
 
 function handleColumnReorderOver(e: DragEvent): void {
   e.preventDefault();
+  if (draggedCardId && e.dataTransfer) e.dataTransfer.dropEffect = 'move';
   if (!draggedColId) return;
   const colEl = (e.currentTarget as HTMLElement).closest('.board-column') as HTMLElement | null;
   if (!colEl || colEl.dataset.column === draggedColId) return;
@@ -225,6 +223,12 @@ function handleColumnReorderLeave(e: DragEvent): void {
 }
 
 function handleColumnReorderDrop(e: DragEvent): void {
+  if (draggedCardId) {
+    const body = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('.board-column-body');
+    if (body) handleColumnDrop(e, body);
+    return;
+  }
+  if (!draggedColId) return;
   e.preventDefault();
   document.querySelectorAll('.board-column').forEach((c) => c.classList.remove('drag-over-col'));
   syncColumnsFromDOM();
@@ -281,9 +285,23 @@ function syncColumnsFromDOM(): void {
 
 // ===== BOARD: DRAG & DROP =====
 
+// A drag preview temporarily moves a Preact-owned node. Return it to its
+// original position before reconciliation, including on Esc or a declined move.
+let cardOrigin: { node: HTMLElement; parent: HTMLElement; next: ChildNode | null } | null = null;
+
+function restoreCardPreview(): void {
+  dragOverLatestEvent = null;
+  if (!cardOrigin) return;
+  const { node, parent, next } = cardOrigin;
+  cardOrigin = null;
+  node.classList.remove('dragging');
+  if (node.isConnected && parent.isConnected) parent.insertBefore(node, next?.parentNode === parent ? next : null);
+}
+
 function handleCardDragStart(e: DragEvent): void {
   e.stopPropagation();
   const target = e.currentTarget as HTMLElement;
+  cardOrigin = { node: target, parent: target.parentElement!, next: target.nextSibling };
   draggedCardId = target.dataset.id || null;
   e.dataTransfer!.setData('text/plain', target.dataset.id || '');
   e.dataTransfer!.effectAllowed = 'move';
@@ -292,6 +310,7 @@ function handleCardDragStart(e: DragEvent): void {
 
 function handleCardDragEnd(e: DragEvent): void {
   e.stopPropagation();
+  restoreCardPreview();
   draggedCardId = null;
   (e.currentTarget as HTMLElement).classList.remove('dragging');
   document.querySelectorAll('.board-column-body').forEach((b) => b.classList.remove('drag-over'));
@@ -373,21 +392,14 @@ function dropNeedsManualOverride(targetColumnId: string): boolean {
   return !(targetCol && targetCol.hideFromSchedule);
 }
 
-function handleColumnDrop(e: DragEvent): void {
+function handleColumnDrop(e: DragEvent, body = e.currentTarget as HTMLElement): void {
   e.preventDefault();
   e.stopPropagation();
-  // Flush any dragover reposition still waiting on its rAF (see
-  // handleColumnDragOver()) before syncBoardCardsFromDOM() below reads
-  // the DOM's card order -- drop fires as its own event, so without this
-  // the last dragover's reorder could still be pending when we read the
-  // order, and applying it a moment later (between drop and dragend,
-  // when dragend is what actually clears .dragging) would silently
-  // reorder the DOM again after boardCards had already been captured.
-  if (dragOverLatestEvent) {
-    applyColumnDragOver(dragOverLatestEvent.body, dragOverLatestEvent.clientY);
-    dragOverLatestEvent = null;
-  }
-  const body = e.currentTarget as HTMLElement;
+  // The actual drop target wins over a queued preview in another column.
+  if (draggedCardId && cardOrigin) applyColumnDragOver(body, e.clientY);
+  const next = cardOrigin?.node.nextElementSibling as HTMLElement | null;
+  const previous = cardOrigin?.node.previousElementSibling as HTMLElement | null;
+  restoreCardPreview();
   body.classList.remove('drag-over');
   const colEl = body.closest('.board-column');
   if (colEl) colEl.classList.remove('card-drag-over');
@@ -398,7 +410,17 @@ function handleColumnDrop(e: DragEvent): void {
   if (!cardId || !targetColumnId) return;
 
   const card = boardCards.find((c) => String(c.id) === String(cardId));
-  if (!card) return;
+  if (!card || !BOARD_COLUMNS.some(c => c.id === targetColumnId)) {
+    renderBoard();
+    showToast('The card or board was deleted. Nothing changed.', 'error');
+    return;
+  }
+  if (card.column === targetColumnId) {
+    syncBoardCardsFromDOM(card, next, previous);
+    saveBoardCards();
+    renderBoard();
+    return;
+  }
   if (!confirmChecklistBeforeMove(card)) return;
 
   setCardColumn(card, targetColumnId);
@@ -418,7 +440,7 @@ function handleColumnDrop(e: DragEvent): void {
     logActivity('manually moved "' + card.title + '" to "' + (targetCol ? targetCol.label : targetColumnId) + '"');
   }
 
-  syncBoardCardsFromDOM();
+  syncBoardCardsFromDOM(card, next, previous);
   saveBoardCards();
   requestAnimationFrame(() => renderBoard());
 }
@@ -462,17 +484,19 @@ function getDragAfterElement(container: HTMLElement, y: number): Element | null 
   ).element;
 }
 
-function syncBoardCardsFromDOM(): void {
-  const ordered: BoardCard[] = [];
-  BOARD_COLUMNS.forEach((col) => {
-    const body = document.getElementById('col-body-' + col.id);
-    if (!body) return;
-    body.querySelectorAll('.board-card').forEach((el) => {
-      const card = boardCards.find((c) => String(c.id) === (el as HTMLElement).dataset.id);
-      if (card) { setCardColumn(card, col.id); ordered.push(card); }
-    });
-  });
-  boardCards = ordered;
+// The DOM is filtered and may lag a teammate's edits. Only use its
+// neighbours as insertion points in the complete, current array.
+function syncBoardCardsFromDOM(card: BoardCard, next: HTMLElement | null, previous: HTMLElement | null): void {
+  const index = (el: HTMLElement | null) => boardCards.findIndex(c =>
+    c.column === card.column && String(c.id) === el?.dataset.id);
+  const from = boardCards.indexOf(card);
+  if (from < 0) return;
+  const before = index(next);
+  const after = index(previous);
+  if (before < 0 && after < 0) return;
+  const to = before >= 0 ? before : after + 1;
+  boardCards.splice(from, 1);
+  boardCards.splice(to > from ? to - 1 : to, 0, card);
 }
 
 // ===== BOARD: COLUMN CRUD =====
@@ -511,7 +535,7 @@ function hideAddColumnForm(): void {
 
 function handleAddColumnKey(e: KeyboardEvent): void {
   if (e.key === 'Enter') { e.preventDefault(); submitAddColumn(); }
-  if (e.key === 'Escape') { hideAddColumnForm(); }
+  if (e.key === 'Escape') { e.preventDefault(); hideAddColumnForm(); }
 }
 
 function submitAddColumn(): void {
@@ -833,7 +857,7 @@ function resolveCardNameTarget(card: BoardCard): { type: 'card' } | { type: 'job
 function openEditCard(id: string): void {
   // Flush whatever card this modal was previously open on (defensive —
   // normally you close before opening another).
-  if (editingCardId != null && editingCardId !== id) flushCardAutosave();
+  flushCardAutosave();
   const card = boardCards.find((c) => String(c.id) === String(id));
   if (!card) return;
   // Defense-in-depth matching renderBoard()'s own isCardVisibleToMe()
@@ -842,6 +866,7 @@ function openEditCard(id: string): void {
   // the board's render-time hide entirely without this.
   if (!isCardVisibleToMe(card)) return;
   editingCardId = card.id;
+  cardEdits = newCardEdits();
   setCardTitleHint(false);
   draftAttachments = JSON.parse(JSON.stringify(card.attachments || []));
   document.getElementById('cardModalTitle')!.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M4 20l1-4.5L15.5 5 19 8.5 8.5 19 4 20z" fill="#f0ad4e"/><path d="M15.5 5L19 8.5" stroke="#fff" stroke-width="1"/></svg> Edit Card';
@@ -898,6 +923,7 @@ function closeCardModal(): void {
   flushCardAutosave();
   closeModal('cardModal', function () {
     editingCardId = null;
+    cardEdits = newCardEdits();
     setCardTitleHint(false);
     draftAttachments = [];
   });
@@ -914,7 +940,14 @@ function scheduleCardAutosave(): void { cardAutosave.schedule(); }
 function flushCardAutosave(): void { cardAutosave.flush(); }
 function cancelPendingCardAutosave(): void {
   cardAutosave.cancel();
+  cardEdits = newCardEdits();
 }
+
+// What has been changed in this window and not saved yet. autoSaveCardForm()
+// writes these and nothing else.
+interface CardEdits { title?: string; due?: string; fields: ReturnType<typeof newFieldEdits>; }
+function newCardEdits(): CardEdits { return { fields: newFieldEdits() }; }
+let cardEdits: CardEdits = newCardEdits();
 function setCardTitleHint(show: boolean): void {
   const hint = document.getElementById('c_title_hint');
   if (hint) hint.style.display = show ? 'block' : 'none';
@@ -923,35 +956,45 @@ function setCardTitleHint(show: boolean): void {
 function autoSaveCardForm(): void {
   if (!document.getElementById('cardModal')!.classList.contains('show')) return;
   if (editingCardId == null) return;
+  const edits = cardEdits;
+  cardEdits = newCardEdits();
+  if (!hasMinTier('editor')) return;
   const idx = boardCards.findIndex((c) => c.id === editingCardId);
-  if (idx < 0) return;
+  if (idx < 0) {
+    showToast('This card is no longer on the board, so the last change was not saved', 'error');
+    return;
+  }
 
-  const title = (document.getElementById('c_title') as HTMLInputElement).value.trim();
-  setCardTitleHint(!title);
+  const stored = boardCards[idx];
+  const cardData: Partial<BoardCard> = {};
+  if (edits.due !== undefined && edits.due !== (stored.due || '')) cardData.due = edits.due;
+  const storedFields = stored.customFields || {};
+  const fields = applyFieldEdits(storedFields, edits.fields);
+  if (fields !== storedFields) cardData.customFields = fields;
 
-  const cardData: Partial<BoardCard> = {
-    due: (document.getElementById('c_due') as HTMLInputElement).value,
-    customFields: collectCustomFieldValues(),
-    attachments: draftAttachments,
-  };
   // The Title field doesn't own its own value — see resolveCardNameTarget()'s
   // own comment. Renaming here writes straight to the job/phase; the next
   // ensureJobHasCards() pass (inside saveBoardCards() below) re-derives
   // card.title from that, so cardData.title is only ever set in the
   // defensive no-job fallback where there's nothing else to rename.
   let renamedJobOrPhase = false;
-  if (title) {
-    const nameTarget = resolveCardNameTarget(boardCards[idx]);
-    if (nameTarget.type === 'phase') {
-      if (nameTarget.phase.name !== title) { nameTarget.phase.name = title; renamedJobOrPhase = true; }
-    } else if (nameTarget.type === 'job') {
-      if (nameTarget.job.name !== title) { nameTarget.job.name = title; renamedJobOrPhase = true; }
-    } else {
-      cardData.title = title; // never blank out an already-saved title
+  if (edits.title !== undefined) {
+    const title = edits.title.trim();
+    setCardTitleHint(!title);
+    if (title) { // never blank out an already-saved title
+      const nameTarget = resolveCardNameTarget(stored);
+      if (nameTarget.type === 'phase') {
+        if (nameTarget.phase.name !== title) { nameTarget.phase.name = title; renamedJobOrPhase = true; }
+      } else if (nameTarget.type === 'job') {
+        if (nameTarget.job.name !== title) { nameTarget.job.name = title; renamedJobOrPhase = true; }
+      } else if (stored.title !== title) {
+        cardData.title = title;
+      }
     }
   }
+  if (!renamedJobOrPhase && !Object.keys(cardData).length) return;
 
-  boardCards[idx] = Object.assign({}, boardCards[idx], cardData);
+  boardCards[idx] = Object.assign({}, stored, cardData);
   const savedCard = boardCards[idx];
 
   saveBoardCards();
@@ -977,17 +1020,18 @@ function initCardFormAutosaveListeners(): void {
   const titleEl = document.getElementById('c_title') as HTMLInputElement;
   titleEl.addEventListener('input', function () {
     setCardTitleHint(!titleEl.value.trim());
+    cardEdits.title = titleEl.value;
     scheduleCardAutosave();
   });
-  document.getElementById('c_due')!.addEventListener('change', scheduleCardAutosave);
+  const dueEl = document.getElementById('c_due') as HTMLInputElement;
+  dueEl.addEventListener('change', function () { cardEdits.due = dueEl.value; scheduleCardAutosave(); });
 
-  const grid = document.getElementById('customFieldsGrid')!;
-  grid.addEventListener('input', function (e) { if ((e.target as HTMLElement).dataset.field) scheduleCardAutosave(); });
-  grid.addEventListener('change', function (e) { if ((e.target as HTMLElement).dataset.field) scheduleCardAutosave(); });
-
-  const teamGrid = document.getElementById('teamFieldsGrid')!;
-  teamGrid.addEventListener('input', function (e) { if ((e.target as HTMLElement).dataset.field) scheduleCardAutosave(); });
-  teamGrid.addEventListener('change', function (e) { if ((e.target as HTMLElement).dataset.field) scheduleCardAutosave(); });
+  const onField = function (e: Event) { if (noteFieldEdit(cardEdits.fields, e)) scheduleCardAutosave(); };
+  ['customFieldsGrid', 'teamFieldsGrid'].forEach(function (id) {
+    const grid = document.getElementById(id)!;
+    grid.addEventListener('input', onField);
+    grid.addEventListener('change', onField);
+  });
 
   document.getElementById('cardModal')!.addEventListener('focusout', flushCardAutosave);
 }
@@ -1387,7 +1431,7 @@ function renderBoard(): void {
   // so the roster resolving triggers a real chrome rebuild too (the
   // auto-assign-checklist dropdown's own options read it).
   if (!cachedUserRoster) {
-    ensureUserRosterLoaded().then(function () { renderBoard(); });
+    whenUserRosterLoads('board', function () { if (isPanelActive('board')) renderBoard(); });
   }
 }
 
@@ -1489,7 +1533,7 @@ function buildCardEl(card: BoardCard, stalledFloors?: Record<string, number>): H
 
   const attachments = card.attachments || [];
   const folderHref = safeFolderLink(cf.jobFolder);
-  if (folderHref) badges.push('<a class="mini-badge board-card-folder" href="' + escapeHtml(folderHref).replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" draggable="false" title="Open the job folder" onclick="event.stopPropagation()"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px" xmlns="http://www.w3.org/2000/svg"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f5c04a" stroke="#d49a1f" stroke-width="1.2"/></svg></a>');
+  if (folderHref) badges.push('<a class="mini-badge board-card-folder" href="' + escapeHtml(folderHref) + '" target="_blank" rel="noopener noreferrer" draggable="false" title="Open the job folder" onclick="event.stopPropagation()"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px" xmlns="http://www.w3.org/2000/svg"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f5c04a" stroke="#d49a1f" stroke-width="1.2"/></svg></a>');
   if (attachments.length) badges.push('<span class="mini-badge"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right:3px" xmlns="http://www.w3.org/2000/svg"><path d="M8 12.5V7a4 4 0 018 0v9a2.5 2.5 0 01-5 0V8.5" stroke="#78909c" stroke-width="2" fill="none" stroke-linecap="round"/></svg> ' + attachments.length + '</span>');
 
   el.innerHTML = overrideBadge +
@@ -1735,10 +1779,7 @@ function changeColumnColor(colId: string, color: string, event: Event): void {
     saveBoardColumns();
     renderBoard();
     if (isPanelActive('gantt')) renderGantt();
-    if (editingJobId) {
-      const found = findJob(editingJobId);
-      if (found) renderFixedTaskGrid(found.job.tasks || []);
-    }
+    if (editingJobId) refreshJobFormIfOpen(editingJobId);
   }
   closeAllColSettings();
 }
@@ -1764,10 +1805,7 @@ function toggleColumnScheduleVisibility(colId: string, event?: Event): void {
   renderBoard();
   if (isPanelActive('gantt')) renderGantt();
   if (isPanelActive('calendar')) renderCalendar();
-  if (editingJobId) {
-    const found = findJob(editingJobId);
-    if (found) renderFixedTaskGrid(found.job.tasks || []);
-  }
+  if (editingJobId) refreshJobFormIfOpen(editingJobId);
   showToast('"' + col.label + '" ' + (col.hideFromSchedule ? 'hidden from' : 'shown on') + ' the Gantt, Calendar & Job Manager', 'success');
   closeAllColSettings();
 }
@@ -1914,12 +1952,15 @@ function reconnectCard(cardId: string, event?: Event): void {
 // renderJobTeamFieldsGrid()/collectJobCustomFieldValues() in
 // src/views/job-form.ts, which mirror this file's own three below, reading/
 // writing the same card.customFields).
-// `onNeedsRoster` is called once the user-select/multiselect branches need
-// to lazy-load cachedUserRoster and re-render themselves; each caller
-// passes its own "re-render me with my current values" closure.
+// `onNeedsRoster` is called when the team list the user-select/multiselect
+// branches need has loaded; each caller passes its own "draw me again"
+// closure, which starts from the stored values, never from what is on screen.
 function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: () => void, idPrefix: string): string {
+  const rosterKey = idPrefix + 'Fields' + (TEAM_FIELD_KEYS.indexOf(def.key) !== -1 ? 'Team' : '');
   if (def.type === 'select') {
-    const opts = fieldOptions[def.key] || [];
+    let opts = fieldOptions[def.key] || [];
+    // A stored value since removed from the choice list stays selected.
+    if (typeof val === 'string' && val && opts.indexOf(val) === -1) opts = opts.concat([val]);
     const optionsHtml = '<option value="">Select...</option>' + opts.map((o) =>
       '<option value="' + escapeHtml(o) + '"' + (o === val ? ' selected' : '') + '>' + escapeHtml(o) + '</option>'
     ).join('');
@@ -1931,7 +1972,7 @@ function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: ()
     // accounts only via getLeadRoster() (see Manage Users' Classification
     // field).
     if (!cachedUserRoster) {
-      ensureUserRosterLoaded().then(onNeedsRoster);
+      whenUserRosterLoads(rosterKey, onNeedsRoster);
       return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><select disabled aria-label="' + escapeHtml(def.label) + '"><option>Loading…</option></select></div>';
     }
     const optionsHtml = '<option value="">Select...</option>' + getLeadRoster(val as string).map(function (u) {
@@ -1941,7 +1982,7 @@ function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: ()
   }
   if (def.type === 'multiselect') {
     // Backed by the REAL account roster (same one the "Visible to"
-    // checklist-stage picker uses — see ensureUserRosterLoaded()), not a
+    // checklist-stage picker uses — see src/app/user-roster.ts), not a
     // free-text fieldOptions pool like a 'select' field — a Member has to
     // be a real, matchable account for isJobVisibleToMe() to work.
     // Checkbox value = username (what gets stored/matched), label =
@@ -1953,19 +1994,22 @@ function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: ()
     // independently), hence idPrefix.
     const selected = Array.isArray(val) ? (val as string[]) : [];
     if (!cachedUserRoster) {
-      ensureUserRosterLoaded().then(onNeedsRoster);
+      whenUserRosterLoads(rosterKey, onNeedsRoster);
       return '<div class="cf-field cf-field-wide"><label>' + escapeHtml(def.label) + '</label><div class="cf-multiselect-loading">Loading team roster…</div></div>';
     }
     const dropdownId = (idPrefix || '') + 'MsDropdown_' + def.key;
     const optionsId = dropdownId + '_options';
-    const optionsHtml = cachedUserRoster.length
-      ? cachedUserRoster.map((u) => '<label class="cf-multiselect-option"><input type="checkbox" data-field="' + def.key + '" value="' + escapeHtml(u.username) + '" data-min-tier="editor"' + (selected.indexOf(u.username) !== -1 ? ' checked' : '') + '> ' + escapeHtml(u.displayName) + '</label>').join('')
+    // Someone picked earlier whose account is gone still counts, so show them.
+    const people = cachedUserRoster.map((u) => ({ username: u.username, displayName: u.displayName }));
+    selected.forEach((who) => { if (!people.some((u) => u.username === who)) people.push({ username: who, displayName: who }); });
+    const optionsHtml = people.length
+      ? people.map((u) => '<label class="cf-multiselect-option"><input type="checkbox" data-field="' + def.key + '" value="' + escapeHtml(u.username) + '" data-min-tier="editor"' + (selected.indexOf(u.username) !== -1 ? ' checked' : '') + '> ' + escapeHtml(u.displayName) + '</label>').join('')
       : '<span class="cf-multiselect-empty">No team accounts yet</span>';
     return '<div class="cf-field cf-field-wide"><label>' + escapeHtml(def.label) + '</label>' +
       '<div class="ms-dropdown" id="' + dropdownId + '">' +
         '<button type="button" class="ms-dropdown-toggle" aria-label="' + escapeHtml(def.label) + ': ' + escapeHtml(msDropdownLabelText(selected.length)) + '" onclick="toggleMsDropdown(\'' + dropdownId + '\')"><span>' + msDropdownLabelText(selected.length) + '</span><span class="ms-dropdown-arrow">▾</span></button>' +
         '<div class="ms-dropdown-panel">' +
-          (cachedUserRoster.length ? '<div class="ms-dropdown-actions"><button type="button" data-min-tier="editor" onclick="msSetAll(\'' + optionsId + '\', true)">Select All</button><button type="button" data-min-tier="editor" onclick="msSetAll(\'' + optionsId + '\', false)">Unselect All</button></div>' : '') +
+          (people.length ? '<div class="ms-dropdown-actions"><button type="button" data-min-tier="editor" onclick="msSetAll(\'' + optionsId + '\', true)">Select All</button><button type="button" data-min-tier="editor" onclick="msSetAll(\'' + optionsId + '\', false)">Unselect All</button></div>' : '') +
           '<div class="cf-multiselect" id="' + optionsId + '">' + optionsHtml + '</div>' +
         '</div>' +
       '</div>' +
@@ -1976,7 +2020,7 @@ function renderFieldDefHtml(def: CustomFieldDef, val: unknown, onNeedsRoster: ()
     // a link button sets it, both next to Duplicate (job-folder.ts). The value rides along in this hidden
     // input so saving the job or card keeps it.
     const v = typeof val === 'string' ? val.trim() : '';
-    return '<input type="hidden" data-field="' + def.key + '" value="' + escapeHtml(v).replace(/"/g, '&quot;') + '">';
+    return '<input type="hidden" data-field="' + def.key + '" value="' + escapeHtml(v) + '">';
   }
   return '<div class="cf-field"><label>' + escapeHtml(def.label) + '</label><input type="text" data-field="' + def.key + '" data-min-tier="editor" aria-label="' + escapeHtml(def.label) + '" value="' + escapeHtml(val as string) + '" placeholder="Add ' + escapeHtml(def.label) + '..."></div>';
 }
@@ -1985,7 +2029,7 @@ function renderCustomFieldsGrid(values: Record<string, unknown>): void {
   values = values || {};
   const grid = document.getElementById('customFieldsGrid')!;
   const defs = CUSTOM_FIELD_DEFS.filter((d) => TEAM_FIELD_KEYS.indexOf(d.key) === -1);
-  grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', function () { renderCustomFieldsGrid(collectCustomFieldValues()); }, '')).join('');
+  grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', redrawCardFields, '')).join('');
   refreshFolderButtons(); // the folder / link buttons in the card window's title (job-folder.ts)
   applyPermissionGating(); // rebuilt on every card-modal open, outside renderAll()'s own sweep
 }
@@ -2001,8 +2045,20 @@ function renderTeamFieldsGrid(values: Record<string, unknown>): void {
   const grid = document.getElementById('teamFieldsGrid');
   if (!grid) return;
   const defs = CUSTOM_FIELD_DEFS.filter((d) => TEAM_FIELD_KEYS.indexOf(d.key) !== -1);
-  grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', function () { renderTeamFieldsGrid(collectCustomFieldValues()); }, '')).join('');
+  grid.innerHTML = defs.map((def) => renderFieldDefHtml(def, values[def.key] || '', redrawCardTeamFields, '')).join('');
   applyPermissionGating();
+}
+
+// The open card's stored fields, with anything not saved yet on top.
+function currentCardFields(): Record<string, unknown> {
+  const card = boardCards.find((c) => c.id === editingCardId);
+  return applyFieldEdits((card && card.customFields) || {}, cardEdits.fields);
+}
+function redrawCardTeamFields(): void { if (editingCardId != null) renderTeamFieldsGrid(currentCardFields()); }
+function redrawCardFields(): void {
+  if (editingCardId == null) return;
+  renderCustomFieldsGrid(currentCardFields());
+  redrawCardTeamFields();
 }
 
 function collectCustomFieldValues(): Record<string, unknown> {
@@ -2083,12 +2139,48 @@ function deleteAttachmentFile(key: string): void {
   }).catch(function (err) { console.error('Failed to delete attachment file ' + key, err); });
 }
 
+// The card an attachment belongs to, fixed when an upload starts: it goes
+// there however long it takes, whatever is open by then. A new job that isn't
+// saved yet has no card; its form keeps the files (draftArrayGetter) until the
+// job is created, which fills in cardId, or is abandoned, which sets `gone`.
+interface AttachmentTarget {
+  projectId: string;
+  cardId: string | null;
+  gone?: boolean;
+}
+
 interface AttachmentPanelConfig {
   draftArrayGetter: () => Attachment[];
   draftArraySetter: (arr: Attachment[]) => void;
   containerId: string;
   removeHandlerName: string;
-  flushFn: () => void;
+  getTarget: () => AttachmentTarget | null;
+}
+
+// Changes the stored list of the target's card, as it is right now, so a file
+// a teammate just added stays. False if there is no such card any more.
+function changeStoredAttachments(target: AttachmentTarget, change: (list: Attachment[]) => Attachment[]): boolean {
+  const isActive = target.projectId === activeProjectId;
+  const proj = projects[target.projectId];
+  const cards: BoardCard[] = isActive ? boardCards : ((proj && proj.boardCards) || []);
+  const card = target.cardId === null ? undefined : cards.find((c) => String(c.id) === String(target.cardId));
+  if (!card) return false;
+  card.attachments = change((card.attachments || []) as Attachment[]);
+  if (!isActive) {
+    // The user has switched projects since the upload started.
+    saveProjects();
+    pushProjectToShared(target.projectId);
+    return true;
+  }
+  saveBoardCards();
+  logActivity('updated card "' + card.title + '"');
+  if (isPanelActive('board')) renderBoard();
+  if (editingCardId === card.id) {
+    draftAttachments = card.attachments.slice();
+    renderAttachments();
+  }
+  refreshJobAttachmentsIfOpen(card.id);
+  return true;
 }
 
 function formatFileSize(bytes: number): string {
@@ -2102,7 +2194,7 @@ function formatFileSize(bytes: number): string {
 // handleJobAttachmentUpload()/handleAttachmentUpload(),
 // removeJobAttachment()/removeAttachment() — near-full duplicates of each
 // other, confirmed already drifted once). config shape: {draftArrayGetter,
-// draftArraySetter, containerId, removeHandlerName, flushFn} — the
+// draftArraySetter, containerId, removeHandlerName, getTarget} — the
 // getter/setter pair exists because each caller's draft array is
 // reassigned (filtered), not just mutated in place, so a plain reference
 // wouldn't see removals. removeHandlerName is the caller's own
@@ -2121,21 +2213,24 @@ function renderAttachmentPanel(config: AttachmentPanelConfig): void {
   container.innerHTML = items.map((att) => {
     const src = attachmentSrc(att);
     const thumb = att.isImage
-      ? '<img class="att-thumb" src="' + src + '">'
+      ? '<img class="att-thumb" src="' + escapeHtml(src) + '">'
       : '<div class="att-icon"><svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-3px;margin-right: var(--s-0-75)" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="4" width="18" height="16" rx="2" fill="#e8eaf6" stroke="#3949ab" stroke-width="1.5"/><circle cx="8" cy="9" r="1.8" fill="#f0ad4e"/><path d="M4 18l5-6 4 4 3-3 5 5" stroke="#3949ab" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>';
     return '<div class="attachment-item">' +
-      '<a href="' + src + '" download="' + escapeHtml(att.name) + '" target="_blank" style="display:flex;align-items:center;gap: var(--s-2-5);flex:1;min-width:0;text-decoration:none;">' +
+      '<a href="' + escapeHtml(src) + '" download="' + escapeHtml(att.name) + '" target="_blank" style="display:flex;align-items:center;gap: var(--s-2-5);flex:1;min-width:0;text-decoration:none;">' +
       thumb +
       '<div class="att-info"><span class="att-name">' + escapeHtml(att.name) + '</span><span class="att-size">' + formatFileSize(att.size) + '</span></div>' +
       '</a>' +
-      '<button class="att-remove" data-min-tier="editor" onclick="' + config.removeHandlerName + '(' + att.id + ')">×</button>' +
+      '<button class="att-remove" data-min-tier="editor" onclick="' + config.removeHandlerName + '(' + escapeHtml(JSON.stringify(att.id)) + ')">×</button>' +
       '</div>';
   }).join('');
   applyPermissionGating(); // rebuilt on every attachment change, outside renderAll()'s own sweep
 }
 
 function handleAttachmentPanelUpload(e: Event, config: AttachmentPanelConfig): void {
+  if (!hasMinTier('editor')) return;
   const files = Array.from((e.target as HTMLInputElement).files || []);
+  const target = config.getTarget();
+  if (!target) { showToast('There is no card to attach this to', 'error'); return; }
   files.forEach(function (file) {
     if (file.size > MAX_ATTACHMENT_SIZE) {
       showToast('"' + file.name + '" is too large (max 25MB)', 'error');
@@ -2143,7 +2238,7 @@ function handleAttachmentPanelUpload(e: Event, config: AttachmentPanelConfig): v
     }
     const localId = Date.now() + Math.random();
     uploadAttachmentFile(file).then(function (result) {
-      config.draftArrayGetter().push({
+      const item: Attachment = {
         id: localId,
         name: file.name,
         size: file.size,
@@ -2153,9 +2248,15 @@ function handleAttachmentPanelUpload(e: Event, config: AttachmentPanelConfig): v
         // would just render as a broken thumbnail.
         isImage: file.type.startsWith('image/') && file.type !== 'image/svg+xml',
         key: result.key,
-      });
-      renderAttachmentPanel(config);
-      config.flushFn();
+      };
+      if (target.cardId === null && !target.gone) {
+        config.draftArraySetter(config.draftArrayGetter().concat([item]));
+        renderAttachmentPanel(config);
+        return;
+      }
+      if (changeStoredAttachments(target, (list) => list.concat([item]))) return;
+      deleteAttachmentFile(result.key);
+      showToast('"' + file.name + '" was not attached: the job it was for is gone', 'error');
     }).catch(function (err) {
       console.error('Attachment upload failed', err);
       showToast('"' + file.name + '" failed to upload — ' + err.message, 'error');
@@ -2164,13 +2265,19 @@ function handleAttachmentPanelUpload(e: Event, config: AttachmentPanelConfig): v
   (e.target as HTMLInputElement).value = '';
 }
 
-function removeAttachmentPanelItem(id: number, config: AttachmentPanelConfig): void {
-  const items = config.draftArrayGetter();
-  const att = items.find(function (a) { return a.id === id; });
+// A duplicated job's attachments have text ids, an uploaded one's a number.
+function removeAttachmentPanelItem(id: number | string, config: AttachmentPanelConfig): void {
+  if (!hasMinTier('editor')) return;
+  const att = config.draftArrayGetter().find(function (a) { return String(a.id) === String(id); });
+  const without = (list: Attachment[]) => list.filter((a) => String(a.id) !== String(id));
+  const target = config.getTarget();
+  if (target && target.cardId === null) {
+    config.draftArraySetter(without(config.draftArrayGetter()));
+    renderAttachmentPanel(config);
+  } else if (!target || !changeStoredAttachments(target, without)) {
+    return;
+  }
   if (att && att.key) deleteAttachmentFile(att.key);
-  config.draftArraySetter(items.filter((a) => a.id !== id));
-  renderAttachmentPanel(config);
-  config.flushFn();
 }
 
 const CARD_ATTACHMENT_PANEL_CONFIG: AttachmentPanelConfig = {
@@ -2178,29 +2285,32 @@ const CARD_ATTACHMENT_PANEL_CONFIG: AttachmentPanelConfig = {
   draftArraySetter: function (arr) { draftAttachments = arr; },
   containerId: 'attachmentItems',
   removeHandlerName: 'removeAttachment',
-  flushFn: flushCardAutosave,
+  getTarget: function () { return editingCardId == null ? null : { projectId: activeProjectId as string, cardId: editingCardId }; },
 };
 function renderAttachments(): void { renderAttachmentPanel(CARD_ATTACHMENT_PANEL_CONFIG); }
 function handleAttachmentUpload(e: Event): void { handleAttachmentPanelUpload(e, CARD_ATTACHMENT_PANEL_CONFIG); }
-function removeAttachment(id: number): void { removeAttachmentPanelItem(id, CARD_ATTACHMENT_PANEL_CONFIG); }
+function removeAttachment(id: number | string): void { removeAttachmentPanelItem(id, CARD_ATTACHMENT_PANEL_CONFIG); }
 
 // ===== MANAGE CUSTOM FIELD OPTIONS =====
+let fieldOptionsWhenOpened: string | null = null;
+
 function openManageFields(): void {
+  fieldOptionsWhenOpened = JSON.stringify(fieldOptions);
   renderManageFieldsBody();
   openModal('manageFieldsModal');
 }
 
 function closeManageFields(): void {
   closeModal('manageFieldsModal', function () {
-    saveFieldOptions();
+    // Only when a choice was added or removed: this sends the whole list.
+    if (JSON.stringify(fieldOptions) !== fieldOptionsWhenOpened) saveFieldOptions();
+    fieldOptionsWhenOpened = null;
     // Both the card modal and Job Manager can have this open behind it —
     // refresh whichever grid(s) actually exist right now, so a newly
     // added/removed option (Job Type, Timeframe, etc.) shows up in an open
     // field's dropdown immediately instead of only after reopening.
-    if (document.getElementById('customFieldsGrid')) renderCustomFieldsGrid(collectCustomFieldValues());
-    if (document.getElementById('teamFieldsGrid')) renderTeamFieldsGrid(collectCustomFieldValues());
-    if (document.getElementById('jmCustomFieldsGrid')) renderJobCustomFieldsGrid(collectJobCustomFieldValues());
-    if (document.getElementById('jmTeamFieldsGrid')) renderJobTeamFieldsGrid(collectJobCustomFieldValues());
+    redrawCardFields();
+    redrawJobFormFields();
   });
 }
 
@@ -2213,12 +2323,18 @@ function renderManageFieldsBody(): void {
   const selectDefs = CUSTOM_FIELD_DEFS.filter((d) => d.type === 'select');
   const groups = selectDefs.map((def) => buildManageFieldGroup(def.key, def.label));
   container.innerHTML = groups.join('');
+  // The option's text rides in a data attribute rather than inside an inline
+  // onclick, where a quote in it (6" wall) broke the button.
+  container.onclick = function (e) {
+    const btn = (e.target as HTMLElement).closest('.manage-field-remove') as HTMLElement | null;
+    if (btn) removeFieldOption(btn.dataset.fieldKey!, btn.dataset.option!);
+  };
 }
 
 function buildManageFieldGroup(key: string, label: string): string {
   const opts = fieldOptions[key] || [];
   const chips = opts.map((o) => '<span class="manage-field-chip">' + escapeHtml(o) +
-    '<button onclick="removeFieldOption(\'' + key + '\', \'' + o.replace(/'/g, "\\'") + '\')">×</button></span>').join('');
+    '<button type="button" class="manage-field-remove" data-field-key="' + escapeHtml(key) + '" data-option="' + escapeHtml(o) + '" aria-label="Remove ' + escapeHtml(o) + '">×</button></span>').join('');
   return '<div class="manage-field-group">' +
     '<h5>' + escapeHtml(label) + '</h5>' +
     '<div class="manage-field-chips">' + (chips || '<span style="font-size: var(--t-xs);color:var(--text-light);">No options yet</span>') + '</div>' +
@@ -2312,6 +2428,7 @@ export {
   renderCustomFieldsGrid,
   renderTeamFieldsGrid,
   collectCustomFieldValues,
+  redrawCardTeamFields,
   MAX_ATTACHMENT_SIZE,
   attachmentDownloadUrl,
   attachmentSrc,
@@ -2320,6 +2437,7 @@ export {
   formatFileSize,
   renderAttachmentPanel,
   handleAttachmentPanelUpload,
+  type AttachmentTarget,
   removeAttachmentPanelItem,
   renderAttachments,
   handleAttachmentUpload,
