@@ -32,22 +32,80 @@ test('mergeTombstones: tolerates an undefined first argument (a project with no 
   expect(Object.keys(result)).toEqual(['new-id']);
 });
 
-test('Escape key closes the settings menu, the job drawer, and a member multi-select dropdown all at once', async ({ page }) => {
+const openJob = async (page) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   await page.goto(APP_URL);
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
-
-  const jobId = await page.evaluate(() => jobs[0].id);
-  await page.evaluate((id) => editJob(id), jobId);
-  await page.evaluate(() => toggleSettingsMenu());
+  await page.evaluate(() => editJob(jobs[0].id));
   await expect(page.locator('#formArea')).toHaveClass(/open/);
+};
+
+test('Escape closes only the top layer: the settings menu first, then the job drawer', async ({ page }) => {
+  await openJob(page);
+  await page.evaluate(() => toggleSettingsMenu());
   await expect(page.locator('#settingsDropdown')).toHaveClass(/show/);
 
   await page.keyboard.press('Escape');
-
-  await expect(page.locator('#formArea')).not.toHaveClass(/open/);
   await expect(page.locator('#settingsDropdown')).not.toHaveClass(/show/);
+  await expect(page.locator('#formArea')).toHaveClass(/open/);
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#formArea')).not.toHaveClass(/open/);
+});
+
+test('Escape closes only the top layer: member list, then the dialog on top, then the one under it, then the drawer', async ({ page }) => {
+  await openJob(page);
+  await page.evaluate(() => { openEditCard(boardCards[0].id); openManageFields(); });
+  // A member list open inside the dialog on top.
+  await page.evaluate(() => {
+    const d = document.createElement('div');
+    d.className = 'ms-dropdown open';
+    document.getElementById('manageFieldsBody').appendChild(d);
+  });
+  const state = () => page.evaluate(() => ({
+    list: !!document.querySelector('.ms-dropdown.open'),
+    fields: document.getElementById('manageFieldsModal').classList.contains('show'),
+    card: document.getElementById('cardModal').classList.contains('show'),
+    drawer: document.getElementById('formArea').classList.contains('open'),
+  }));
+  expect(await state()).toEqual({ list: true, fields: true, card: true, drawer: true });
+  await page.keyboard.press('Escape');
+  expect(await state()).toEqual({ list: false, fields: true, card: true, drawer: true });
+  await page.keyboard.press('Escape');
+  expect(await state()).toEqual({ list: false, fields: false, card: true, drawer: true });
+  await page.keyboard.press('Escape');
+  expect(await state()).toEqual({ list: false, fields: false, card: false, drawer: true });
+  await page.keyboard.press('Escape');
+  expect(await state()).toEqual({ list: false, fields: false, card: false, drawer: false });
+});
+
+test('Escape with Notifications open over the job drawer closes only Notifications', async ({ page }) => {
+  await openJob(page);
+  await page.evaluate(() => { document.getElementById('notifyPanel').hidden = false; });
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#notifyPanel')).toBeHidden();
+  await expect(page.locator('#formArea')).toHaveClass(/open/);
+});
+
+test('a backdrop click closes only the top dialog, and only when the press began on the backdrop', async ({ page }) => {
+  await openJob(page);
+  await page.evaluate(() => { openEditCard(boardCards[0].id); openManageFields(); });
+  await page.mouse.click(5, 5);
+  await expect(page.locator('#manageFieldsModal')).not.toHaveClass(/show/);
+  await expect(page.locator('#cardModal')).toHaveClass(/show/);
+
+  // Selecting text in a box and letting go beside the dialog.
+  const box = await page.locator('#c_title').boundingBox();
+  await page.mouse.move(box.x + 5, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(5, 5);
+  await page.mouse.up();
+  await expect(page.locator('#cardModal')).toHaveClass(/show/);
+
+  await page.mouse.click(5, 5);
+  await expect(page.locator('#cardModal')).not.toHaveClass(/show/);
+  await expect(page.locator('#formArea')).toHaveClass(/open/);
 });
 
 test('click-outside: clicking outside the open job drawer closes it, but the click that opened it does not', async ({ page }) => {

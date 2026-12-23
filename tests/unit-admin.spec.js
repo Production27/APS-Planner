@@ -221,7 +221,7 @@ test('resetUserPasswordUI: an empty prompt cancels, a filled one resets the targ
   expect(capturedBody.newPassword).toBe('newpassword123');
 });
 
-test('removeUserUI: declining the confirm leaves the account intact; accepting removes it and clears the roster cache', async ({ page }) => {
+test('removeUserUI: declining the confirm leaves the account intact; accepting removes it and fetches the team list again', async ({ page }) => {
   await seedSession(page, { role: 'admin' });
   await mockRoomWebSocket(page);
   let removeCalled = false;
@@ -230,6 +230,11 @@ test('removeUserUI: declining the confirm leaves the account intact; accepting r
     route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
   await page.route(WORKER_ORIGIN + '/users/list', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ users: [] }) });
+  });
+  let rosterCalls = 0;
+  await page.route(WORKER_ORIGIN + '/users/roster', (route) => {
+    rosterCalls++;
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ users: [] }) });
   });
   await page.goto(APP_URL);
@@ -241,9 +246,10 @@ test('removeUserUI: declining the confirm leaves the account intact; accepting r
   expect(removeCalled).toBe(false);
 
   await page.evaluate(() => { cachedUserRoster = [{ username: 'bob', displayName: 'Bob Builder' }]; });
+  const callsBefore = rosterCalls;
   page.once('dialog', (d) => d.accept());
   await page.evaluate(() => removeUserUI('bob', 'Bob Builder'));
   await expect.poll(() => removeCalled).toBe(true);
-  const rosterAfter = await page.evaluate(() => cachedUserRoster);
-  expect(rosterAfter).toBeNull();
+  // Asked for again; the old list stays in use until the answer is here.
+  await expect.poll(() => rosterCalls).toBe(callsBefore + 1);
 });

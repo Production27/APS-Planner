@@ -194,7 +194,6 @@ export function initAssistant(): void {
     });
   }
   document.getElementById('assistantBtn')?.addEventListener('click', toggleAssistant);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isAssistantOpen()) closeAssistant(true); });
   document.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     if (isAssistantOpen() && t.isConnected && !t.closest('#assistantPanel, #assistantBtn')) closeAssistant();

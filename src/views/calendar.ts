@@ -38,7 +38,7 @@ import { findJob, findTask, getPhaseCard } from '../core/models';
 import { openModal, closeModal, showToast, moveTooltip, hideTooltip, msDropdownLabelText, onPanelResize, isPanelActive } from '../utils/ui';
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';
-import { ensureUserRosterLoaded } from '../app/user-roster';
+import { whenUserRosterLoads } from '../app/user-roster';
 import { renderCalBarsInto, type CalBarProps, type CalBarContent, type CalBarSegmentBlock } from './calendar-bar';
 import { renderWeekHourLabelsInto, renderWeekHourColsInto, type HourLabel, type WeekHourColumn, type WeekTimedEvent } from './calendar-hourgrid';
 import { getCalendarViewOptions, filterCalendarJobs, renderCalendarFilterBar } from './calendar-filters';
@@ -382,7 +382,7 @@ function toggleCalendarEventVisibilityFields(preSelected: string[] | null): void
   const selected = preSelected || collectCalendarEventVisibilityMembers();
   if (!cachedUserRoster) {
     list.innerHTML = '<span class="cf-multiselect-loading">Loading team roster…</span>';
-    ensureUserRosterLoaded().then(function () { toggleCalendarEventVisibilityFields(selected); });
+    whenUserRosterLoads('calendarEvent', function () { toggleCalendarEventVisibilityFields(selected); });
     return;
   }
   list.innerHTML = cachedUserRoster.length
@@ -442,7 +442,13 @@ function saveCalendarEventFromModal(): void {
   const repeatUntil = (document.getElementById('ce_repeat_until') as HTMLInputElement).value;
   const color = (document.getElementById('ce_color') as HTMLInputElement).value;
   const visibility = (document.getElementById('ce_visibility') as HTMLSelectElement).value;
-  const visibleMembers = visibility === 'members' ? collectCalendarEventVisibilityMembers() : [];
+  let visibleMembers = visibility === 'members' ? collectCalendarEventVisibilityMembers() : [];
+  // The member list hasn't loaded, so nothing on it was drawn or ticked:
+  // keep who the event was already shared with instead of saving "nobody".
+  if (visibility === 'members' && !cachedUserRoster) {
+    const stored = editingCalendarEventId ? calendarEvents.find((e) => e.id === editingCalendarEventId) : null;
+    visibleMembers = (stored && stored.visibleMembers) || [];
+  }
 
   if (editingCalendarEventId) {
     const evt = calendarEvents.find((e) => e.id === editingCalendarEventId);
