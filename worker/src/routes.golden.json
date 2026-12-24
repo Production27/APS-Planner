@@ -584,7 +584,7 @@
   "401 | application/json | - | {\"error\":\"unauthorized\"}": "admin"
  },
  "POST /hub/mail/send-report": {
-  "409 | application/json | - | {\"error\":\"no report was saved for 2026-12-23\"}": "hub key",
+  "409 | application/json | - | {\"error\":\"no report was saved for <today>\"}": "hub key",
   "401 | application/json | - | {\"error\":\"unauthorized\"}": "admin"
  },
  "POST /hub/mail/done": {

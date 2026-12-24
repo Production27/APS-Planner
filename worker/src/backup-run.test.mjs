@@ -230,7 +230,7 @@ test('clearing out: past the first page of names, told in the audit log first, d
   const t = setup({ page: 7 });
   t.kv.set(RETENTION_KEY, JSON.stringify({ since: 0, listed: [] })); // these rules have been running all along
   const now = Date.now(), all = [];
-  for (let i = 0; i < 300; i++) all.push(named('teamsync', now - i * 6 * HOUR)); // 75 days, four a day
+  for (let i = 0; i < 300; i++) all.push(named('teamsync', now - HOUR - i * 6 * HOUR)); // 75 days, four a day, none of them just turning 7 or 60 days old
   all.forEach((k) => t.r2.set(k, '{}'));
   const odd = ['backups/teamsync-1.json', 'backups/teamsync-2020-01-01.json', 'backups/copy-' + new Date(now - 70 * DAYS).toISOString() + '.json', 'backups/' + new Date(now - 70 * DAYS).toISOString() + '.json', named('teamsync', now - 70 * DAYS).replace('.json', '.json.bak'), 'backups/x/teamsync-2020-01-01T00:00:00.000Z.json', 'backups/teamsync-2020-02-30T00:00:00.000Z.json'];
   odd.forEach((k) => t.r2.set(k, '{}'));
