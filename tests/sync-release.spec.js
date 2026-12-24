@@ -95,7 +95,7 @@ test('deleting a job right after editing it deletes it', async ({ browser }) => 
 test('a delete left over from a crash does not remove a job that a backup brought back since', async ({ browser }) => {
   await start();
   const backup = (await room.state()).projects;
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   await alice.page.evaluate(() => { promptDeleteJob('job1'); executeDelete(); });
   const kept = await crash(alice);
   expect(kept.teamsync_pending_deletes_v1).toContain('job1');
@@ -193,7 +193,7 @@ test('the calendar window saves only what was changed in it: a teammate’s move
 
 test('changed, changed back, crash before the server answered: the last value wins', async ({ browser }) => {
   await start();
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   alice.lose = (dir, msg) => dir === 'down' && (msg.type === 'ack' || msg.type === 'delta');
   await setJob(alice.page, 'job1', { notes: 'B' });
   await push(alice.page);
