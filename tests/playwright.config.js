@@ -15,14 +15,11 @@ module.exports = defineConfig({
     trace: 'off',
     timezoneId: 'America/Chicago',
   },
-  // A byte-perfect screenshot match is unrealistic even on the SAME OS/
-  // browser build — font hinting and anti-aliasing jitter a small number
-  // of pixels frame to frame regardless of any real content change (seen
-  // directly: a Home-dashboard screenshot failed at a 1% pixel diff, then
-  // passed on an identical re-run of the same commit). 2% absorbs that
-  // noise while still catching an actual visible change, which produces
-  // a far larger diff than rendering jitter ever does.
+  // How much of a picture may differ: 0.05%, about 460 of 921,600 pixels. It was
+  // 2%, which hid a moved heading and a changed page icon for ten days (and cards
+  // shifted by 14 pixels); 0.2% still missed them on the Board. On GitHub, the only
+  // place these compare, the pages came out the same ten times in a row.
   expect: {
-    toHaveScreenshot: { maxDiffPixelRatio: 0.02 },
+    toHaveScreenshot: { maxDiffPixelRatio: 0.0005 },
   },
 });
