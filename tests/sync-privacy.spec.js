@@ -101,7 +101,8 @@ test('what an older visit left in this browser goes quietly once the server no l
   await expect.poll(() => has(ed)).toEqual({ jobs: 'job1,job3', cards: 'card-job1,card-job3', events: 'ev1' });
   await ed.settled();
   expect(await ed.notices()).toEqual([]);
-  expect(await ed.page.evaluate(() => JSON.stringify(Object.assign({}, localStorage)))).not.toMatch(SECRET);
+  // The browser's copy is written a quarter of a second after a change.
+  await expect.poll(() => ed.page.evaluate(() => JSON.stringify(Object.assign({}, localStorage)))).not.toMatch(SECRET);
   const p = await stored();
   expect([Object.keys(p.jobs).length, Object.keys(p.calendarEvents).length, p.deletedIds]).toEqual([3, 2, {}]);
 });
