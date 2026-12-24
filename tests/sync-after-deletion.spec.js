@@ -87,8 +87,8 @@ test('a browser whose copy could not be emptied does not claim it was, and start
 });
 
 test('a second tab that hears of the deletion later does not clear what was made since', async ({ browser }) => {
-  const first = await room.join(browser, { username: 'alice' });
-  const second = await room.join(browser, { username: 'alice', context: first.context });
+  const first = await room.join(browser, { username: 'alice', web: true });
+  const second = await room.join(browser, { username: 'alice', context: first.context, web: true });
   second.drop();
   await room.deleteEverything();
   await startedClean(first);
@@ -115,4 +115,27 @@ test('an old copy that another tab writes back while this one is being emptied d
   await room.deleteEverything();
   await startedClean(alice);
   expect(await stored()).not.toMatch(OLD);
+});
+
+test('a tab that learns of the deletion late takes back the old copy it wrote meanwhile', async ({ browser }) => {
+  const first = await room.join(browser, { username: 'alice', web: true });
+  const second = await room.join(browser, { username: 'alice', context: first.context, web: true });
+  second.drop();
+  // The mark of the deletion reaches the second tab late.
+  await second.page.evaluate(() => {
+    const real = Storage.prototype.getItem;
+    window.late = true;
+    Storage.prototype.getItem = function (k) { return window.late && k === 'aps-planner:wiped' ? null : real.call(this, k); };
+    window.addEventListener('storage', (e) => { if (window.late && e.key === 'aps-planner:wiped') e.stopImmediatePropagation(); }, true);
+  });
+  await room.deleteEverything();
+  await startedClean(first);
+  // The first tab's own new copy is in already, so nothing else will replace the old one.
+  await first.page.evaluate(() => { flushProjectsToLocalCache(); });
+  await expect.poll(async () => JSON.parse(await kept(first.page))[0].length).toBe(1);
+  await first.page.waitForTimeout(600);
+  await second.page.evaluate(() => { flushProjectsToLocalCache(); });
+  await expect.poll(() => kept(first.page)).toMatch(OLD);
+  await second.page.evaluate(() => { window.late = false; window.dispatchEvent(new StorageEvent('storage', { key: 'aps-planner:wiped', newValue: localStorage.getItem('aps-planner:wiped') })); });
+  await expect.poll(() => kept(first.page)).not.toMatch(OLD);
 });

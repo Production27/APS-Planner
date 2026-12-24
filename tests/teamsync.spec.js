@@ -2837,7 +2837,8 @@ test('gantt (phone): job names stay on screen while scrolling, and off-screen ro
   });
 
   // Scroll so the long bar's start is well off the left edge.
-  const result = await page.evaluate((longName) => {
+  // Tried again if the chart was drawn just then: it puts its own scroll place back.
+  const scrolled = () => page.evaluate((longName) => {
     const tb = document.getElementById('timelineBody');
     const host = Array.from(document.querySelectorAll('.job-span-name-wrap, .task-bar'))
       .find((el) => (el.querySelector('.task-bar-job-tag')?.textContent || '').includes(longName));
@@ -2848,7 +2849,8 @@ test('gantt (phone): job names stay on screen while scrolling, and off-screen ro
       edges: Array.from(document.querySelectorAll('.gantt-pin-edge')).map((e) => e.textContent),
     })));
   }, names[0]);
-  expect(result.shift).toBeGreaterThanOrEqual(150);
+  let result;
+  await expect.poll(async () => { result = await scrolled(); return result.shift; }).toBeGreaterThanOrEqual(150);
   expect(result.edges.some((t) => t.includes(names[1]) && t.includes('›'))).toBe(true);
 
   // Desktop: nothing pinned, no edge labels.
