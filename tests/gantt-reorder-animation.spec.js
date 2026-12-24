@@ -37,6 +37,7 @@ test('two overlapping renders do not make the connector jump backward', async ({
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
   await waitForGanttReady(page);
+  await page.waitForTimeout(1500);   // the opening movement has to be over before one is measured
 
   const setup = await page.evaluate(() => {
     const jobA = jobs[0];
@@ -108,6 +109,7 @@ test('two overlapping renders do not make a bar jump backward', async ({ page })
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
   await waitForGanttReady(page);
+  await page.waitForTimeout(1500);   // the opening movement has to be over before one is measured
 
   const setup = await page.evaluate(() => {
     const jobA = jobs[0];
@@ -180,6 +182,7 @@ test('a job-span bar\'s invisible click-target does not lag behind its own borde
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
   await waitForGanttReady(page);
+  await page.waitForTimeout(1500);   // the opening movement has to be over before one is measured
 
   const setup = await page.evaluate(() => {
     const jobA = jobs[0];

@@ -210,7 +210,7 @@ test('changed, changed back, crash before the server answered: the last value wi
 
 test('a device without room: the status says changes are not kept there, and what an earlier visit left is not thrown away', async ({ browser }) => {
   await start();
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   alice.drop();
   await setJob(alice.page, 'job1', { notes: 'From the earlier visit' });
   await push(alice.page);

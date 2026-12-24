@@ -1,6 +1,9 @@
 // @ts-check
 const { defineConfig } = require('@playwright/test');
 
+// The office's clock everywhere, also on GitHub (UTC): the app works by the company's day.
+process.env.TZ = 'America/Chicago';
+
 // file:// for source or the exact staged CI page. Offline tests serve _site over localhost.
 module.exports = defineConfig({
   testDir: '.',
@@ -8,6 +11,7 @@ module.exports = defineConfig({
   reporter: 'list',
   use: {
     trace: 'retain-on-failure',
+    timezoneId: 'America/Chicago',
   },
   // A byte-perfect screenshot match is unrealistic even on the SAME OS/
   // browser build — font hinting and anti-aliasing jitter a small number

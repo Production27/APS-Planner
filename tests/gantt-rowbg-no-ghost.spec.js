@@ -23,6 +23,7 @@ test('row-bg never animates during a multi-row cascade (no ghosting)', async ({ 
   await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
   await page.evaluate(() => switchTabMorphed('gantt'));
   await waitForGanttReady(page);
+  await page.waitForTimeout(1500);   // the opening movement has to be over before one is measured
 
   const setup = await page.evaluate(() => {
     const jobA = jobs[0];
