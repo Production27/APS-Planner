@@ -120,7 +120,8 @@ export async function ask(method, path, who) {
   const body = method === 'GET' ? undefined : who.raw || JSON.stringify(who.token ? { token: who.token } : {});
   let res;
   try { res = await worker.fetch(new Request(url, { method, headers, body }), env, { waitUntil() {}, passThroughOnException() {} }); } catch (e) { return 'throws ' + e.name; }
-  const text = await res.text();
+  // Today's date is not part of the answer: the record has to hold tomorrow too.
+  const text = (await res.text()).replace(/(no report was saved for )\d{4}-\d\d-\d\d/, '$1<today>');
   let said = '';
   if (res.status >= 400) said = text.length > 300 ? 'page' : text;
   else { try { const d = JSON.parse(text); said = d && typeof d === 'object' ? Object.keys(d).sort().join(',') : text; } catch (e) { said = res.headers.get('Location') ? 'redirect' : 'text'; } }

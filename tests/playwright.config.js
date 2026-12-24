@@ -10,7 +10,9 @@ module.exports = defineConfig({
   fullyParallel: true,
   reporter: 'list',
   use: {
-    trace: 'retain-on-failure',
+    // Recording every test is most of what a run costs. When one fails, run just
+    // that again with a recording: npm test -- --last-failed --trace=on
+    trace: 'off',
     timezoneId: 'America/Chicago',
   },
   // A byte-perfect screenshot match is unrealistic even on the SAME OS/

@@ -20,8 +20,9 @@
   "vars": {
     // "on": pages still running the app from before sync version 3 can no
     // longer save (src/room-do.ts, refusesOldApps()). Turn it on, and deploy
-    // the Worker again, only after the new app is out: server, app, then this.
-    "REFUSE_OLD_APPS": "off"
+    // the Worker again, only after the new app is out: server, app, then this. On since
+    // 2026-12-24. Set it to "off" and deploy before ever putting an older app back.
+    "REFUSE_OLD_APPS": "on"
   },
 
   "durable_objects": {

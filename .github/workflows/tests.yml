@@ -1,0 +1,56 @@
+name: Full tests
+
+# The whole test suite for a branch, on GitHub's computers, split in four. Never deploys.
+# main has its own full run, before it goes live: deploy.yml.
+on:
+  push:
+    branches-ignore: [main, status-data]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run typecheck:worker
+      - run: npm run test:worker
+      - run: node --test .github/status/check.test.mjs
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      # See deploy.yml: a source we don't use, which can break the install.
+      - run: sudo rm -f /etc/apt/sources.list.d/google-chrome.list*
+      # This install has hung before; without a limit it takes the whole 15 minutes.
+      - run: npx playwright install --with-deps chromium
+        timeout-minutes: 5
+      - run: npm test -- --workers=4 --shard=${{ matrix.part }}/4
+        env:
+          TEAMSYNC_SITE: _site
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.part }}
+          path: test-results/
+          retention-days: 7
