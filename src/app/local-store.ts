@@ -95,6 +95,9 @@ async function emptyLocal(): Promise<boolean> {
   // The sign-in is never taken out, not even for a moment: another open tab
   // would see it gone and ask to sign in.
   Object.keys(localStorage).forEach(function (k) { if (KEPT.indexOf(k) === -1) localStorage.removeItem(k); });
+  return emptyDb();
+}
+async function emptyDb(): Promise<boolean> {
   if (typeof indexedDB === 'undefined') return true;
   dbPromise = null;   // an earlier try to open it may have failed
   const db = await openDb();
@@ -118,6 +121,9 @@ export function startCleanAfterWipe(wiped: unknown): boolean {
       if (storedWipe() !== wiped) {
         if (!(await emptyLocal())) throw new Error('something is still kept');
         if (storedWipe() !== wiped) localStorage.setItem(WIPED_KEY, String(wiped));
+        // Until that mark was there, another open tab could still write its old
+        // copy back into the emptied database. Now none can: empty it again.
+        if (!(await emptyDb())) { localStorage.removeItem(WIPED_KEY); throw new Error('something is still kept'); }
       }
       window.location.reload();
     } catch (e) {

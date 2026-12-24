@@ -75,7 +75,8 @@ test('Backups window: shows the age of the last good copy, warns when a part is 
   await expect(page.locator('#backupsList [data-action="download"]')).toHaveCount(1);
   await line.locator('select').selectOption('accounts');
   await expect(page.locator('#backupsList [data-action="download"]')).toHaveCount(0);
-  expect(asked).toEqual(['projects', 'accounts']);
+  await expect.poll(() => asked).toEqual(['projects', 'accounts']);
+  await expect(page.locator('#backupsList [data-action="restore"]')).toHaveCount(1);
   const said = [];
   page.on('dialog', (d) => { said.push(d.message()); d.accept(); });
   await page.evaluate(() => { const answers = ['Cat, nobody', 'RESTORE']; window.prompt = () => answers.shift(); });

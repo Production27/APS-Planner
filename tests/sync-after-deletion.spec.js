@@ -98,3 +98,21 @@ test('a second tab that hears of the deletion later does not clear what was made
   await startedClean(second);
   expect(await first.page.evaluate(() => localStorage.getItem('aps-planner:made-since'))).toBe('yes');
 });
+
+test('an old copy that another tab writes back while this one is being emptied does not stay', async ({ browser }) => {
+  const alice = await room.join(browser, { username: 'alice', web: true });
+  // The other tab's write, at the worst moment: just after the emptying, before
+  // this browser is marked as emptied.
+  await alice.page.evaluate(() => {
+    const real = IDBObjectStore.prototype.clear, old = JSON.stringify(projects);
+    let done = false;
+    IDBObjectStore.prototype.clear = function () {
+      const r = real.call(this);
+      if (!done) { done = true; this.transaction.db.transaction('kv', 'readwrite').objectStore('kv').put({ text: old, savedAt: Date.now() }, 'projects'); }
+      return r;
+    };
+  });
+  await room.deleteEverything();
+  await startedClean(alice);
+  expect(await stored()).not.toMatch(OLD);
+});

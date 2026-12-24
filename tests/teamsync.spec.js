@@ -2432,7 +2432,7 @@ test('maintenance mode admin toggle: turning it on sends the right request and u
   page.once('dialog', (d) => d.accept());
   await page.locator('#maintenanceEnableBtn').click();
 
-  expect(capturedBody.active).toBe(true);
+  await expect.poll(() => capturedBody && capturedBody.active).toBe(true);
   expect(capturedBody.message).toBe('Back in 15 minutes for a data migration.');
   await expect(page.locator('#maintenanceToggle')).toHaveClass(/active/);
   await expect(page.locator('#maintenanceEnableBtn')).toHaveText('Turn Off Maintenance Mode');
