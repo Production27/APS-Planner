@@ -23,7 +23,7 @@ test('random edits, drops and reconnects: nobody’s work disappears and everyon
   const pick = (list) => list[Math.floor(rnd() * list.length)];
   const room = await seededRoom();
   const clients = [];
-  for (const username of ['ann', 'ben', 'cat']) clients.push(await room.join(browser, { username }));
+  for (const username of ['ann', 'ben', 'cat']) clients.push(await room.join(browser, { username, web: true }));
   const columns = ['design', 'cut', 'panel'];     // each person's own task notes
   const own = {}, comments = new Set(), events = new Map(), shared = new Set(['']), log = new Set();
   let n = 0;

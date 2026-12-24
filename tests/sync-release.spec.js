@@ -28,7 +28,7 @@ async function crash(client) {
 
 test('with old apps refused, a tab that sends no versions is never let in, says it is offline, and its change is not stored', async ({ browser }) => {
   await start({ refuseOldApps: true });
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   alice.oldApp = true;
   alice.drop();
   await setJob(alice.page, 'job1', { notes: 'From an old tab' });
@@ -95,13 +95,13 @@ test('deleting a job right after editing it deletes it', async ({ browser }) => 
 test('a delete left over from a crash does not remove a job that a backup brought back since', async ({ browser }) => {
   await start();
   const backup = (await room.state()).projects;
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   await alice.page.evaluate(() => { promptDeleteJob('job1'); executeDelete(); });
   const kept = await crash(alice);
   expect(kept.teamsync_pending_deletes_v1).toContain('job1');
   await room.restoreBackup(backup);
   await alice.open({ beforeLoad: (page) => page.addInitScript((v) => {
-    const list = JSON.parse(v).map((p) => Object.assign(p, { until: Date.now() - 4000 }));   // it goes out a second after the page is back
+    const list = JSON.parse(v).map((p) => Object.assign(p, { until: Date.now() - 1000 }));   // it goes out four seconds after the page is back, once it is connected (sooner, it is set aside instead)
     localStorage.setItem('teamsync_pending_deletes_v1', JSON.stringify(list));
   }, kept.teamsync_pending_deletes_v1) });
   await expect.poll(() => alice.sent.some((m) => m.type === 'deleteFromMap'), { timeout: 15000 }).toBe(true);
@@ -193,7 +193,7 @@ test('the calendar window saves only what was changed in it: a teammate’s move
 
 test('changed, changed back, crash before the server answered: the last value wins', async ({ browser }) => {
   await start();
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   alice.lose = (dir, msg) => dir === 'down' && (msg.type === 'ack' || msg.type === 'delta');
   await setJob(alice.page, 'job1', { notes: 'B' });
   await push(alice.page);

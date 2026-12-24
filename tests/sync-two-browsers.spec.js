@@ -95,7 +95,7 @@ test('3. offline work on one job and a teammate’s work on another end up on ev
 
 test('4. an edit made on an old cached copy sends only that job', async ({ browser }) => {
   await start();
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   await alice.page.waitForTimeout(600);   // the local copy is written after a moment
   await alice.closeTab();
   const card2 = (await room.project(PROJECT)).boardCards['card-job2'];
@@ -130,7 +130,7 @@ test('5. when the server can’t save, the screen says so, the edit stays, and i
 
 test('6. a change made offline survives closing the tab', async ({ browser }) => {
   await start();
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   const bob = await room.join(browser, { username: 'bob' });
   alice.drop();
   await setTask(alice.page, 'job1', 'design', { notes: 'Written on the train' });

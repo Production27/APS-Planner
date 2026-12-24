@@ -207,8 +207,8 @@ test('a second tab doesn’t finish a delete the first one can still undo', asyn
 
 test('a tab closed with unsent changes hands them to a tab that is still open', async ({ browser }) => {
   await start();
-  const first = await room.join(browser, { username: 'alice' });
-  const second = await room.join(browser, { username: 'alice', context: first.context });
+  const first = await room.join(browser, { username: 'alice', web: true });
+  const second = await room.join(browser, { username: 'alice', context: first.context, web: true });
   second.drop();
   await setJob(second.page, 'job1', { notes: 'From the closed tab' });
   await push(second.page);

@@ -1051,6 +1051,8 @@ test('step page: Sold has Mark a job sold (the job picked from Bid), coming from
   await expect(page.locator('#stepBody .sh-how .sh-facts dd')).toHaveText(['Karl', 'The job is delivered', 'The invoice is sent']);
   await expect(page.locator('#stepBody .sh-how .sh-steps b')).toHaveText(['Real hours checked against the bid', 'Invoice sent']);
   await expect(page.locator('#stepBody .sh-how .sh-chip')).toHaveText(['Claude', 'Karl']);
+  // the browser tells the page a fold was opened a moment later
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await redraw(page);
   await expect(page.locator('#stepBody .sh-how')).toHaveAttribute('open', '');
   // the Sold walkthrough is closed after going to another step; the job picked is kept

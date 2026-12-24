@@ -468,17 +468,22 @@ bothWays('a finish date before the start a teammate just set is not saved: the s
 test('team list: a failure is one request and one message, tried again after a wait, and the open form then fills in', async ({ page }) => {
   await page.clock.install();
   const srv = { calls: 0, ok: false };
+  // The wait starts when the app has seen the failure, a moment after the request: only then move the clock.
+  let failures = 0;
+  page.on('console', (m) => { if (m.text().startsWith('Failed to load team roster')) failures++; });
   await seedSession(page);
   await page.route(WORKER_ORIGIN + '/users/roster', (route) => { srv.calls++; return srv.ok ? route.fulfill({ json: { users: ROSTER } }) : route.abort(); });
   await page.routeWebSocket(/\/room\?/, (ws) => { ws.send(JSON.stringify({ type: 'snapshot', projects: { p1: project() } })); });
   await page.goto(APP_URL);
   await page.waitForFunction(() => activeProjectId === 'p1' && jobs.length === 3);
-  await expect.poll(() => srv.calls).toBe(1);
+  await expect.poll(() => failures).toBe(1);
+  expect(srv.calls).toBe(1);
   await page.evaluate(() => { switchTab('board'); for (let i = 0; i < 5; i++) renderBoard(); editJob('a'); });
   await page.clock.runFor(2000);
   expect(srv.calls).toBe(1);
   await page.clock.runFor(31000);
-  await expect.poll(() => srv.calls).toBe(2);
+  await expect.poll(() => failures).toBe(2);
+  expect(srv.calls).toBe(2);
   srv.ok = true;
   await page.clock.runFor(61000);
   await expect.poll(() => srv.calls).toBe(3);

@@ -2432,7 +2432,7 @@ test('maintenance mode admin toggle: turning it on sends the right request and u
   page.once('dialog', (d) => d.accept());
   await page.locator('#maintenanceEnableBtn').click();
 
-  expect(capturedBody.active).toBe(true);
+  await expect.poll(() => capturedBody && capturedBody.active).toBe(true);
   expect(capturedBody.message).toBe('Back in 15 minutes for a data migration.');
   await expect(page.locator('#maintenanceToggle')).toHaveClass(/active/);
   await expect(page.locator('#maintenanceEnableBtn')).toHaveText('Turn Off Maintenance Mode');
@@ -2832,11 +2832,13 @@ test('gantt (phone): job names stay on screen while scrolling, and off-screen ro
     schedule(jobs[0], 0, 20);
     schedule(jobs[1], 21, 2);
     renderGantt();
-    return [jobs[0].name, jobs[1].name];
+    // The chart puts its scroll place back one frame after drawing: let it, or it undoes the scroll below.
+    return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r([jobs[0].name, jobs[1].name]))));
   });
 
   // Scroll so the long bar's start is well off the left edge.
-  const result = await page.evaluate((longName) => {
+  // Tried again if the chart was drawn just then: it puts its own scroll place back.
+  const scrolled = () => page.evaluate((longName) => {
     const tb = document.getElementById('timelineBody');
     const host = Array.from(document.querySelectorAll('.job-span-name-wrap, .task-bar'))
       .find((el) => (el.querySelector('.task-bar-job-tag')?.textContent || '').includes(longName));
@@ -2847,7 +2849,8 @@ test('gantt (phone): job names stay on screen while scrolling, and off-screen ro
       edges: Array.from(document.querySelectorAll('.gantt-pin-edge')).map((e) => e.textContent),
     })));
   }, names[0]);
-  expect(result.shift).toBeGreaterThanOrEqual(150);
+  let result;
+  await expect.poll(async () => { result = await scrolled(); return result.shift; }).toBeGreaterThanOrEqual(150);
   expect(result.edges.some((t) => t.includes(names[1]) && t.includes('›'))).toBe(true);
 
   // Desktop: nothing pinned, no edge labels.

@@ -108,7 +108,7 @@ class TestRoom {
 
   // `web`: the app comes from a web address instead of a file. Now and then
   // Chrome shows a file:// page none of what a tab closed just before had
-  // stored (measured under load: 17 of 380 times; from a web address 0 of 200),
+  // stored (measured on GitHub: 34 of 360 times; from a web address 0 of 360),
   // so tests about what a closed tab leaves behind need this.
   async join(browser, { username, role = 'admin', context, assignedProjectId = null, web = false } = {}) {
     await this.start();

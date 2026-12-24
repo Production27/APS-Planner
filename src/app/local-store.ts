@@ -8,6 +8,8 @@
 // finish a write, so flushProjectsToLocalCache() (src/app/project.ts)
 // also writes localStorage there when the data fits. Startup reads both
 // and uses the newer one.
+import { genId } from '../utils/id';
+
 const DB_NAME = 'teamsync-local';
 const STORE = 'kv';
 const PROJECTS_RECORD = 'projects';
@@ -15,6 +17,8 @@ const OPEN_TIMEOUT_MS = 3000;
 
 export interface LocalCopy { text: string; savedAt: number }
 
+// Which open page wrote a copy (takeBackOldCopy()).
+const PAGE_ID = genId();
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openDb(): Promise<IDBDatabase | null> {
@@ -62,8 +66,8 @@ export async function writeIdbProjects(copy: LocalCopy): Promise<boolean> {
   return new Promise(function (resolve) {
     try {
       const tx = db.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(copy, PROJECTS_RECORD);
-      tx.oncomplete = function () { resolve(true); };
+      tx.objectStore(STORE).put({ text: copy.text, savedAt: copy.savedAt, by: PAGE_ID }, PROJECTS_RECORD);
+      tx.oncomplete = function () { resolve(true); takeBackOldCopy(); };
       tx.onerror = function () { resolve(false); };
       tx.onabort = function () { resolve(false); };
     } catch (e) {
@@ -89,12 +93,29 @@ let startingClean = false;
 export function mayKeepLocally(): boolean {
   return !startingClean && storedWipe() === loadedAfterWipe;
 }
+// The mark another tab leaves after emptying this browser can arrive here a
+// moment late, and this page may have written its old copy in between. Once it
+// knows, it takes that copy out again; what another page wrote stays.
+async function takeBackOldCopy(): Promise<void> {
+  if (storedWipe() === loadedAfterWipe) return;
+  const db = await openDb();
+  if (!db) return;
+  try {
+    const store = db.transaction(STORE, 'readwrite').objectStore(STORE);
+    const req = store.get(PROJECTS_RECORD);
+    req.onsuccess = function () { if (req.result && req.result.by === PAGE_ID) store.delete(PROJECTS_RECORD); };
+  } catch (e) { /* closing */ }
+}
+if (typeof window !== 'undefined') window.addEventListener('storage', function (e) { if (e.key === WIPED_KEY && e.newValue) void takeBackOldCopy(); });
 // True only once the copy is seen to be gone. A database that couldn't be
 // opened or emptied may still hold the old jobs.
 async function emptyLocal(): Promise<boolean> {
   // The sign-in is never taken out, not even for a moment: another open tab
   // would see it gone and ask to sign in.
   Object.keys(localStorage).forEach(function (k) { if (KEPT.indexOf(k) === -1) localStorage.removeItem(k); });
+  return emptyDb();
+}
+async function emptyDb(): Promise<boolean> {
   if (typeof indexedDB === 'undefined') return true;
   dbPromise = null;   // an earlier try to open it may have failed
   const db = await openDb();
@@ -118,6 +139,9 @@ export function startCleanAfterWipe(wiped: unknown): boolean {
       if (storedWipe() !== wiped) {
         if (!(await emptyLocal())) throw new Error('something is still kept');
         if (storedWipe() !== wiped) localStorage.setItem(WIPED_KEY, String(wiped));
+        // Until that mark was there, another open tab could still write its old
+        // copy back into the emptied database. Now none can: empty it again.
+        if (!(await emptyDb())) { localStorage.removeItem(WIPED_KEY); throw new Error('something is still kept'); }
       }
       window.location.reload();
     } catch (e) {
