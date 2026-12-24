@@ -27,7 +27,7 @@ async function startedClean(who) {
 
 test('open and offline browsers with unsent changes start clean, and the room stays free of the old jobs', async ({ browser }) => {
   const alice = await room.join(browser, { username: 'alice' });
-  const bob = await room.join(browser, { username: 'bob' });
+  const bob = await room.join(browser, { username: 'bob', web: true });
   await expectSame(room, [alice, bob], PROJECT);
   alice.drop(); bob.drop();
   await setNotes(alice.page, 'job1', 'Offline, never sent');

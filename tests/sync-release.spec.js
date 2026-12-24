@@ -28,7 +28,7 @@ async function crash(client) {
 
 test('with old apps refused, a tab that sends no versions is never let in, says it is offline, and its change is not stored', async ({ browser }) => {
   await start({ refuseOldApps: true });
-  const alice = await room.join(browser, { username: 'alice' });
+  const alice = await room.join(browser, { username: 'alice', web: true });
   alice.oldApp = true;
   alice.drop();
   await setJob(alice.page, 'job1', { notes: 'From an old tab' });
