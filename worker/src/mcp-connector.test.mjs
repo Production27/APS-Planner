@@ -15,8 +15,10 @@ import { roomGateway, currentConnectorUser } from './mcp/handler.ts';
 import { isAllowedRedirectUri } from './mcp/policy.ts';
 import { buildNewJob } from './mcp/schedule.ts';
 import { MAINTENANCE_KV_KEY } from './maintenance.ts';
-import { runDueDeletion, DELETION_KV_KEY, DELETION_DELAY_MS } from './compliance.ts';
+import { runDueDeletion, DELETION_KV_KEY, DELETION_DELAY_MS, DELETION_TIMING } from './compliance.ts';
 import { AUDIT_PREFIX } from './audit.ts';
+
+DELETION_TIMING.waitMs = 0; // as in deletion.test.mjs: the 90 second wait is only for the real thing
 
 // ---- Fakes ----
 function makeKv() {

@@ -2832,7 +2832,8 @@ test('gantt (phone): job names stay on screen while scrolling, and off-screen ro
     schedule(jobs[0], 0, 20);
     schedule(jobs[1], 21, 2);
     renderGantt();
-    return [jobs[0].name, jobs[1].name];
+    // The chart puts its scroll place back one frame after drawing: let it, or it undoes the scroll below.
+    return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r([jobs[0].name, jobs[1].name]))));
   });
 
   // Scroll so the long bar's start is well off the left edge.
