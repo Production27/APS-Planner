@@ -121,6 +121,9 @@ test('a tab that learns of the deletion late takes back the old copy it wrote me
   const first = await room.join(browser, { username: 'alice', web: true });
   const second = await room.join(browser, { username: 'alice', context: first.context, web: true });
   second.drop();
+  // Its own routine save is done, so it writes only when told to below.
+  await second.page.evaluate(() => { flushProjectsToLocalCache(); });
+  await second.page.waitForTimeout(600);
   // The mark of the deletion reaches the second tab late.
   await second.page.evaluate(() => {
     const real = Storage.prototype.getItem;
