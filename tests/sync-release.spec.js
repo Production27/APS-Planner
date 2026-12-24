@@ -101,7 +101,7 @@ test('a delete left over from a crash does not remove a job that a backup brough
   expect(kept.teamsync_pending_deletes_v1).toContain('job1');
   await room.restoreBackup(backup);
   await alice.open({ beforeLoad: (page) => page.addInitScript((v) => {
-    const list = JSON.parse(v).map((p) => Object.assign(p, { until: Date.now() - 4000 }));   // it goes out a second after the page is back
+    const list = JSON.parse(v).map((p) => Object.assign(p, { until: Date.now() - 1000 }));   // it goes out four seconds after the page is back, once it is connected (sooner, it is set aside instead)
     localStorage.setItem('teamsync_pending_deletes_v1', JSON.stringify(list));
   }, kept.teamsync_pending_deletes_v1) });
   await expect.poll(() => alice.sent.some((m) => m.type === 'deleteFromMap'), { timeout: 15000 }).toBe(true);
