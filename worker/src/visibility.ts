@@ -30,7 +30,10 @@ const seesAllJobs = (v: Viewer) => !!v.seesAll || tierAtLeast(v.role, 'projectAd
 const seesAllEvents = (v: Viewer) => !!v.seesAll || v.role === 'projectAdmin';
 export function seesEverything(v: Viewer): boolean { return seesAllJobs(v) && seesAllEvents(v); }
 
-const listed = (list: unknown, v: Viewer) => Array.isArray(list) && list.indexOf(v.username) !== -1;
+// Accounts are lowercase (normalizeUsername()), but the app used to store names
+// as they were typed at sign-in: "PatSmith" made an event that is patsmith's.
+const isPerson = (name: unknown, v: Viewer) => !!name && String(name).trim().toLowerCase() === v.username.toLowerCase();
+const listed = (list: unknown, v: Viewer) => Array.isArray(list) && list.some((name) => isPerson(name, v));
 const membersOn = (card: AnyObj | undefined): string[] => {
   const m = card && card.customFields && card.customFields.members;
   return Array.isArray(m) ? m : [];
@@ -47,7 +50,7 @@ export function isJobVisibleTo(job: AnyObj, cards: AnyObj[], user: Viewer): bool
 export function isEventVisibleTo(evt: AnyObj, user: Viewer): boolean {
   const visibility = evt.visibility || 'all';
   if (visibility === 'all' || seesAllEvents(user)) return true;
-  if (visibility === 'private') return evt.createdBy === user.username;
+  if (visibility === 'private') return isPerson(evt.createdBy, user);
   if (visibility === 'members') return listed(evt.visibleMembers, user);
   return true;
 }

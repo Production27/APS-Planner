@@ -20,8 +20,11 @@ const SESSION_TOKEN_KEY = 'gantt_session_token_v1';
 export function getStoredDisplayName(): string {
   return localStorage.getItem(DISPLAY_NAME_KEY) || '';
 }
+// What was typed at sign-in, the way the account has it (the server's
+// normalizeUsername()): signed in as "PatSmith", you are "patsmith" on
+// every job and event that lists you.
 export function getStoredUsername(): string {
-  return localStorage.getItem(USERNAME_KEY) || '';
+  return (localStorage.getItem(USERNAME_KEY) || '').trim().toLowerCase();
 }
 export function getStoredSessionToken(): string {
   return localStorage.getItem(SESSION_TOKEN_KEY) || '';

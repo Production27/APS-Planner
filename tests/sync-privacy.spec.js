@@ -202,3 +202,16 @@ test('an event open in the calendar window that stops being shared: the window c
   await expect.poll(async () => (await has(ann)).events).toBe('ev1,priv');
   expect((await stored()).calendarEvents.priv.title).toBe('Salary talk');
 });
+
+test('signed in with capitals: your jobs, and the private events you made under that spelling, stay yours', async ({ browser }) => {
+  await start();
+  await room.send({
+    type: 'upsertProjectBatch', projectId: PROJECT, msgId: 'setup2', jobs: [], boardCards: [],
+    calendarEvents: [{ id: 'mine', title: 'Dentist', start: '2035-03-07', time: '', duration: 1, repeat: 'none', color: '#7e57c2', exceptions: {}, visibility: 'private', visibleMembers: [], createdBy: 'Ed' }],
+    base: { jobs: {}, boardCards: {}, calendarEvents: { mine: null } },
+  });
+  const ed = await room.join(browser, { username: 'ed', role: 'editor', web: true });
+  await ed.page.evaluate(() => localStorage.setItem('gantt_username_v1', 'Ed'));
+  expect(await has(ed)).toEqual({ jobs: 'job1,job3', cards: 'card-job1,card-job3', events: 'ev1,mine' });
+  expect(await ed.page.evaluate(() => [getVisibleJobs().length, calendarEvents.filter((e) => isCalendarEventVisibleToMe(e)).map((e) => e.id).sort().join()])).toEqual([2, 'ev1,mine']);
+});

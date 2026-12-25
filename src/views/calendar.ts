@@ -238,8 +238,10 @@ function isCalendarEventVisibleToMe(evt: CalendarEvent | null | undefined): bool
   const effectiveRole = getEffectiveRole();
   if (effectiveRole === 'projectAdmin') return true;
   const asUsername = viewAsUsername || getStoredUsername();
-  if (visibility === 'private') return evt.createdBy === asUsername;
-  if (visibility === 'members') return (evt.visibleMembers || []).indexOf(asUsername) !== -1;
+  // Older events have their maker's name as it was typed, capitals and all.
+  const isMe = function (name: unknown) { return !!name && String(name).trim().toLowerCase() === asUsername.toLowerCase(); };
+  if (visibility === 'private') return isMe(evt.createdBy);
+  if (visibility === 'members') return (evt.visibleMembers || []).some(isMe);
   return true;
 }
 

@@ -7,6 +7,7 @@ import { applyMessage } from './room-state.ts';
 import { writeFullRoom, readItemizedRoom } from './room-storage.ts';
 import { writeHub, cleanHubJob } from './hub.ts';
 import { makeFakeState, makeFakeWs } from './test-fakes.mjs';
+import { projectFor } from './visibility.ts';
 
 const who = (username, role = 'editor', extra = {}) => ({ username, displayName: username, role, assignedProjectId: null, proto: 2, sync: 3, ...extra });
 const card = (n, members) => ({ id: 'c' + n, jobId: 'j' + n, phaseId: null, title: 'SECRET card ' + n, column: 'x', customFields: { members }, updatedAt: 10 });
@@ -176,4 +177,15 @@ test('the Built page lists only the assigned project of a restricted account', a
   const list = async (user) => (await (await r.fetch(new Request('https://room/internal/built', { method: 'POST', body: JSON.stringify({ action: 'jobs', user }) }))).json()).jobs.map((j) => j.projectId);
   assert.deepEqual(await list(who('ed')), ['p1', 'p2']);
   assert.deepEqual(await list(who('ed', 'editor', { assignedProjectId: 'p2' })), ['p2']);
+});
+
+test('a name stored with capitals, as it was once typed at sign-in, is still that person, and no one else', () => {
+  const p = room().projects.p1;
+  p.boardCards.c1.customFields.members = ['Ed'];
+  p.calendarEvents.mine = event('mine', 'private', { createdBy: 'Ed' });
+  p.calendarEvents.some.visibleMembers = ['ED '];
+  p.calendarEvents.lost = event('lost', 'private', { createdBy: '' });
+  assert.deepEqual(ids(projectFor(p, who('ed'))), ['j1', 'c1', 'mine,open,some']);
+  assert.deepEqual(ids(projectFor(p, who('eddy'))), ['', '', 'open']);
+  assert.deepEqual(ids(projectFor(p, who('boss', 'admin'))), ['j1,j2', 'c1,c2', 'open,priv']);
 });

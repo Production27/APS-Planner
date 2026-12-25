@@ -592,8 +592,8 @@ export function isJobVisibleToMe(job: Job): boolean {
   if (hasMinTier('projectAdmin')) return true;
   const card = getPrimaryPhaseCard(job);
   const members = (card && card.customFields && (card.customFields as any).members) || [];
-  const asUsername = viewAsUsername || getStoredUsername();
-  return members.indexOf(asUsername) !== -1;
+  const asUsername = (viewAsUsername || getStoredUsername()).toLowerCase();
+  return members.some(function (m: unknown) { return !!m && String(m).trim().toLowerCase() === asUsername; });
 }
 
 export function getVisibleJobs(): Job[] {
