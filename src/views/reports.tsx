@@ -172,7 +172,7 @@ const WINDOW: Record<Gran, number> = { month: 12, quarter: 8, year: 5 };
 // ===== Colors =====
 
 // A stage's own board color when it has one; otherwise a slot from the
-// validated categorical palette (--rep-c1..8 in index.html), chosen by the
+// validated categorical palette (--rep-c1..8 in styles/), chosen by the
 // stage's position so a stage keeps the same color everywhere.
 function stageColor(colId: string): string {
   const i = BOARD_COLUMNS.findIndex((c) => c.id === colId);

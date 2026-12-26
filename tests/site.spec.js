@@ -10,7 +10,12 @@ test('published release carries its exact code, compact styles, local fonts and 
   expect(read('dist/app.bundle.js')).toBe(fs.readFileSync('dist/app.bundle.js','utf8'));
   expect(page.includes("const APP_VERSION = '"+read('version.txt').trim()+"';")).toBe(true);
   const css = html => html.match(/<style>([^]*?)<\/style>/)[1];
-  expect(css(page).length).toBeLessThan(css(fs.readFileSync('index.html','utf8')).length);
+  const files = fs.readdirSync('styles'), source = fs.readFileSync('index.html','utf8');
+  for (const file of files) expect(source).toContain('href="styles/'+file+'"');
+  expect(page).not.toContain('href="styles/');
+  const written = files.map(file => fs.statSync('styles/'+file).size).reduce((a,b) => a+b);
+  expect(css(page).length).toBeLessThan(written);
+  expect(css(page).length).toBeGreaterThan(written/4);
   for (const path of ['index.html','privacy/index.html','status/index.html']) {
     expect(/fonts\.g(oogleapis|static)/.test(read(path))).toBe(false);
   }

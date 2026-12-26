@@ -254,7 +254,7 @@ export function isGanttReorderAnimating(): boolean {
 // its OWN fixed baseline z-index in CSS specifically so the row reads
 // correctly internally — the name tag (70) always over the day-segments
 // (64), the outline (80) always over the tag, etc. (see each rule's own
-// spot in index.html). ganttReorderZIndexOffset's own comment covers WHY
+// spot in styles/gantt.css). ganttReorderZIndexOffset's own comment covers WHY
 // an animating row needs to out-rank another one it's crossing; giving
 // every element the exact SAME flat number to do that (this function's
 // first version) threw away that internal ordering too — with both rows'

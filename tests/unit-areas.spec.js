@@ -40,7 +40,7 @@ async function setup(page, { built = true, bunks = false, width = 1366, height =
     url = 'http://teamsync.test/index.html';
     await page.route('http://teamsync.test/**', route => {
       const path = new URL(route.request().url()).pathname;
-      if (!/^\/(index\.html|dist\/app\.bundle\.js|assets\/[\w./-]+|manifest\.webmanifest|version\.txt)$/.test(path)) return route.abort();
+      if (!/^\/(index\.html|dist\/app\.bundle\.js|assets\/[\w./-]+|styles\/[\w-]+\.css|manifest\.webmanifest|version\.txt)$/.test(path)) return route.abort();
       return route.fulfill({ path: fileURLToPath(new URL(path.slice(1), APP_URL)) });
     });
   }

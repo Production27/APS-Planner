@@ -1,0 +1,629 @@
+  /* ===== GANTT ===== */
+  .gantt-wrapper { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+  /* touch-action here (not just on .timeline-body) covers a pinch that
+     starts with a finger over the date header or task-list column too —
+     see the comment in setupScrollSync() on why the pinch listeners
+     themselves are bound at this level. */
+  .gantt-panels-row { display: flex; flex: 1; overflow: hidden; touch-action: pan-x pan-y; }
+  /* Slightly transparent (not the flat var(--card) fill) — same reasoning
+     as .timeline-body below: this 400px job/task-name column is a large
+     solid strip that would otherwise fully block a project's background
+     image (applyProjectBgVisual()) on its side of the chart. */
+  /* --gantt-left-w is set on <html> by the column resize handle (see
+     applyGanttLeftWidth() in gantt-column-resize.ts); 400px is the default. */
+  .left-panel {
+    width: var(--gantt-left-w, 400px); min-width: var(--gantt-left-w, 400px); background: rgba(255,255,255,0.8); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; z-index: 10; box-shadow: 2px 0 6px rgba(0,0,0,0.04);
+    position: relative;
+  }
+  /* Drag handle on the left panel's right edge. Sits just OUTSIDE the
+     panel (over the timeline's first few pixels) rather than straddling
+     it, so it never overlaps #leftBody's own scrollbar, which lives at the
+     panel's inner right edge on Windows. A grip in the header row (::before)
+     is always visible so people can find it; the full-height line
+     (::after) appears on hover/focus/drag. */
+  .gantt-col-resize {
+    position: absolute; top: 0; right: -10px; width: 11px; height: 100%; z-index: 12;
+    cursor: col-resize; background: transparent; outline: none;
+  }
+  .gantt-col-resize::before {
+    content: ''; position: absolute; top: 17px; left: 3px; width: 4px; height: 24px; border-radius: 2px;
+    background: #b9bfd0; transition: background 0.12s;
+  }
+  body.dark-mode .gantt-col-resize::before { background: #545454; }
+  .gantt-col-resize:hover::before, .gantt-col-resize:focus-visible::before, body.gantt-col-resizing .gantt-col-resize::before { background: var(--primary-light); }
+  .gantt-col-resize::after {
+    content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 2px;
+    background: var(--primary-light); opacity: 0; transition: opacity 0.12s;
+  }
+  .gantt-col-resize:hover::after, .gantt-col-resize:focus-visible::after, body.gantt-col-resizing .gantt-col-resize::after { opacity: 1; }
+  body.gantt-col-resizing, body.gantt-col-resizing * { cursor: col-resize !important; user-select: none !important; }
+  /* 58px — matches .timeline-header-wrap's height exactly (its own
+     content is precisely 24px .week-header + 34px .day-header, no
+     slack) so the task rows below line up with the bar rows next to
+     them instead of starting 10px lower. */
+  .left-header {
+    display: flex; background: var(--card); border-bottom: 1px solid var(--divider-strong);
+    font-weight: 600; font-size: var(--t-2xs); text-transform: uppercase; letter-spacing: 0.6px;
+    color: var(--text-light); height: 58px; flex-shrink: 0;
+  }
+  .left-header .col { padding: var(--s-2) var(--s-2-5); display: flex; align-items: center; border-right: 1px solid var(--divider-strong); }
+  .left-header .col-date { width: 104px; } .left-header .col-task { width: 90px; } .left-header .col-jobs { flex: 1; border-right: none; }
+  /* Bulk expand/collapse, in the Job column header right above the rows'
+     own ▸ arrows (see updateGanttBulkToggle() in gantt-view-state.ts): ▸ everything
+     folded, ▾ everything open, – a mix. */
+  .gantt-bulk-toggle {
+    width: 22px; height: 22px; margin-right: var(--s-2); flex-shrink: 0; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer;
+  }
+  .gantt-bulk-toggle:hover { background: var(--primary-tint); }
+  body.dark-mode .gantt-bulk-toggle:hover { background: rgba(255,255,255,0.1); }
+  .gantt-bulk-toggle svg { width: 13px; height: 13px; }
+  /* The pill's phone-only bulk toggle (and its divider). */
+  .gantt-zoom-pill .gantt-bulk-toggle-phone, .gantt-zoom-pill .gantt-bulk-toggle-phone-sep { display: none; }
+  @media (max-width: 480px) {
+    .gantt-zoom-pill button.gantt-bulk-toggle-phone { display: inline-flex; }
+    .gantt-zoom-pill .gantt-bulk-toggle-phone-sep { display: block; }
+  }
+  .left-body { overflow-y: auto; flex: 1; overflow-x: hidden; }
+  .left-body::-webkit-scrollbar { width: 6px; }
+  .left-body::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 3px; }
+  /* 40px — kept in sync with GANTT_ROW_H (see its declaration in
+     gantt-shared.ts), which drives the matching right-panel bar rows. */
+  .task-row { display: flex; height: 40px; border-bottom: 1px solid var(--divider); font-size: var(--t-sm); align-items: center; transition: background 0.15s; cursor: pointer; }
+  .task-row:hover { background: #f0f0f0; }
+  /* Empty rows below the last job (see TaskRowList in gantt-task-row.tsx):
+     the same lines and column widths as .task-row, nothing else. */
+  .task-row-fillers { overflow: hidden; }
+  .task-row-filler { display: flex; height: 40px; border-bottom: 1px solid var(--divider); }
+  .task-row-filler > div { height: 100%; border-right: 1px solid var(--divider); }
+  .task-row-filler > div:nth-child(1) { width: 104px; }
+  .task-row-filler > div:nth-child(2) { width: 90px; }
+  .task-row-filler > div:nth-child(3) { flex: 1; border-right: none; }
+  body.dark-mode .task-row-filler, body.dark-mode .task-row-filler > div { border-color: var(--border); }
+
+  .task-row .col { padding: 0 var(--s-2-5); border-right: 1px solid var(--divider); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 100%; display: flex; align-items: center; }
+  .task-row .col-date { width: 104px; color: var(--text-light); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+  /* Between Date and Job — a pill (same look as the phase/sub-phase pills
+     below) for a leaf row's own task, or on a folded/merged row, whichever
+     task it's "currently in" today (see gantt-left-panel.ts's findCurrentTask()).
+     Always clickable when present — isolates by board-column stage. */
+  .task-row .col-task { width: 90px; }
+  .task-row .col-task .task-row-pill { max-width: 100%; margin-left: 0; }
+  .task-row .col-jobs { flex: 1; border-right: none; font-weight: 500; color: var(--text); }
+  /* De-chromed, same treatment as the on-bar job tag (.task-bar-job-tag):
+     plain text in the job's own contrast-adjusted color, no background
+     chip. Two colors (see gantt-left-panel.ts's rowLabelColors()) rather than one,
+     picked via body.dark-mode below — a row sits on the app's plain card
+     background, which genuinely differs by theme (unlike a bar's own
+     fill), and toggling dark mode doesn't re-render an already-open row. */
+  /* Takes whatever room the column has (flex-basis auto) and only shrinks,
+     with an ellipsis, when trailing phase pills need the space — those
+     keep flex-shrink:0 — down to a 72px floor so it can never be squeezed
+     to nothing. Replaces an old fixed 90px cap that cut off names even in
+     a wide column. */
+  .task-row .col-jobs .task-row-name {
+    display: inline-block; flex: 0 1 auto; min-width: 72px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; vertical-align: middle;
+    font-size: var(--t-sm); font-weight: 700; line-height: 1.5;
+    padding: 1px var(--s-0-5); transition: transform 0.1s ease;
+    color: var(--jn-light);
+    /* A row's real background isn't perfectly flat (translucent panel,
+       alternating-row tint, hover) — a small same-direction shadow adds a
+       touch of edge definition as margin on top of rowLabelColors()'s own
+       contrast target, without looking like an outline/chip. */
+    text-shadow: 0 0.5px 1.5px rgba(255,255,255,0.5);
+  }
+  body.dark-mode .task-row .col-jobs .task-row-name { color: var(--jn-dark); text-shadow: 0 0.5px 1.5px rgba(0,0,0,0.5); }
+  /* See ganttFocusedJobId/toggleGanttJobFocus() — clicking the job name
+     (always shown here now, regardless of fold state) isolates the chart
+     to just this job. Nudges right instead of underlining/glowing — no
+     background chip left to decorate. */
+  .task-row .col-jobs .task-row-name.clickable { cursor: pointer; }
+  .task-row .col-jobs .task-row-name.clickable:hover { transform: translateX(2px); }
+  .task-row .col-jobs .task-row-name.focused { outline: 1.5px dashed currentColor; outline-offset: 2px; border-radius: 3px; }
+  .task-row .note-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); margin-left: var(--s-1-5); display: inline-block; }
+  /* The Task column's own pill (matches its Board column color — see
+     taskPillColors() in gantt-left-panel.ts) — a real colored chip, unlike the Job
+     column's bare labels below. Same placement the original design used,
+     before a detour through a separate right-hand lane. flex-shrink:0
+     (relevant in .col-jobs, a flex row) so a pill never gets squeezed down
+     illegibly small — when everything doesn't fit there, .col-jobs's own
+     overflow:hidden just clips whichever trailing pill(s) run past the
+     column edge. */
+  .task-row .col-date { color: var(--text-light); font-variant-numeric: tabular-nums; }
+  .task-row .task-row-pill { display: inline-block; flex-shrink: 0; font-size: var(--t-2xs); font-weight: 600; color: #fff; margin-left: var(--s-1-5); padding: 1px var(--s-2); border-radius: 6px; vertical-align: middle; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; }
+  .task-row .task-row-pill.collapsible { cursor: pointer; }
+  .task-row .task-row-pill.collapsible:hover { filter: brightness(0.96); }
+  .task-row .task-row-pill.focused { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--primary); }
+  body.dark-mode .task-row .task-row-pill.focused { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--primary-light); }
+  /* Job column's phase/sub-phase fold toggles — bare, same de-chromed
+     treatment as .task-row-name just above (and the on-bar phase/sub-
+     phase tags): no chip, plain text in the job's own color, chevron sized
+     up, hover-nudge instead of glow/underline. Overrides the chip-style
+     base rule above rather than a separate class from scratch, since
+     layout (display/margin/line-height/overflow) still applies either way. */
+  .task-row .task-row-pill.bare {
+    font-size: var(--t-sm); font-weight: 700; padding: 1px var(--s-0-5);
+    border-radius: 0; transition: transform 0.1s ease;
+    color: var(--rp-light);
+    text-shadow: 0 0.5px 1.5px rgba(255,255,255,0.5);
+  }
+  body.dark-mode .task-row .task-row-pill.bare { color: var(--rp-dark); text-shadow: 0 0.5px 1.5px rgba(0,0,0,0.5); }
+  .task-row .task-row-pill.bare.collapsible:hover { filter: none; transform: translateX(2px); }
+  .task-row .task-row-pill.bare.focused { box-shadow: none; outline: 1.5px dashed currentColor; outline-offset: 2px; border-radius: 3px; }
+  .task-row-pill-chev { font-size: 16px; font-weight: 900; margin-right: 2px; vertical-align: -2px; }
+
+  .right-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+
+  /* ===== TIMELINE HEADER (scrolls with body) ===== */
+  .timeline-header-wrap {
+    height: 58px; background: var(--card); border-bottom: 1px solid var(--divider-strong);
+    overflow: hidden;
+    flex-shrink: 0; position: relative;
+  }
+  .timeline-header {
+    /* Positioned via transform: translateX(), driven directly from
+       #timelineBody's scrollLeft (see setHeaderScroll()/setupScrollSync())
+       — not scrolled itself anymore. scrollLeft syncing between two
+       independently-scrollable elements could drift out of step whenever
+       their scrollWidth/clientWidth weren't exactly identical (e.g.
+       timelineBody reserves width for its own vertical scrollbar that
+       this element never had), which silently clamped this header's
+       scrollLeft short of matching the body once the gap grew large
+       enough — worse the farther right you scrolled. transform has no
+       ceiling of its own to clamp against, so it can't happen anymore. */
+    height: 58px; position: relative; overflow: visible;
+  }
+  .timeline-header .week-header {
+    position: absolute; top: 0; height: 24px;
+    border-left: 1px solid var(--divider-strong); display: flex;
+    align-items: center; justify-content: flex-start;
+    font-size: 11px; font-weight: 600; color: var(--text-light);
+    background: transparent; padding: var(--s-0-5) var(--s-2-5); box-sizing: border-box;
+    cursor: pointer; transition: background 0.2s;
+    user-select: none;
+  }
+  .timeline-header .week-header:hover { background: var(--chrome-hover); color: var(--text); }
+  .timeline-header .day-header {
+    position: absolute; top: 24px; height: 34px;
+    display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    font-size: var(--t-2xs); color: var(--text-light); background: transparent;
+    cursor: pointer; transition: background 0.2s, color 0.2s;
+    user-select: none;
+  }
+  .timeline-header .day-header:hover { background: var(--chrome-hover); }
+  /* Today's number sits in a red circle (Google Calendar style). */
+  .timeline-header .day-header .day-num {
+    font-weight: 600; font-size: var(--t-xs); color: var(--text);
+    width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%;
+  }
+  .timeline-header .day-header .day-name { font-size: var(--t-3xs); color: var(--text-faint); text-transform: uppercase; }
+  .timeline-header .day-header.weekend .day-num { color: var(--text-faint); font-weight: 500; }
+  .timeline-header .day-header.today-header .day-num { background: #d32f2f; color: #fff; }
+  .timeline-header .day-header.today-header .day-name { color: var(--accent-text); font-weight: 700; }
+
+  /* Slightly transparent, same reasoning as .cal-day above — lets a
+     project's background image (set on the panel itself, see
+     applyProjectBgVisual()) show through instead of being fully covered.
+     touch-action:pan-x pan-y — same idea as .calendar-days' pan-y: explicitly
+     allowing only single-touch panning (both axes, since this scrolls both
+     ways unlike the calendar grid) hands a 2-finger pinch straight to JS
+     (see handleGanttTouchMove()) instead of the browser's own page-zoom
+     fighting over it. */
+  .timeline-body { flex: 1; overflow: auto; position: relative; background: rgba(255,255,255,0.8); touch-action: pan-x pan-y; cursor: grab; }
+  .timeline-body::-webkit-scrollbar { width: 8px; height: 8px; }
+  .timeline-body::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+  /* Click-and-drag pan (see startGanttPan() in src/views/gantt-scroll.ts) — a
+     body-level class rather than one scoped to #timelineBody so the
+     grabbing cursor and disabled text-selection hold even when the mouse
+     briefly slips over a sibling element (the left panel, the toolbar)
+     mid-drag, same as how a native scrollbar drag doesn't un-grab just
+     because the cursor strayed off the track. */
+  body.gantt-panning, body.gantt-panning * { cursor: grabbing !important; user-select: none !important; }
+  .timeline-grid { position: relative; min-height: 100%; }
+  .grid-line {
+    position: absolute; top: 0; bottom: 0; width: 1px;
+    background: rgba(0,0,0,0.04); pointer-events: none;
+  }
+
+  /* ===== TASK BARS ===== */
+  /* height/top here are 26px/7px — kept in sync with GANTT_BAR_H/
+     GANTT_BAR_PAD, which is what actually positions each bar (the JS
+     always sets an inline top per row, beating this top value in
+     practice; it's kept matching anyway as the correct fallback/first-
+     paint value). */
+  .task-bar {
+    position: absolute; height: 26px; border-radius: 7px; top: 7px;
+    cursor: grab; transition: transform 0.15s, box-shadow 0.15s, filter 0.15s;
+    display: flex; align-items: center; padding: 0 var(--s-2);
+    font-size: var(--t-2xs); color: var(--gantt-bar-ink); font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    border: 1px solid rgba(0,0,0,0.08);
+  }
+  /* Applied only for the duration of animateReorderedBars()'s FLIP-style
+     move (see gantt-reorder.ts) — slowed and eased gently on purpose so a bar
+     changing row order (a job/task moving past another) is easy to
+     actually track, not just a barely-perceptible snap. Approved directly
+     against a working mockup (plain slide, no lift/bounce) rather than
+     guessed at. Not scoped to .task-bar: a job-span row's actual visible
+     content (border outline, job-name label, due marker, day-by-day
+     segments) are separate sibling elements over the transparent
+     .task-bar hit-target, plus the sidebar's own separate .task-row/
+     .row-bg for the same row and the connector lines linking a
+     multi-phase job's bars together (see allRowKeyedElements()/
+     redrawConnectorLinesLive() in gantt-reorder.ts) — every one of them gets this
+     same class. This class is just a state marker now (added/removed by
+     animateReorderedBars() to track "currently animating"); the actual
+     transition value — including its duration — is set inline from
+     gantt-reorder.ts's own GANTT_REORDER_MS constant, the one place that duration
+     is authored, so the connector-tracking loop it also feeds can never
+     quietly drift out of step with the transition itself the way two
+     separately-hand-tuned numbers (one here, one there) eventually would.
+     No CSS rule needed for the class itself — see gantt-reorder.ts. */
+  .task-bar:hover {
+    transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+    z-index: 50; filter: brightness(0.97);
+  }
+  /* A reorder swap (see GANTT_REORDER_MS/animateReorderedBars() in gantt-reorder.ts)
+     slides two bars past each other along the same vertical band, and the
+     user's own mouse cursor is typically still sitting right at the drop
+     point they just released — stationary while both bars glide underneath
+     it. Without this override, :hover above keeps applying (z-index and
+     filter/box-shadow aren't part of the animation's own inline
+     style.transform writes, so :hover's copies of THOSE properties still
+     take effect) to whichever bar's real, currently-animating position
+     happens to be under that fixed cursor spot at a given frame — and as
+     the two bars cross, that's ALTERNATELY each one of them, so the
+     elevated/brightened bar visibly flips back and forth mid-crossing.
+     Read as "the bars are switching places, then switching back" (Karl's
+     own description, confirmed against real screenshots of the actual
+     production drag) even though their real positions never reverse — this
+     was a stacking-order/highlight flicker riding on top of an otherwise
+     correct, monotonic slide. Matches .task-bar's own un-hovered values
+     exactly, so a bar mid-reorder now simply reads as not-hovered
+     regardless of where the cursor actually is.
+     .task-bar.gantt-bar-reorder:hover (3 selector components) already
+     outranks .task-bar:hover (2) on specificity alone, so this doesn't
+     depend on source order either. */
+  .task-bar.gantt-bar-reorder:hover {
+    box-shadow: 0 1px 3px rgba(0,0,0,0.15); z-index: auto; filter: none;
+  }
+  .task-bar.resizing { transition: none; z-index: 60; filter: brightness(1.08); box-shadow: 0 4px 14px rgba(0,0,0,0.3); cursor: ew-resize; }
+  .task-bar.moving { transition: none; z-index: 60; filter: brightness(1.08); box-shadow: 0 4px 14px rgba(0,0,0,0.3); cursor: grabbing; }
+  .task-bar.milestone { width: 18px !important; height: 18px; border-radius: 50%; padding: 0; top: 8px; justify-content: center; font-size: var(--t-3xs); }
+  .task-bar.due-marker-bar { border: 2px solid #fff; box-shadow: 0 0 0 1.5px var(--accent), 0 1px 3px rgba(0,0,0,0.25); }
+  /* Phase-boundary tick on a condensed bar — see the
+     task.isJobSpan block in renderGantt(). Taller than the bar itself so
+     the bottom few pixels "stick down" below it as a small flag marking
+     where one task ends and the next begins. Draggable (see
+     startTickResize()) to change that task's finish date, the tick
+     equivalent of a normal task bar's right-edge resize handle — a wider
+     invisible hit box than the visual line itself (via margin-left, which
+     doesn't affect the element's own "left" that the drag math and the
+     whole-job move's drag-along (see the isJobSpan branch in
+     applyBarMoveMove()) both read/write) since 2px is too thin to reliably
+     grab on its own. */
+  .job-span-task-tick {
+    position: absolute; width: 10px; margin-left: calc(-1 * var(--s-1-25)); height: 32px;
+    cursor: ew-resize; z-index: 65; pointer-events: auto;
+  }
+  .job-span-task-tick::after {
+    content: ''; position: absolute; left: 4px; top: 0; width: 2px; height: 100%;
+    background: rgba(255,255,255,0.9); box-shadow: 0 0 0 1px rgba(0,0,0,0.25); border-radius: 1px;
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .job-span-task-tick:hover::after, .job-span-task-tick.resizing::after {
+    background: #fff; box-shadow: 0 0 0 1.5px rgba(0,0,0,0.5);
+  }
+  /* Day-by-day segments drawn over a condensed bar — see the
+     day-sweep in renderGantt(). All three sit below the ticks (z-index 65)
+     but above the bar's own hover/moving/resizing states (up to z-index
+     60) so they don't disappear while dragging, and they never overlap
+     each other since each day belongs to exactly one segment. */
+  .job-span-task-solid {
+    /* One task covers this stretch of days — solid in that task's own
+       color, set inline per element since it varies per task. Unlike the
+       other overlays it's interactive: pointer-events are left on so it
+       can be grabbed to move just that one task (see renderGantt()). */
+    position: absolute; height: 26px; border-radius: 4px; z-index: 64; cursor: grab;
+    transition: filter 0.15s;
+  }
+  .job-span-task-solid:hover { filter: brightness(0.96); }
+  .job-span-task-solid.moving { cursor: grabbing; filter: brightness(1.15); transition: none; z-index: 66; box-shadow: 0 4px 14px rgba(0,0,0,0.3); }
+  /* The rest of a condensed bar while one task/sub-phase piece of it is
+     being dragged (see startBarMove()) — it isn't moving, so it steps back. */
+  .gantt-drag-dim { opacity: 0.35; }
+  .job-span-border.gantt-drag-dim { opacity: 0; }
+  .job-span-task-hatch {
+    /* Two or more tasks overlap on this stretch — hard-edged stripes
+       alternating between their colors, set inline per element. */
+    position: absolute; height: 26px; border-radius: 2px; z-index: 64; pointer-events: none;
+  }
+  .job-span-gap-hash {
+    /* No task covers this stretch at all — a real scheduling gap. Left
+       fully transparent (no fill) so the gantt grid/background shows
+       through instead of the bar having anything drawn over it here. */
+    position: absolute; height: 26px; border-radius: 2px; z-index: 64; pointer-events: none;
+  }
+  /* Hosts the job-name pill (.task-bar-job-tag, same look as on a regular
+     task bar) above everything else on a condensed row — the
+     day-segments above it (up to z-index 65) would otherwise fully cover
+     plain text drawn inside the bar itself. pointer-events:none so drag/
+     click/hover still land on the real bar underneath. */
+  .job-span-name-wrap {
+    position: absolute; height: 26px; display: flex; align-items: center;
+    padding: 0 var(--s-2); overflow: hidden; z-index: 70; pointer-events: none;
+  }
+  /* A collapsible row's name tag opts back into pointer events on just
+     itself (not the whole wrap) so it's clickable to toggle collapse —
+     same affordance as the left-panel name pill — without blocking the
+     bar underneath from being dragged everywhere else on the wrap. */
+  .task-bar-job-tag.collapsible { pointer-events: auto; cursor: pointer; }
+  /* Hints "clickable" with a small shift instead of an underline — there's
+     no background chip left to decorate. */
+  .task-bar-job-tag.collapsible:hover { transform: translateX(2px); }
+  /* See ganttFocusedJobId/toggleGanttJobFocus() — on-bar twin of the
+     left-panel pill's .focused ring. No background box to ring anymore, so
+     a dashed outline in the tag's own (already-legible) color stands in. */
+  .task-bar-job-tag.focused { outline: 1.5px dashed currentColor; outline-offset: 2px; border-radius: 3px; }
+  /* Outline around the whole condensed span in the job's own color — the
+     topmost overlay on the row (above the name pill's z-index 70) so it
+     frames everything else instead of being painted over by it. */
+  .job-span-border {
+    position: absolute; height: 26px; border-radius: 7px; border-width: 3px;
+    border-style: solid; box-sizing: border-box; z-index: 80; pointer-events: none;
+  }
+  /* Condensed bar's due-date marker — see the isJobSpan branch
+     in renderGantt(). Same circular look as a Tasks-view due-marker bar
+     (.task-bar.milestone); z-index 82 puts it above .job-span-border (80)
+     so it visibly sits on top of the span when the due date falls within
+     it, rather than being painted over. */
+  .job-span-due-marker {
+    position: absolute; width: 18px; height: 18px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: var(--t-3xs); cursor: grab; z-index: 82; transition: filter 0.15s;
+    border: 2px solid #fff; box-shadow: 0 0 0 1.5px var(--accent), 0 1px 3px rgba(0,0,0,0.25);
+  }
+  .job-span-due-marker:hover { filter: brightness(1.1); }
+  .job-span-due-marker.moving { cursor: grabbing; transition: none; }
+  /* The bridge between the span and its due marker — only drawn when
+     there's an actual gap to bridge (see renderGantt()); sits below the
+     day-segments (64) since it only ever occupies empty space next to the
+     bar, never overlapping it. */
+  .job-span-due-line { position: absolute; height: 2px; z-index: 63; pointer-events: none; }
+  .task-row.due-marker-row { font-style: italic; }
+  .task-row.due-marker-row .col-jobs { color: var(--text-light); }
+  .cal-event-bar.due-marker { border-radius: 50%; width: 20px !important; min-width: 20px; padding: 0; justify-content: center; display: flex; align-items: center; font-size: var(--t-2xs); border: 2px solid #fff; box-shadow: 0 0 0 1.5px var(--accent); }
+  .cal-event-bar.due-marker .cal-jobname-tag { display: none; }
+  .cal-event-bar.calendar-event-bar { border: 1px dashed rgba(255,255,255,0.6); }
+  /* Google-Calendar-style rendering for a calendar event once it has a
+     time: no more solid color fill — just a colored dot + time + title. */
+  .cal-event-bar.timed-style {
+    background: transparent !important; box-shadow: none; border: none !important;
+    color: var(--text); display: flex; align-items: center; gap: var(--s-1); padding: 1px var(--s-1) 1px var(--s-0-5);
+  }
+  .cal-event-bar.timed-style::before {
+    content: ''; width: 7px; height: 7px; min-width: 7px; border-radius: 50%; background: var(--dot-color, #7e57c2);
+  }
+  .cal-event-bar.timed-style .cal-event-time { font-weight: 700; font-size: var(--t-3xs); color: var(--text-light); flex-shrink: 0; }
+  .cal-event-bar.timed-style:hover { filter: none; background: rgba(0,0,0,0.06) !important; }
+  body.dark-mode .cal-event-bar.timed-style:hover { background: rgba(255,255,255,0.08) !important; }
+  /* Week view hourly grid */
+  /* touch-action:pan-y — see the same rule on .calendar-days; lets a
+     horizontal swipe (day mode's swipe-to-navigate — see calSwipeTargets())
+     go straight to JS instead of the browser's scroll-gesture recognizer
+     contesting it first, while vertical scroll through the 24 hours here
+     stays untouched either way. */
+  .week-hour-section { display: none; flex: 1; overflow-y: auto; touch-action: pan-y; position: relative; border-top: 1px solid var(--border); margin-top: var(--s-2); min-height: 0; }
+  .week-hour-section.show { display: flex; }
+  .week-hour-labels { width: 48px; flex-shrink: 0; }
+  /* #calendarWeekdays/#calendarDays span the full panel width with no
+     left gutter — fine in month view, but in week view .week-hour-cols
+     below sits to the right of this same 48px .week-hour-labels column,
+     so its 7 columns start 48px further right than the header/day-cell
+     rows above them. Padding the two upper grids by that same 48px on
+     the left (scoped to week mode only, via data-calendar-mode — month
+     view has no hour-labels gutter to match and must stay untouched)
+     shrinks their own 7 columns into the same right-shifted space
+     .week-hour-cols already occupies, instead of starting from the
+     panel's bare left edge like month view does. */
+  body[data-calendar-mode="week"] #calendarWeekdays,
+  body[data-calendar-mode="week"] #calendarDays {
+    padding-left: 48px;
+  }
+  .week-hour-label { height: 48px; box-sizing: border-box; text-align: right; padding-right: var(--s-2); font-size: var(--t-2xs); color: var(--text-light); position: relative; }
+  .week-hour-label span { position: relative; top: -6px; }
+  .week-hour-cols { flex: 1; display: grid; grid-template-columns: repeat(7, 1fr); position: relative; }
+  .week-hour-col { border-left: 1px solid var(--border); position: relative; cursor: pointer; }
+  .week-hour-row-line { height: 48px; border-bottom: 1px solid var(--border); box-sizing: border-box; }
+  .week-timed-event {
+    position: absolute; left: 2px; right: 2px; border-radius: 4px; padding: var(--s-0-5) var(--s-1-25);
+    font-size: var(--t-xs); color: var(--gantt-bar-ink); overflow: hidden; cursor: pointer; box-shadow: none;
+    z-index: 2; line-height: 13px;
+  }
+  .week-timed-event:hover { filter: brightness(1.1); z-index: 6; }
+  .week-timed-event .wte-time { display: block; font-size: var(--t-3xs); opacity: 0.85; }
+  .week-current-time-line { position: absolute; left: 0; right: 0; height: 2px; background: var(--danger); z-index: 3; pointer-events: none; }
+  .week-current-time-line::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
+  body.dark-mode .week-hour-section { border-color: #333c55; }
+  body.dark-mode .week-hour-col { border-color: #333c55; }
+  body.dark-mode .week-hour-row-line { border-color: #333c55; }
+  /* De-chromed: plain text, no colored chip behind it — `color` (set
+     inline per tag, see BarTag in gantt-task-bar.tsx) is already a
+     contrast-adjusted variant of the job/task color (tintedTextColor() in
+     src/utils/color.ts), so it stays readable against the bar's own
+     softened fill without needing a background box. */
+  .task-bar-job-tag {
+    display: inline-block; flex-shrink: 1; min-width: 0; max-width: 100%;
+    font-size: var(--t-2xs); font-weight: 700; line-height: 1.5;
+    padding: 1px var(--s-0-5); margin-right: var(--s-1-25);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: transform 0.1s ease;
+    pointer-events: none;
+  }
+  /* Fold-state chevron ('▸'/'▾') — sized up relative to the label text next
+     to it, rather than living inline at the same font-size. */
+  .task-bar-job-tag-chev { font-size: 13px; font-weight: 900; margin-right: 2px; vertical-align: -1px; }
+  .task-bar.milestone .task-bar-job-tag { display: none; }
+  /* A job-span/folded row's background isn't one reliable flat fill like a
+     plain bar's: it can be a repeating diagonal hatch of each covering
+     TASK's own color (not the job's — see the segment `background`
+     builders in gantt-bars.ts), which barTagTextColor() never sees since it
+     only computes against job.color, or a genuine scheduling gap left
+     fully transparent (.job-span-gap-hash) showing the page's own
+     background through. Eight tight, barely-blurred copies (rather than
+     four hard 1px squares) trace a thin, soft-edged ring around the glyphs
+     instead of a blocky sticker outline — still fully surrounds the text
+     for guaranteed separation from whatever's actually behind it, just
+     less harsh-looking. Plain-bar tags don't need this: their one flat
+     fill is exactly what the text color was already computed against. */
+  /* The job-name pill (first) may ellipsize; the phase/sub-phase pills after
+     it never squeeze — fitBarTags() (gantt-task-bar.tsx) hides whichever
+     don't fit whole instead of letting them shrink into tiny circles. */
+  .task-bar-job-tag ~ .task-bar-job-tag { flex-shrink: 0; }
+  .task-bar-job-tag[data-fit-hidden] { display: none; }
+  /* Phone Gantt pinned names (src/views/gantt-pinned-names.ts): --pin-shift
+     slides a bar's name along to the screen's left edge; the layer holds
+     names placed beside a mostly-hidden bar and the grey edge labels for
+     rows whose bars are all off screen. Inert everywhere else. */
+  .task-bar-job-tag { translate: var(--pin-shift, 0px) 0; }
+  [data-pin-hidden] > .task-bar-job-tag { visibility: hidden; }
+  .gantt-pin-layer { position: absolute; inset: 0; pointer-events: none; z-index: 75; }
+  .gantt-pin-out, .gantt-pin-edge {
+    position: absolute; font-size: var(--t-2xs); font-weight: 700; line-height: 18px; white-space: nowrap; color: var(--text);
+  }
+  .gantt-pin-edge { display: inline-flex; align-items: center; gap: 4px; color: var(--text-light); }
+  .gantt-pin-edge-r { transform: translateX(-100%); }
+  .gantt-pin-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .task-bar-resize-handle {
+    position: absolute; top: 0; bottom: 0; width: 14px;
+    cursor: ew-resize; z-index: 5;
+  }
+  .task-bar-resize-handle-left { left: 0; }
+  .task-bar-resize-handle-right { right: 0; }
+  .task-bar-resize-handle::after {
+    content: ''; position: absolute; top: 50%; transform: translateY(-50%);
+    width: 4px; height: 14px; border-radius: 2px;
+    background: rgba(255,255,255,0.7); opacity: 0; transition: opacity 0.15s;
+  }
+  .task-bar-resize-handle-left::after { left: 5px; }
+  .task-bar-resize-handle-right::after { right: 5px; }
+  .task-bar:hover .task-bar-resize-handle::after,
+  .task-bar.resizing .task-bar-resize-handle::after { opacity: 1; }
+
+  /* ===== LIVE TODAY LINE ===== */
+  /* z-index 85/86 — above every job-span overlay in the condensed Jobs/
+     Leads view (.job-span-border is the highest, at 80), which otherwise
+     drew over/"underlapped" the line on any day a job's bar covered. A
+     reference line like this should read as always-on-top regardless of
+     what's under it. */
+  .today-line {
+    position: absolute; top: 0; bottom: 0; width: 2px;
+    background: #d32f2f; opacity: 0.85; z-index: 85; pointer-events: none;
+  }
+  /* Floating zoom pill (bottom-center of the timeline) and the "Today"
+     marker that appears in the date header only while today is scrolled
+     out of view. Both sit on .right-panel, so they stay put while the
+     timeline scrolls underneath. */
+  .gantt-zoom-pill {
+    position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 90;
+    display: flex; align-items: center; height: 38px; padding: 0 4px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 999px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.10);
+  }
+  .gantt-zoom-pill button {
+    height: 30px; min-width: 32px; padding: 0 8px; border: 0; border-radius: 999px; background: transparent;
+    color: var(--text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font: inherit; font-size: var(--t-sm); font-weight: 600; white-space: nowrap;
+  }
+  .gantt-zoom-pill button:hover { background: var(--primary-tint); }
+  .gantt-zoom-pill-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--border); }
+  body.dark-mode .gantt-zoom-pill { box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
+  body.dark-mode .gantt-zoom-pill button:hover { background: rgba(255,255,255,0.1); }
+  .gantt-today-mark {
+    position: absolute; top: 18px; z-index: 90;
+    display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px;
+    border: 0; border-radius: 999px; background: #c62828; color: #fff; cursor: pointer; /* fixed dark red: white text stays readable (5.6:1) in both themes */
+    font: inherit; font-size: var(--t-xs); font-weight: 700; white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.18);
+  }
+  .gantt-today-mark[hidden] { display: none; }
+  .gantt-today-mark.left { left: 8px; }
+  .gantt-today-mark.right { right: 8px; }
+  .gantt-today-mark:hover { filter: brightness(1.08); }
+  .today-line::before {
+    content: ''; position: absolute; top: -4px; left: -4px;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .row-bg { position: absolute; left: 0; right: 0; height: 40px; border-bottom: 1px solid rgba(0,0,0,0.035); }
+  /* The lines joining a job's bars: thinner and see-through. */
+  #ganttConnectorSvg path { stroke-width: 1.5px; stroke-opacity: 0.5; stroke-linejoin: round; }
+  /* See ganttFocusedJobId/ganttFocusedTaskColumnId/syncGanttFocusBanner() —
+     sits ahead of the icon buttons, pushed to the toolbar's left edge via
+     margin-right: auto so the zoom/today/etc. buttons stay pinned right
+     regardless of whether it's showing. */
+  .gantt-job-focus-banner {
+    position: absolute; bottom: 62px; left: 50%; transform: translateX(-50%); z-index: 95;
+    align-items: center; gap: var(--s-2); max-width: calc(100% - 24px); white-space: nowrap;
+    padding: 4px 5px 4px 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--border);
+    box-shadow: 0 4px 14px rgba(26,35,126,0.14);
+    font-size: var(--t-sm); font-weight: 600; color: var(--text);
+  }
+  body.dark-mode .gantt-job-focus-banner { box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
+  .gantt-job-focus-banner b { color: var(--primary); }
+  .gantt-job-focus-banner button {
+    width: auto; height: auto; padding: var(--s-1) var(--s-2-5); font-size: var(--t-xs); font-weight: 700;
+    border-radius: 12px; background: var(--primary-light); color: #fff; border: none;
+  }
+  .gantt-job-focus-banner button:hover { filter: brightness(1.1); background: var(--primary-light); color: #fff; transform: none; box-shadow: none; }
+  body.dark-mode .gantt-job-focus-banner b { color: var(--primary-ondark); }
+
+  /* ===== GANTT KEY =====
+     What the timeline's colors and marks mean (src/views/gantt-key.tsx),
+     shown in the Gantt section of the Help panel (.help-key). */
+  .gantt-wrapper { position: relative; }
+  .help-key { font-size: var(--t-xs); line-height: 1.45; }
+  .gantt-key-title { font-size: var(--t-sm); color: var(--text); margin: var(--s-3) 0 0; }
+  .help-key h4 { font-size: var(--t-2xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-light); margin: var(--s-3) 0 var(--s-1-5); }
+  .gantt-key-note { margin: 0 0 var(--s-1-5); color: var(--text-light); }
+  .gantt-key-stages { list-style: none; margin: 0 0 var(--s-1-5); padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-1-5) var(--s-3); }
+  .gantt-key-stages li { display: flex; align-items: center; gap: var(--s-1-5); }
+  .gantt-key-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+  .gantt-key-row { display: flex; align-items: flex-start; gap: var(--s-2-5); }
+  .gantt-key-swatch-cell { flex: 0 0 44px; display: flex; justify-content: center; padding-top: 1px; }
+  .gantt-key-sw { display: inline-block; width: 40px; height: 16px; border-radius: 3px; box-sizing: border-box; position: relative; flex-shrink: 0; }
+  .gantt-key-sw-stage { width: 22px; height: 14px; border: 1px solid rgba(0,0,0,0.08); }
+  .gantt-key-sw-outline { border: 3px solid var(--primary-light); border-radius: 4px; }
+  .gantt-key-sw-gap { display: inline-flex; overflow: hidden; }
+  .gantt-key-sw-gap span { flex: 1; }
+  .gantt-key-sw-tick span { position: absolute; left: 18px; top: -2px; bottom: -3px; width: 2px; background: rgba(255,255,255,0.9); box-shadow: 0 0 0 1px rgba(0,0,0,0.25); border-radius: 1px; }
+  .gantt-key-sw-due {
+    display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%;
+    font-size: 8px; background: var(--primary-light); border: 2px solid #fff; box-shadow: 0 0 0 1.5px var(--accent);
+  }
+  .gantt-key-sw-connector { display: inline-block; width: 40px; height: 16px; border-top: 2px solid var(--primary-light); border-right: 2px solid var(--primary-light); border-radius: 0 6px 0 0; margin-top: 7px; height: 9px; box-sizing: border-box; }
+  .gantt-key-sw-linked { border: 1px dashed rgba(0,0,0,0.45); filter: saturate(0.55); font-size: 11px; line-height: 14px; text-align: center; }
+  .gantt-key-sw-focus { font-size: var(--t-2xs); font-weight: 600; color: var(--primary-light); outline: 1.5px dashed currentColor; outline-offset: 2px; border-radius: 3px; padding: 0 2px; }
+  .gantt-key-sw-today { display: inline-block; width: 40px; height: 16px; background: linear-gradient(to right, transparent 0 19px, var(--accent) 19px 21px, rgba(229,57,53,0.12) 21px); }
+  .gantt-key-sw-weekend { background: var(--divider); border: 1px solid var(--border); }
+  body.dark-mode .gantt-key-sw-due { border-color: var(--card); }
+  body.dark-mode .gantt-key-sw-linked { border-color: rgba(255,255,255,0.5); }
+
+  /* ===== DATE POPOVER ===== */
+  .date-popover {
+    position: absolute; background: white; border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.2); padding: var(--s-2-5) var(--s-3-5);
+    font-size: var(--t-sm); z-index: 200; display: none; min-width: 180px;
+    border: 1px solid var(--border);
+  }
+  .date-popover.show { display: block; }
+  .date-popover h5 { font-size: var(--t-sm); margin-bottom: var(--s-1-5); color: var(--primary); }
+  body.dark-mode .date-popover h5 { color: var(--primary-ondark); }
+  .date-popover .dp-row { display: flex; justify-content: space-between; padding: var(--s-0-5) 0; font-size: var(--t-xs); }
+  .date-popover .dp-label { color: var(--text-faint); }
+  .date-popover .dp-value { font-weight: 600; }

@@ -30,7 +30,7 @@ declare global {
 // "Offline: 3 changes waiting", "Not saved".
 // The longer reason is the native tooltip on hover, and a click or tap
 // expands the pill to show it inline (phones have no hover). Styles are the
-// SYNC INDICATOR block in index.html. The element keeps the id syncDot.
+// SYNC INDICATOR block in styles/popups.css. The element keeps the id syncDot.
 let syncDotEl: HTMLElement | null = null;
 let syncLabelEl: HTMLElement | null = null;
 let syncDetailEl: HTMLElement | null = null;

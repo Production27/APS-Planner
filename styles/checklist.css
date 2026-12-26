@@ -1,0 +1,61 @@
+  /* ===== MY CHECKLIST TAB ===== */
+  .my-checklist-wrapper { height: 100%; overflow-y: auto; padding: var(--s-5) var(--s-6) var(--s-7); max-width: 760px; margin: 0 auto; }
+  /* Persistent add bar — job picker, text input, and (for whichever job
+     is currently selected) that stage's "Visible to" picker, the only
+     place left in the app to edit stage-level checklist visibility now
+     that there's no per-group header to hang it off of. */
+  .my-checklist-add-bar {
+    display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap;
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: var(--s-2-5) var(--s-3); margin-bottom: var(--s-4);
+  }
+  .my-checklist-add-bar select, .my-checklist-add-bar input[type="text"] {
+    font-size: var(--t-base); padding: var(--s-1-5) var(--s-2); border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg); color: var(--text);
+  }
+  .my-checklist-add-bar input[type="text"]:disabled, .my-checklist-add-bar button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .my-checklist-add-bar select { flex: 0 1 220px; min-width: 0; }
+  .my-checklist-add-hint { font-size: var(--t-sm); color: var(--text-light); white-space: nowrap; }
+  .my-checklist-add-bar input[type="text"] { flex: 1 1 200px; min-width: 0; }
+  .my-checklist-filter-bar { min-height: 22px; padding: 0 var(--s-0-5) var(--s-2); }
+  .my-checklist-hide-done-toggle { display: inline-flex; align-items: center; gap: var(--s-1-5); font-size: var(--t-sm); color: var(--text-light); cursor: pointer; }
+  .my-checklist-hide-done-toggle input { cursor: pointer; }
+  .my-checklist-job-bubble, .my-checklist-stage-tag {
+    font-size: var(--t-2xs); font-weight: 700; color: #fff; padding: 1px var(--s-1-75); border-radius: 8px; cursor: pointer;
+  }
+  .my-checklist-stage-tag { background: var(--text-light); cursor: default; }
+  /* Stage-level "Visible to" picker — compact, same treatment as the
+     per-item .ci-assignee dropdown. */
+  .my-checklist-visibility { flex-shrink: 0; max-width: 170px; }
+  .my-checklist-visibility .ms-dropdown-toggle { font-size: var(--t-xs); padding: var(--s-1) var(--s-1-75); gap: var(--s-1); color: var(--text-light); }
+  .my-checklist-visibility .ms-dropdown-toggle span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .my-checklist-visibility .ms-dropdown-panel { width: 220px; left: auto; right: 0; }
+  .my-checklist-item .ci-text { cursor: pointer; }
+  .my-checklist-item .ci-text:hover { color: var(--primary); text-decoration: underline; }
+  body.dark-mode .my-checklist-item .ci-text:hover { color: var(--primary-ondark); }
+  /* Compact one-line empty state: icon, message, then the next step. */
+  .my-checklist-empty {
+    display: flex; align-items: center; gap: var(--s-3);
+    padding: var(--s-2-5) var(--s-1); font-size: var(--t-base); color: var(--text-light);
+  }
+  .my-checklist-empty svg { flex: none; opacity: 0.45; }
+  .my-checklist-empty-caption { font-size: var(--t-sm); color: var(--text-light); }
+  /* The list's own card — the same card recipe as the Today pages, so this page
+     reads as part of the same app as Board instead of a bare list
+     floating on the page background. */
+  .my-checklist-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: var(--s-1-5) var(--s-3-5);
+  }
+  /* Small-caps job label separating same-job runs in the cross-job
+     "assigned to me" feed (rows already come pre-sorted by job name —
+     see buildMyChecklistRows() — so a header only needs to appear when
+     the job actually changes from the row before it; see
+     renderMyChecklistList()). Not shown in single-job view, where every
+     row already shares the one job the toolbar's picker names. */
+  .my-checklist-group-header {
+    display: flex; align-items: center; gap: var(--s-1-75); font-size: var(--t-xs); font-weight: 700;
+    color: var(--text-light); text-transform: uppercase; letter-spacing: 0.3px;
+    padding: var(--s-3-5) var(--s-1) var(--s-1-5);
+  }
+  .my-checklist-group-header:first-child { padding-top: var(--s-1); }

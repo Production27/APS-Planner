@@ -1,0 +1,82 @@
+  @font-face { font-family: "Public Sans"; font-weight: 400 800; font-display: swap; src: url("../assets/fonts/public-sans-latin-wght-normal.woff2") format("woff2"); }
+  @font-face { font-family: "IBM Plex Mono"; font-weight: 500; font-display: swap; src: url("../assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); }
+  :root {
+    --primary: #1a237e; --primary-light: #3949ab; --accent: #e53935;
+    --bg: #f5f5f5; --card: #ffffff; --border: #e0e0e0;
+    --text: #172b4d; --text-light: #44546f; --text-faint: #44546f; --text-secondary: var(--text-light);
+    --success: #28a745; --danger: #dc3545; --warning: #f0ad4e;
+    /* Text-weight versions of --danger/--accent: the bright reds are fine
+       as fills and borders but fall under WCAG's 4.5:1 as small text on
+       white or on their own tints (A5 accessibility pass). */
+    --danger-text: #c62828; --accent-text: #c62828; --warning-text: #945a00;
+    /* A light tint of --primary/--danger, for a hover/active/badge
+       background paired with that color's text — copy-pasted as the
+       same literal at 20+/7+ sites respectively (a mechanical audit
+       finding, not new colors) before being promoted to tokens here. */
+    --primary-tint: #f0f0f0; --danger-tint: #ffebee;
+    /* Each of these is one exact value reused verbatim at 2-5 call
+       sites (another mechanical-audit finding) — named here with zero
+       visual change. Deliberately NOT merged into fewer, closer-together
+       shades (e.g. --divider/--divider-strong ARE visually very close)
+       — that's a real design judgment call about acceptable subtle
+       color shifts across a dozen+ elements, not a mechanical rename. */
+    --table-header-bg: #f8f9fa; --table-header-border: #dee2e6;
+    /* Gantt "Soft" restyle: bar pastels and soft chips mix toward these.
+       Bars are the same light pastel in dark mode (Karl, 2026-09-30: the
+       dark-tinted versions read as too dark); only the chips flip. */
+    --gantt-bar-base: #fff; --gantt-bar-pct: 34%; --gantt-bar-pct-strong: 60%; --gantt-bar-ink: #172b4d;
+    --gantt-chip-base: #fff; --gantt-chip-bg-pct: 18%; --gantt-chip-ink-pct: 55%; --gantt-chip-ink-base: #000;
+    --row-alt-bg: #fafafa; --btn-gradient-end: #f4f5f8;
+    --kanban-column-bg: #eeeeee; --divider: #f0f0f0; --divider-strong: #e9ecef;
+    --shadow: 0 2px 12px rgba(0,0,0,0.08);
+    --shadow-hover: 0 4px 20px rgba(0,0,0,0.15);
+    --radius: 10px;
+    /* Type scale — replaces ad hoc per-element font sizing (some as fine
+       as half-pixel steps) in new/redesigned rules going forward. Not
+       retrofitted across the whole existing stylesheet in this pass. */
+    --t-3xs: 9px; --t-2xs: 10px; --t-xs: 11px; --t-sm: 12px; --t-base: 13px; --t-md: 14px; --t-lg: 16px; --t-xl: 20px;
+    /* --t-3xs (9px) isn't a new size — it's a mechanical audit finding:
+       14 existing sites already use 9/8.5/8px as a consistent "micro
+       badge" text size across Gantt/Calendar/Board/Home/Job Manager.
+       Snapping those up to the 10px floor would visibly bloat every
+       small badge/pill app-wide, so it gets its own scale step instead. */
+    /* Spacing scale — same "new rules use this, existing ones untouched
+       for now" reasoning. --s-0-5/1-5/2-5/3-5/7 are the same kind of
+       finding as --t-3xs above, not new values: 2/6/10/14px form a
+       consistent half-step grid already in wide cross-view use for dense
+       rows (203 of the ~330 "off-scale" spacing values found), and 20px
+       recurs often enough (15 sites) to be a real step rather than a
+       one-off. --s-0-75/1-25/1-75 (3/5/7px): a mechanical audit of every
+       margin/padding/gap literal found these three sitting between existing
+       steps with 77/16/19 real uses respectively — same reasoning as
+       --t-3xs, not arbitrary. */
+    --s-0-5: 2px; --s-0-75: 3px; --s-1: 4px; --s-1-25: 5px; --s-1-5: 6px; --s-1-75: 7px; --s-2: 8px; --s-2-5: 10px; --s-3: 12px; --s-3-5: 14px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-7: 32px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* 100dvh (falls back to 100vh in browsers that don't support it) rather
+     than plain 100vh — on mobile browsers 100vh is sized for the address
+     bar hidden, so anything laid out against it (like the calendar's
+     .calendar-days scroll area computing its own available height) ends
+     up taller than what's actually visible whenever the address bar is
+     showing, silently clipping content at the bottom instead of it being
+     reachable by scrolling. dvh tracks the real visible viewport as the
+     browser chrome shows/hides. */
+  body { font-family: 'Public Sans', 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
+
+  /* Stale-cache guard — see checkForNewerVersion(). Fixed overlay rather
+     than pushing layout down, since the rest of the app sizes itself off
+     the viewport (100vh) and this only needs to show rarely/briefly. */
+  .new-version-banner {
+    display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 99999;
+    background: linear-gradient(90deg, var(--primary), var(--primary-light)); color: #fff;
+    padding: var(--s-2-5) var(--s-5); font-size: var(--t-base); font-weight: 600;
+    align-items: center; justify-content: center; gap: var(--s-4); text-align: center;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+  }
+  .new-version-banner.show { display: flex; }
+  .new-version-banner button {
+    background: #fff; color: var(--primary); border: none; border-radius: 6px;
+    padding: var(--s-1-5) var(--s-4); font-size: var(--t-sm); font-weight: 700; cursor: pointer; flex-shrink: 0;
+    transition: transform 0.15s;
+  }
+  .new-version-banner button:hover { background: #f0f0f0; }

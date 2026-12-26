@@ -1,0 +1,343 @@
+  /* ===== MOBILE (phone-width) =====
+     Home/Checklist/Job list+editor/Board/Calendar/Gantt each get their own
+     full-screen mode, since none of them fit next to another on a phone —
+     the navbar's tabs call setMobileView() there (src/views/home.ts),
+     which sets body[data-mobile-view="home"|"checklist"|"board"|"calendar"|
+     "gantt"] so the CSS below can show just that one full-screen ("jobs" —
+     the job list + editor — is the implicit default when no other value is
+     set). All of these are reachable from a phone this way, Gantt/Calendar
+     included. */
+  /* Width OR height ≤480px — a phone rotated to landscape keeps its
+     short dimension (~360-430px) as height instead of width, so a
+     width-only query would drop back to the cramped desktop layout the
+     instant the phone turns sideways. Same threshold as the portrait
+     case, just checked on whichever axis is currently the narrow one. */
+  @media (max-width: 480px), (max-height: 480px) {
+    .activity-sidebar, #activityToggleBtn { display: none; }
+    /* The job list and Job Chat are their own full-screen views here, so they join the notch. */
+    #tab-jobs, #tab-jobchat { display: inline-flex; }
+    /* Mobile has its own separate "Jobs" view (the notch's Jobs tab)
+       where the job list is always what's showing — the desktop
+       open/closed toggle (see toggleJobRail()) doesn't apply here at
+       all, so the list/header/label/search it would otherwise collapse
+       to icon-only are forced back on regardless of that toggle's
+       current state (!important since body:not(.job-rail-open)'s own
+       hide rules outrank a plain override here on specificity alone). */
+    .manager-sidebar-header, .job-list, .search-box { display: block !important; }
+    .job-rail-header-label, .job-rail-add-btn, .presence-avatars { display: flex !important; }
+    .job-rail-add-btn { margin-left: auto !important; padding: 0 14px 0 11px !important; }
+    .job-rail-add-label { display: inline !important; }
+    .manager-sidebar-header h2 { display: flex !important; margin-bottom: var(--s-2-5) !important; justify-content: flex-start !important; }
+    /* The pull-tab toggle itself is the one piece of desktop chrome that
+       doesn't just need forcing back open here — clicking it flips
+       body.job-rail-open, but every rule that state would otherwise
+       change is already force-overridden above, so on mobile it'd be a
+       dead control that still visually invites a tap (the chevron even
+       flips) and does nothing. Hidden rather than forced-inert, same
+       treatment as the redundant view-switcher tabs above. */
+    #jobRailToggleBtn, #jobChatToggleBtn { display: none; }
+    /* !important — body:not(.job-rail-open) .manager-sidebar (see above,
+       and the ≤1100px breakpoint's own copy of it) outranks this plain
+       rule on specificity alone, same reasoning as the other overrides
+       in this block; without it, a landscape phone wide enough to also
+       match that ≤1100px range would get squeezed to 64px here despite
+       never setting .job-rail-open (mobile doesn't use that toggle). */
+    .manager-sidebar { width: 100% !important; min-width: 0; }
+    /* z-index:150 on the base rule (desktop-only reason: keeps the
+       settings dropdown above the Gantt chart's own high-z-index overlay
+       elements — see that rule's own comment) sits above the job drawer's
+       z-index:95 (#formArea), so opening a job here rendered the drawer
+       fully HIDDEN behind this still-visible Jobs list instead of sliding
+       in over it — looked like tapping a job did nothing at all in
+       portrait, or "opened somewhere I can't see" in landscape. Doesn't
+       reintroduce the Gantt-overlay problem the 150 was for: whenever
+       .manager-sidebar is actually visible on mobile, it's specifically
+       because the current view is "jobs" (Gantt/Board/Calendar all
+       display:none the whole sidebar instead — see the
+       body[data-mobile-view=...] rules below), so it's never on-screen
+       at the same time as anything from the Gantt chart to compete with
+       here. No !important needed — same selector, same specificity as
+       the base rule, so this plain override already wins on source order
+       alone. */
+    .manager-sidebar { z-index: auto; }
+    .manager-sidebar-header { padding: var(--s-3) !important; }
+    /* Undoes .job-list's fixed 260px desktop width and its closed-state
+       opacity:0/pointer-events:none (see both rules) — mobile doesn't
+       use the slide-clip toggle at all (body never gets .job-rail-open
+       here), so without this override the list would render invisible
+       and unclickable despite display:block above. */
+    .job-list { width: 100%; min-width: 0; opacity: 1 !important; pointer-events: auto !important; }
+
+
+    /* NOT display:none — the job drawer (#formArea) lives inside
+       .app-shell-main too, and display:none on an ancestor hides a
+       descendant no matter what that descendant's own classes/state say,
+       so that would've taken the drawer down with the Gantt/Board/
+       Calendar panels it's meant to overlay. Collapsed to zero width
+       instead, with overflow hidden so the tab panels inside are
+       invisible without needing display:none — #jobRail (width:100%)
+       gets the row to itself either way. Reversed below when Board mode
+       is active: the rail collapses instead and this expands back out. */
+    .app-shell-main { flex: 0 0 0; width: 0; min-width: 0; overflow: hidden; }
+    /* Home/Checklist/Board/Calendar/Gantt mode: setMobileView() sets
+       data-mobile-view on <body> and calls switchTab() so the matching
+       .tab-panel is the one with .active. */
+    body[data-mobile-view="home"] .manager-sidebar,
+    body[data-mobile-view="checklist"] .manager-sidebar,
+    body[data-mobile-view="board"] .manager-sidebar,
+    body[data-mobile-view="calendar"] .manager-sidebar,
+    body[data-mobile-view="gantt"] .manager-sidebar,
+    body[data-mobile-view="reports"] .manager-sidebar,
+    body[data-mobile-view="bunks"] .manager-sidebar,
+    body[data-mobile-view="built"] .manager-sidebar,
+    body[data-mobile-view="ptoday"] .manager-sidebar,
+    body[data-mobile-view="ctoday"] .manager-sidebar,
+    body[data-mobile-view="csaws"] .manager-sidebar,
+    body[data-mobile-view="dtoday"] .manager-sidebar,
+    body[data-mobile-view="lyard"] .manager-sidebar,
+    body[data-mobile-view="pdeliver"] .manager-sidebar,
+    body[data-mobile-view="step"] .manager-sidebar { display: none; }
+    body[data-mobile-view="home"] .app-shell-main,
+    body[data-mobile-view="checklist"] .app-shell-main,
+    body[data-mobile-view="board"] .app-shell-main,
+    body[data-mobile-view="calendar"] .app-shell-main,
+    body[data-mobile-view="gantt"] .app-shell-main,
+    body[data-mobile-view="reports"] .app-shell-main,
+    body[data-mobile-view="bunks"] .app-shell-main,
+    body[data-mobile-view="built"] .app-shell-main,
+    body[data-mobile-view="ptoday"] .app-shell-main,
+    body[data-mobile-view="ctoday"] .app-shell-main,
+    body[data-mobile-view="csaws"] .app-shell-main,
+    body[data-mobile-view="dtoday"] .app-shell-main,
+    body[data-mobile-view="lyard"] .app-shell-main,
+    body[data-mobile-view="pdeliver"] .app-shell-main,
+    body[data-mobile-view="step"] .app-shell-main { flex: 1 1 auto; width: auto; min-width: 0; }
+    /* The work card's inset only while it's showing (it collapses to zero
+       width on the Jobs view, where a margin would leave a sliver). */
+    body .app-shell-main { margin: 0; }
+    body[data-mobile-view="home"] .app-shell-main,
+    body[data-mobile-view="checklist"] .app-shell-main,
+    body[data-mobile-view="board"] .app-shell-main,
+    body[data-mobile-view="calendar"] .app-shell-main,
+    body[data-mobile-view="gantt"] .app-shell-main,
+    body[data-mobile-view="reports"] .app-shell-main,
+    body[data-mobile-view="bunks"] .app-shell-main,
+    body[data-mobile-view="built"] .app-shell-main,
+    body[data-mobile-view="ptoday"] .app-shell-main,
+    body[data-mobile-view="ctoday"] .app-shell-main,
+    body[data-mobile-view="csaws"] .app-shell-main,
+    body[data-mobile-view="dtoday"] .app-shell-main,
+    body[data-mobile-view="lyard"] .app-shell-main,
+    body[data-mobile-view="pdeliver"] .app-shell-main,
+    body[data-mobile-view="step"] .app-shell-main { margin: 0 var(--s-2) var(--s-2); }
+    /* #formArea escapes that zero-width collapse via position:fixed —
+       its width:min(888px,100%) then resolves against the viewport
+       instead of its now-collapsed containing block, and fixed
+       positioning isn't clipped by an ancestor's overflow:hidden.
+       top:60px (not the base rule's top:0) keeps it below .app-header:
+       both would otherwise start at the very top of the viewport, and
+       the header's higher z-index (100 vs this drawer's 95) would paint
+       over whatever's at the top of the drawer's own content — which,
+       since the Comments panel reorders to the top (order:-1, see the
+       1440px query above), silently clipped Comments specifically while
+       leaving the rest of the form (further down) untouched. */
+    .manager-form-area { position: fixed; top: 60px; padding: var(--s-4); }
+    .form-container { padding: var(--s-4); }
+    /* Start/Days/Finish were sized for a ~460px-wide desktop drawer column
+       (92/50/92px) — at phone width that leaves almost nothing for the
+       task name itself. Narrower date cells still fit their "M/D" text
+       fine; the name column gets the room back. */
+    .task-fixed-header, .task-fixed-row { grid-template-columns: auto 1fr 58px 34px 58px; }
+
+    /* Job drawer fields collapse to just their header/label, tap to
+       expand — see toggleMobileField()/collapseAllMobileFields() in the
+       JS. Every .mobile-collapsible starts collapsed each time a job
+       opens; .expanded is what reveals its .mobile-field-body here.
+       These same classes exist above 480px too but do nothing there —
+       nothing outside this query hides .mobile-field-body, so the
+       desktop layout is unaffected either way. */
+    .mobile-collapsible > label,
+    .mobile-collapsible .card-section-header h5,
+    .mobile-collapsible > h4 {
+      cursor: pointer; user-select: none;
+    }
+    .mobile-collapsible > label { position: relative; padding-right: var(--s-5); }
+    .mobile-collapsible > label::after {
+      content: '▾'; position: absolute; right: 0; top: 0; color: var(--text-light);
+      transition: transform 0.15s;
+    }
+    .mobile-collapsible .card-section-header h5::after,
+    .mobile-collapsible > h4::after {
+      content: '▾'; margin-left: var(--s-1-5); display: inline-block; font-size: var(--t-xs);
+      color: var(--text-light); transition: transform 0.15s;
+    }
+    .mobile-collapsible.expanded > label::after,
+    .mobile-collapsible.expanded .card-section-header h5::after,
+    .mobile-collapsible.expanded > h4::after {
+      transform: rotate(180deg);
+    }
+    .mobile-collapsible .mobile-field-body { display: none; }
+    .mobile-collapsible.expanded .mobile-field-body { display: block; margin-top: var(--s-2); }
+
+    /* ===== MY CHECKLIST ===== */
+    /* .ci-assignee's base rule (flex-shrink:0) is fine on desktop, where
+       a checklist row always has room — on a narrow phone, a row with a
+       job bubble + stage tag already close to using up the card's width
+       left this dropdown nothing to give, so it kept its full preferred
+       size and pushed the row (and itself) past the card's right edge
+       instead of shrinking. The toggle's own label span already has
+       overflow:hidden/ellipsis (see the base rule) — it just never
+       engaged because this element never actually got smaller than its
+       own content wanted. Letting it shrink, with a floor short enough
+       to keep truncating gracefully instead of disappearing, fixes that. */
+    .checklist-item .ci-assignee { flex-shrink: 1; min-width: 46px; }
+
+    /* ===== BOARD ===== */
+    /* One column at a time instead of a 270px-wide strip with the next
+       column half-peeking in — scroll-snap makes swiping between columns
+       land cleanly instead of stopping wherever the finger happened to
+       lift. */
+    .board-wrapper { padding: var(--s-3); gap: var(--s-3); scroll-snap-type: x mandatory; }
+    .board-column, .board-add-column {
+      width: calc(100vw - 48px); min-width: calc(100vw - 48px); scroll-snap-align: start;
+    }
+    /* Drag-and-drop (native HTML5 DnD) doesn't fire on touchscreens at
+       all, so moving a card needs a non-drag path on mobile — a plain
+       <select> per card (see buildCardProps()), native-picker on tap, no
+       custom dropdown positioning to get right. Hidden above this width
+       since desktop still has real drag. */
+    .board-card-move-select { display: block; width: 100%; margin-top: var(--s-2); padding: var(--s-1-5) var(--s-2); border: 1px solid var(--border); border-radius: 6px; font-size: var(--t-sm); font-family: inherit; background: var(--card); color: var(--text); }
+    /* Card edit modal: two columns of custom fields is too tight at
+       phone width. */
+    .custom-fields-grid { grid-template-columns: 1fr; }
+
+    /* ===== CALENDAR ===== */
+    /* Month view only — the toggle to reach Week is hidden (Week's 7-day
+       hourly grid needs its own mobile-only layout, same category of
+       problem as the Gantt chart, deferred for now; see setMobileView()
+       which also force-sets calendarViewMode='month' as a belt-and-
+       suspenders measure). */
+    /* !important on the toggle wrap: it carries an inline style="display:
+       flex" in the markup, which otherwise beats any stylesheet rule
+       regardless of specificity. */
+    .calendar-view-toggle-wrap { display: none !important; }
+    /* Scoped to week mode specifically (via the data-calendar-mode
+       attribute renderCalendar() keeps on <body>) — day mode reuses this
+       same #weekHourSection element for its own hourly grid and must stay
+       visible on mobile, since tapping a day is how it's reached there. */
+    body[data-calendar-mode="week"] #weekHourSection { display: none; }
+    .calendar-wrapper { padding: var(--s-2); }
+    /* Today sits directly beside the month/year label — the prev/next nav
+       group is hidden entirely (swiping the grid, see handleCalSwipeEnd(),
+       is the mobile way to change months, so it'd just be redundant),
+       which leaves Today and the label as the only two things in this row
+       during month/week view, adjacent in DOM order already. */
+    .calendar-toolbar { flex-wrap: wrap; gap: var(--s-1-5); margin-bottom: var(--s-2); }
+    .calendar-toolbar h3 { font-size: var(--t-lg); }
+    .calendar-toolbar button { padding: var(--s-1-5) var(--s-2-5); font-size: var(--t-sm); }
+    .cal-nav-group { display: none; }
+    .calendar-grid { gap: var(--s-0-75); }
+    .cal-day { min-height: 62px; padding: var(--s-0-75); }
+    .cal-day-num { font-size: var(--t-2xs); margin-bottom: var(--s-0-5); }
+    .cal-event-bar { font-size: var(--t-3xs); padding: 1px var(--s-0-75); line-height: 11px; }
+    /* No room for a second label at this size — the bar's own color/
+       position already says which job it's for. */
+    .cal-event-bar .cal-jobname-tag { display: none; }
+
+    /* ===== GANTT ===== */
+    /* Kept as the same real Gantt chart (not a rebuilt list view like
+       Board/Calendar got) per explicit request — just compacted as far as
+       it reasonably can be. Won't be as good an experience as the other
+       mobile views; the timeline is inherently wide and there's no way
+       around some horizontal scrolling here regardless. */
+    /* Collapsed entirely rather than just narrowed — .right-panel is
+       flex:1 (see its own rule), so it fills the freed width automatically,
+       no JS involved. Each bar still carries its own job-name tag directly
+       in the timeline (.task-bar-job-tag, see renderGantt()) — the left
+       panel was never the only place a bar's job was identified, so
+       hiding it doesn't leave bars anonymous. */
+    .left-panel { display: none; }
+  }
+
+  /* Landscape phones specifically (max-height, not max-width, is what
+     identifies this — see the breakpoint comment above): header + tab
+     row move into a slim column down the LEFT edge instead of stacking
+     across the top, so nearly the full height goes to Job/Board/
+     Calendar/Gantt content — the opposite trade-off from portrait, where
+     width is scarce and height isn't. Grid on <body> (not flex) so
+     header/tabs/shell can be placed into a 2-column-by-2-row layout
+     without adding wrapper elements — .new-version-banner and
+     #freshLoadOverlay are both position:fixed, so they're unaffected.
+     The header itself switches to a narrow vertical stack (title, then
+     just the settings ⋮ menu — see below) since its normal horizontal
+     layout has nowhere near enough width here. */
+  /* Portrait phones: TeamSync and your avatar on one row, the island
+     (text only, Jobs first, scrolls sideways) on the next. Fixed height so
+     the job drawer below can start right under it. */
+  @media (max-width: 480px) {
+    .app-nav { height: 104px; flex-wrap: wrap; align-content: center; row-gap: var(--s-2); padding: 0 var(--s-2-5); }
+    .app-nav-left { flex: 1; }
+    .app-nav-island { order: 3; flex-basis: 100%; margin: 0; }
+    .nav-tab svg, .nav-tab .badge { display: none; }
+    .manager-form-area { top: 104px; }
+  }
+
+  @media (max-height: 480px) and (orientation: landscape) {
+
+    /* Board columns stay the same physical width they were in portrait,
+       rather than the portrait rule's calc(100vw - 48px) stretching each
+       one out to fill the now-much-wider landscape viewport. 100vh here
+       is a stand-in for "100vw back in portrait" — a phone's short
+       dimension (its portrait width) is also its landscape height, so
+       this tracks the actual device rather than guessing a fixed px
+       value that'd be wrong on a different phone. Also means more than
+       one column can now peek in side by side instead of one column
+       stretched edge to edge. */
+    .board-column, .board-add-column {
+      width: calc(100vh - 48px); min-width: calc(100vh - 48px);
+      width: calc(100dvh - 48px); min-width: calc(100dvh - 48px);
+    }
+
+    /* The job drawer (#formArea) is position:fixed with top:60px from the
+       general mobile rule above — that offset exists to clear the old
+       full-width top header, which no longer sits above the content here
+       (it's a left column instead — see body's grid-template-areas).
+       top:0 alone would still leave the drawer sliding in from behind
+       that column (left:0), just partly hidden under it since the
+       header keeps its higher z-index — left:64px starts the drawer
+       after the header/tabs column instead, with the width caps
+       adjusted to subtract that same 64px so it doesn't then overshoot
+       the right edge of the screen. */
+    .manager-form-area { top: 0; left: 64px; width: min(888px, calc(100vw - 64px)); }
+    .manager-form-area.comments-collapsed { width: min(592px, calc(100vw - 64px)); }
+    /* The CLOSED-state transform (see .manager-form-area's base rule) is
+       translateX(-100%) — a shift measured against the drawer's OWN
+       width, which only fully clears the viewport when left:0. With
+       left:64px above, that same -100% shift lands the drawer's right
+       edge exactly at x=64 instead of off-screen — permanently covering
+       the header/tabs column with the drawer's own (visually blank,
+       same-as-background) closed panel, even though nothing is "open".
+       The extra "- 64px" makes up exactly that gap regardless of the
+       drawer's own (viewport-dependent) width. .open's translateX(0)
+       (see the base rule, specificity 0,2,0) already outranks this plain
+       .manager-form-area override (0,1,0) unconditionally, so it doesn't
+       need repeating here for the open state to still work. */
+    .manager-form-area { transform: translateX(calc(-100% - 64px)); }
+
+    /* Comments panel restored to sitting beside the form (the base/
+       desktop layout) instead of the @media(max-width:1440px) block's
+       "stack it above the form" treatment — that breakpoint is about
+       narrow desktop WINDOWS, where width is the scarce resource; a
+       landscape phone is short, not narrow, and already has the width
+       to spare for the side-by-side layout. These, plus
+       .manager-form-area.comments-collapsed's width just above, restore
+       this file's own base (non-1440px) rule values, which the earlier
+       @media(max-width:1440px) block would otherwise still be winning
+       against since a landscape phone is well under 1440px wide too. */
+    .job-edit-row { flex-direction: row; max-width: 824px; }
+    .job-comments-panel { width: 340px; max-width: none; flex: 0 0 340px; max-height: none; order: 0; }
+    .job-comments-panel.collapsed { width: 44px; max-width: none; flex: 0 0 44px; padding: var(--s-5) 0; align-items: center; cursor: pointer; }
+    .job-comments-panel.collapsed h4,
+    .job-comments-panel.collapsed .mobile-field-body { display: none; }
+    .job-comments-panel.collapsed .job-comments-tab { display: flex; }
+  }

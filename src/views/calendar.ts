@@ -765,7 +765,7 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
 // #calendarDays can't get the same "wrap everything in a dedicated
 // sub-container" treatment Gantt's #timelineGrid did, though: .cal-day
 // cells are direct CSS Grid items of #calendarDays (grid-auto-rows:1fr,
-// see index.html) — wrapping them in an intermediate div would pull them
+// see styles/calendar.css) — wrapping them in an intermediate div would pull them
 // out of the grid entirely. So this keeps .cal-day cells as DIRECT
 // children (rebuilt fresh every render, same as always) and only makes
 // barsLayer itself persistent, inserting fresh cell markup as its

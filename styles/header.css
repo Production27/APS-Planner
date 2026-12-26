@@ -1,0 +1,371 @@
+  /* ===== EDITABLE HEADER ===== */
+  /* The whole title bar is gone per user request — its functional
+     controls (settings, project switch, presence avatars) now live in
+     the navbar (.app-nav) instead. #headerTitle/#headerSubtitle stay in the
+     DOM here (not deleted): saveActiveProject()/the live-sync push read
+     them directly, and two keydown/paste listeners are attached to
+     #headerSubtitle at top-level script scope, so removing the elements
+     outright would throw on page load — display:none on the whole bar
+     achieves the same visual result without that risk. */
+  .app-header {
+    background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%);
+    color: white; padding: var(--s-3-5) var(--s-6); display: none; justify-content: space-between; align-items: center;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15); z-index: 100; position: relative; height: 60px; flex-shrink: 0;
+  }
+  .app-header .header-text { flex: 1; min-width: 0; }
+  .app-header h1 {
+    font-size: var(--t-lg); font-weight: 600; letter-spacing: 0.3px;
+    cursor: text; padding: var(--s-0-5) var(--s-1-5); border-radius: 4px; border: 1px solid transparent;
+    transition: all 0.2s; display: inline-block; min-width: 200px;
+  }
+  .app-header h1:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.3); }
+  .app-header h1:focus {
+    background: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.5);
+    outline: none; box-shadow: 0 0 0 2px rgba(255,255,255,0.2);
+  }
+  .app-header .subtitle {
+    font-size: var(--t-xs); opacity: 0.8; margin-top: var(--s-0-5);
+    cursor: text; padding: var(--s-0-5) var(--s-1-5); border-radius: 4px; border: 1px solid transparent;
+    transition: all 0.2s; display: inline-block; min-width: 300px;
+  }
+  .app-header .subtitle:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.3); }
+  .app-header .subtitle:focus {
+    background: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.5);
+    outline: none; box-shadow: 0 0 0 2px rgba(255,255,255,0.2);
+  }
+  /* ===== PRESENCE AVATARS =====
+     Lives in .manager-sidebar-header's own <h2> now, right after the Jobs
+     add button — that button's own margin-left: auto already pushes both
+     it and this (its next sibling) flush to the row's right edge, so no
+     extra positioning is needed here. */
+  .presence-avatars { display: flex; align-items: center; flex-shrink: 0; }
+  .presence-avatar {
+    width: 24px; height: 24px; border-radius: 50%; margin-left: calc(-1 * var(--s-2));
+    display: flex; align-items: center; justify-content: center;
+    font-size: var(--t-2xs); font-weight: 700; color: #fff;
+    border: 2px solid var(--primary, #3949ab);
+    cursor: default; flex-shrink: 0;
+    animation: presenceLivePulse 2.6s ease-in-out infinite;
+  }
+  .presence-avatar:first-child { margin-left: 0; }
+  /* A slow, gentle green ring breathing outward — "this connection is
+     live right now", not an alert (see the sync dot's much faster red
+     pulse for that — deliberately a different rhythm/color so the two
+     never read as the same kind of signal). Each avatar gets a slightly
+     different animation-delay (set inline in renderPresenceAvatars) so a
+     row of several doesn't pulse in rigid unison.
+     Opacity is held constant across both keyframes on purpose — an
+     earlier version faded spread 0->4px while ALSO fading alpha 0.6->0,
+     so the two crossed opposite zero points and the ring was only ever
+     visible as a razor-thin flash, never as an actual steady ring
+     (confirmed by rendering each state in isolation). Animating only the
+     spread keeps it continuously visible while it breathes in and out. */
+  @keyframes presenceLivePulse {
+    0%, 100% { box-shadow: 0 1px 3px rgba(0,0,0,0.25), 0 0 0 0 rgba(67,160,71,0.55); }
+    50% { box-shadow: 0 1px 3px rgba(0,0,0,0.25), 0 0 0 3px rgba(67,160,71,0.55); }
+  }
+  /* ===== APP NAVBAR =====
+     Gmail-style chrome: the bar and the job rail sit on one surface
+     (body's --chrome, no borders between them; see "SEAMLESS CHROME" near
+     the end of this sheet), and the views sit on a rounded card inset into
+     it. The view tabs share one white island in the middle of the bar. */
+  .app-nav {
+    position: relative; z-index: 160; flex-shrink: 0; height: 60px;
+    display: flex; align-items: center; gap: var(--s-3); padding: 0 var(--s-4) 0 var(--s-3-5);
+  }
+  .app-nav-left, .app-nav-right { display: flex; align-items: center; min-width: 0; flex-shrink: 0; }
+  .app-nav-left { gap: var(--s-2-5); }
+  .app-nav-right { gap: var(--s-2-5); }
+  .app-nav-brand { display: flex; align-items: center; gap: 9px; font-weight: 800; font-size: 17px; color: var(--text); white-space: nowrap; }
+  /* The TeamSync name goes to Home (src/app/static-event-wiring.ts); a button that looks as it always did. */
+  button.app-nav-brand { border: 0; background: none; padding: 0; margin: 0; font: inherit; font-weight: 800; font-size: 17px; letter-spacing: inherit; word-spacing: inherit; text-rendering: inherit; cursor: pointer; border-radius: 8px; }
+  button.app-nav-brand:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 3px; }
+  .app-nav-logo { width: 28px; height: 28px; border-radius: 8px; background: var(--primary-light); display: grid; place-items: center; flex-shrink: 0; }
+  .app-nav-logo svg { width: 15px; height: 15px; }
+  .app-nav-page { display: none; }
+  .app-nav-ctl { display: none; }
+  .app-nav-sub { display: contents; }
+  .app-nav-island {
+    display: flex; align-items: center; gap: 2px; padding: 4px; margin: 0 auto; min-width: 0;
+    overflow-x: auto; scrollbar-width: none;
+    background: var(--card); border-radius: 999px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 2px 8px rgba(26,35,126,0.08);
+  }
+  .app-nav-island::-webkit-scrollbar { display: none; }
+  body.dark-mode .app-nav-island { box-shadow: 0 1px 2px rgba(0,0,0,0.4); }
+  /* Every view is named; Checklist and Board carry their counts (hidden
+     at zero — see updateMyChecklistBadge() and renderBoard()). Jobs is
+     phones-only: desktop keeps the rail's own › toggle. */
+  /* A tab that waits to be switched on (Bunks: src/app/bunk-organizer.ts). */
+  .nav-tab[hidden] { display: none !important; }
+  .nav-tab {
+    height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    font-family: inherit; font-size: var(--t-sm); font-weight: 600; color: var(--text); cursor: pointer; white-space: nowrap;
+    transition: background 0.2s ease;
+  }
+  .nav-tab svg { flex-shrink: 0; }
+  /* --text-faint, not --text-light: it keeps 4.5:1 on the active tab's tint too. */
+  .nav-tab .badge { font-size: var(--t-2xs); font-weight: 700; color: var(--text-faint); }
+  body.dark-mode .nav-tab .badge { color: var(--text-light); }
+  body.dark-mode .nav-tab.active .badge { color: var(--text); }
+  .nav-tab .badge[hidden] { display: none; }
+  .nav-tab:hover:not(.active) { background: var(--chrome-hover); }
+  .nav-tab.active { background: var(--nav-active); }
+  .nav-tab:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 1px; }
+  #tab-jobs, #tab-jobchat { display: none; }
+  /* The APS layer (src/app/areas.ts): only the picked area's pages show in the tab strip. Jobs and
+     Job Chat (phones only) belong to no area. On Home no area is picked: no page shows, unless the
+     project has only Scheduling (no area buttons), when Scheduling's pages stay the way to them. */
+  body[data-area="sched"] #appNavNotch .nav-tab[data-area]:not([data-area="sched"]),
+  body[data-area="production"] #appNavNotch .nav-tab[data-area]:not([data-area="production"]),
+  body[data-area="lumber"] #appNavNotch .nav-tab[data-area]:not([data-area="lumber"]),
+  body.has-areas[data-area="home"] #appNavNotch .nav-tab[data-area],
+  body:not(.has-areas)[data-area="home"] #appNavNotch .nav-tab[data-area]:not([data-area="sched"]) { display: none !important; }
+  /* The areas: a strip on phones (only when there is more than one), across the header on wider screens. */
+  .area-rail { display: none; }
+  .area-btn[hidden] { display: none !important; }
+  .area-btn {
+    border: 0; background: transparent; cursor: pointer; font-family: inherit; font-weight: 700; color: var(--text);
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-shrink: 0;
+    height: 30px; padding: 0 12px; border-radius: 999px; font-size: var(--t-sm);
+  }
+  .area-btn svg { flex-shrink: 0; }
+  .area-btn:hover:not(.active) { background: var(--chrome-hover); }
+  .area-btn.active { background: var(--nav-active); }
+  .area-btn:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 1px; }
+  /* Settings cog and Account (your initials in a circle, full name in the
+     tooltip and at the top of its menu). The red dot on the cog is the
+     admin notices badge (src/app/admin-notices.ts writes a count into it;
+     only the dot shows). */
+  .settings-menu-wrap, .account-menu-wrap { display: flex; align-items: center; position: relative; }
+  .settings-btn {
+    position: relative; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent;
+    display: grid; place-items: center; cursor: pointer; color: var(--text-light);
+  }
+  .settings-btn:hover, .settings-btn[aria-expanded="true"] { background: var(--chrome-hover); color: var(--text); }
+  .settings-btn:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+  /* Help (?) sits left of the cog and looks the same. */
+  .help-btn {
+    width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; flex-shrink: 0;
+    display: grid; place-items: center; cursor: pointer; color: var(--text-light);
+  }
+  .help-btn:hover, .help-btn[aria-expanded="true"] { background: var(--chrome-hover); color: var(--text); }
+  .help-btn:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+  /* The Help panel (src/views/help.tsx): a card down the right side, under
+     the top bar, above the page. Full screen on phones. */
+  .help-panel {
+    position: fixed; top: 64px; right: 12px; bottom: 12px; width: min(400px, calc(100vw - 24px)); z-index: 2600;
+    display: flex; flex-direction: column; background: var(--card); color: var(--text);
+    border-radius: 16px; box-shadow: 0 8px 32px rgba(0,0,0,0.18), 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .help-panel[hidden] { display: none; }
+  .help-head { display: flex; align-items: center; justify-content: space-between; padding: var(--s-3) var(--s-3) var(--s-2) var(--s-4-5, 18px); }
+  .help-head h2 { margin: 0; font-size: 18px; }
+  .help-close { border: 0; background: none; font-size: 24px; line-height: 1; color: var(--text-light); cursor: pointer; width: 36px; height: 36px; border-radius: 50%; }
+  .help-close:hover { background: var(--chrome-hover); color: var(--text); }
+  .help-body { flex: 1; overflow-y: auto; padding: 0 var(--s-3) var(--s-4); }
+  .help-code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: var(--t-xs); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; overflow-wrap: anywhere; user-select: all; }
+  .help-tour {
+    display: flex; align-items: center; gap: var(--s-3); width: 100%; margin: 0 0 var(--s-2); padding: var(--s-3);
+    border: 1px solid var(--border); border-radius: 12px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  }
+  .help-tour:hover { background: var(--chrome-hover); }
+  .help-tour svg { color: var(--primary-light); flex-shrink: 0; }
+  .help-tour > span { display: grid; }
+  .help-tour > span > span { font-size: var(--t-xs); color: var(--text-light); }
+  .help-section { border-bottom: 1px solid var(--border); }
+  .help-section:last-child { border-bottom: 0; }
+  .help-section summary {
+    list-style: none; cursor: pointer; padding: var(--s-3) var(--s-2); border-radius: 8px;
+    font-weight: 700; font-size: var(--t-base); display: flex; align-items: center; justify-content: space-between;
+  }
+  .help-section summary::-webkit-details-marker { display: none; }
+  .help-section summary::after { content: ''; width: 7px; height: 7px; border-right: 2px solid var(--text-light); border-bottom: 2px solid var(--text-light); transform: rotate(45deg); margin: -4px 4px 0 0; transition: transform 0.15s; }
+  .help-section[open] summary::after { transform: rotate(-135deg); margin-top: 4px; }
+  .help-section summary:hover { background: var(--chrome-hover); }
+  .help-section summary:focus-visible { outline: 2px solid var(--primary-light); outline-offset: -2px; }
+  .help-section-body { padding: 0 var(--s-2) var(--s-3); font-size: var(--t-sm); line-height: 1.55; color: var(--text); }
+  .help-section-body p { margin: 0 0 var(--s-2); }
+  .help-section-body ul { margin: 0; padding-left: 18px; display: grid; gap: var(--s-1-5); }
+  @media (max-width: 480px), (max-height: 480px) {
+    .help-panel { top: 0; right: 0; bottom: 0; width: 100vw; border-radius: 0; }
+  }
+  /* Notifications bell (src/app/notifications.ts): same round button as
+     Help, with a red unread count; its panel drops down from the top bar
+     (full screen on phones). */
+  .notify-btn { position: relative; }
+  .notify-count {
+    position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+    background: #d32f2f; color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center;
+    border: 2px solid var(--chrome); box-sizing: content-box;
+  }
+  .notify-count[hidden] { display: none; }
+  .notify-panel {
+    position: fixed; top: 64px; right: 12px; width: min(380px, calc(100vw - 24px)); max-height: calc(100vh - 80px); z-index: 2600;
+    display: flex; flex-direction: column; background: var(--card); color: var(--text);
+    border-radius: 16px; box-shadow: 0 8px 32px rgba(0,0,0,0.18), 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .notify-panel[hidden] { display: none; }
+  .notify-head { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-3) var(--s-2) var(--s-2) var(--s-4-5, 18px); }
+  .notify-head h2 { margin: 0 auto 0 0; font-size: 18px; }
+  .notify-link { border: 0; background: none; color: var(--primary-light); font: inherit; font-size: var(--t-sm); font-weight: 600; cursor: pointer; padding: 6px 8px; border-radius: 8px; }
+  .notify-link:hover:not(:disabled) { background: var(--chrome-hover); }
+  .notify-link:disabled { color: var(--text-light); cursor: default; }
+  .notify-gear { border: 0; background: none; color: var(--text-light); width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
+  .notify-gear:hover, .notify-gear[aria-expanded="true"] { background: var(--chrome-hover); color: var(--text); }
+  .notify-settings { margin: 0 var(--s-3) var(--s-2); padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: 12px; display: grid; gap: var(--s-1-5); font-size: var(--t-sm); }
+  .notify-settings legend { font-weight: 700; padding: 0 4px; }
+  .notify-settings label { display: flex; align-items: center; gap: var(--s-2); cursor: pointer; }
+  .notify-settings p { margin: var(--s-1) 0 0; font-size: var(--t-xs); color: var(--text-light); }
+  .notify-list { list-style: none; margin: 0; padding: 0 var(--s-2) var(--s-2); overflow-y: auto; }
+  .notify-item {
+    display: flex; align-items: flex-start; gap: var(--s-2-5, 10px); width: 100%; padding: var(--s-2-5, 10px) var(--s-2);
+    border: 0; border-radius: 10px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  }
+  .notify-item:hover { background: var(--chrome-hover); }
+  .notify-item:focus-visible { outline: 2px solid var(--primary-light); outline-offset: -2px; }
+  .notify-icon { flex-shrink: 0; margin-top: 1px; color: var(--text-light); }
+  .notify-overdue .notify-icon { color: #c62828; }
+  .notify-mention .notify-icon, .notify-assigned .notify-icon { color: var(--primary-light); }
+  .notify-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
+  .notify-title { font-size: var(--t-sm); }
+  .notify-item.unread .notify-title { font-weight: 700; }
+  .notify-detail { font-size: var(--t-xs); color: var(--text-light); overflow-wrap: anywhere; }
+  .notify-when { font-size: var(--t-2xs); color: var(--text-light); }
+  .notify-unread-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--primary-light); flex-shrink: 0; margin-top: 6px; }
+  .notify-empty { margin: 0; padding: var(--s-3) var(--s-4-5, 18px) var(--s-5, 20px); font-size: var(--t-sm); color: var(--text-light); line-height: 1.5; }
+  @media (max-width: 480px), (max-height: 480px) {
+    .notify-panel { top: 0; right: 0; bottom: 0; width: 100vw; max-height: none; border-radius: 0; }
+  }
+  /* The assistant's chat panel (src/app/assistant.ts); reuses the
+     notification panel's card and header. */
+  .assistant-panel { height: min(640px, calc(100vh - 80px)); }
+  .asst-model { font-size: var(--t-2xs); color: var(--text-light); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .asst-list { list-style: none; margin: 0; padding: var(--s-1) var(--s-3) var(--s-2); overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: var(--s-2); }
+  .asst-msg { max-width: 88%; }
+  .asst-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-sm); line-height: 1.45; padding: var(--s-2) var(--s-3); border-radius: 14px; }
+  .asst-user { align-self: flex-end; }
+  .asst-user .asst-text { background: var(--primary-light); color: #fff; border-bottom-right-radius: 4px; }
+  .asst-assistant { align-self: flex-start; }
+  .asst-assistant .asst-text { background: var(--chrome-hover); color: var(--text); border-bottom-left-radius: 4px; }
+  .asst-thinking { font-size: var(--t-sm); color: var(--text-light); padding: var(--s-1) var(--s-3); }
+  .asst-card { margin-top: var(--s-1-5); border: 1px solid var(--border); border-radius: 12px; padding: var(--s-2) var(--s-3); font-size: var(--t-sm); background: var(--card); }
+  .asst-card-title { font-weight: 700; font-size: var(--t-xs); color: var(--text-light); margin-bottom: 2px; }
+  .asst-card-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .asst-card-actions { display: flex; gap: var(--s-2); margin-top: var(--s-2); }
+  .asst-confirm, .asst-cancel { font: inherit; font-size: var(--t-sm); font-weight: 600; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+  .asst-confirm { border: 0; background: var(--primary-light); color: #fff; }
+  .asst-cancel { border: 1px solid var(--border); background: none; color: var(--text); }
+  .asst-confirm:disabled, .asst-cancel:disabled { opacity: 0.6; cursor: default; }
+  .asst-card-state { margin-top: var(--s-1-5); font-weight: 600; color: var(--text-light); }
+  .asst-card-state.ok { color: #2e7d32; }
+  .asst-card-state.bad { color: #c62828; }
+  .asst-empty { padding: var(--s-2) var(--s-4-5, 18px); flex: 1; font-size: var(--t-sm); color: var(--text-light); line-height: 1.5; }
+  .asst-empty p { margin: 0 0 var(--s-3); }
+  .asst-examples { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-1-5); }
+  .asst-example { font: inherit; font-size: var(--t-sm); border: 1px solid var(--border); background: none; color: var(--text); border-radius: 999px; padding: 6px 12px; cursor: pointer; text-align: left; }
+  .asst-example:hover { background: var(--chrome-hover); }
+  .asst-form { display: flex; gap: var(--s-2); align-items: flex-end; padding: var(--s-2) var(--s-3) var(--s-3); border-top: 1px solid var(--border); }
+  .asst-form textarea { flex: 1; resize: none; font: inherit; font-size: var(--t-sm); padding: var(--s-2); border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text); max-height: 120px; }
+  .asst-send { width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--primary-light); color: #fff; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
+  .asst-send:disabled { opacity: 0.5; cursor: default; }
+  .asst-note { margin: 0; padding: var(--s-3) var(--s-4-5, 18px); font-size: var(--t-sm); color: var(--text-light); border-top: 1px solid var(--border); }
+  @media (max-width: 480px), (max-height: 480px) {
+    .assistant-panel { height: auto; }
+  }
+  /* @mention picker under the comment boxes (src/app/mention-picker.ts). */
+  .mention-picker {
+    position: fixed; z-index: 3000; list-style: none; margin: 0; padding: 4px; min-width: 180px; max-width: 280px;
+    background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,0.16);
+  }
+  .mention-picker[hidden] { display: none; }
+  .mention-picker li { padding: 7px 10px; border-radius: 7px; cursor: pointer; font-size: var(--t-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mention-picker li span { color: var(--text-light); font-size: var(--t-xs); }
+  .mention-picker li.active, .mention-picker li:hover { background: var(--chrome-hover); }
+  .settings-btn .admin-badge { top: 5px; right: 5px; left: auto; min-width: 0; width: 12px; height: 12px; padding: 0; font-size: 0; border: 2px solid var(--chrome); }
+  .account-btn {
+    position: relative; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent;
+    display: grid; place-items: center; cursor: pointer;
+  }
+  .account-btn:hover, .account-btn[aria-expanded="true"] { background: var(--chrome-hover); }
+  .account-btn:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+  .account-avatar {
+    width: 32px; height: 32px; border-radius: 50%; background: var(--primary-light); color: #fff; flex-shrink: 0;
+    display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  }
+  .account-avatar-lg { width: 36px; height: 36px; font-size: 13px; }
+  .account-who { display: flex; align-items: center; gap: var(--s-2-5); padding: var(--s-2) var(--s-3) var(--s-2-5); margin-bottom: var(--s-1-5); border-bottom: 1px solid var(--border); }
+  .account-who-name { font-weight: 700; font-size: var(--t-base); color: var(--text); line-height: 1.25; }
+  .account-who-role { font-size: var(--t-xs); color: var(--text-light); }
+  /* The Settings and Account menus. position:fixed with top/left set in JS
+     (positionMenu() in src/app/settings-menu.ts), right-aligned under
+     their button. max-height/overflow-y is a safety net for short
+     viewports (landscape phones), which don't always have room below the
+     button for every item at full height. */
+  .settings-dropdown {
+    position: fixed; background: white; color: var(--text);
+    border-radius: 8px; box-shadow: var(--shadow-hover); min-width: 240px; padding: var(--s-1-5);
+    /* Above the first-visit tour prompt (.onb-notif, 2500), which sits in
+       the same bottom-right corner the menu reaches down into. */
+    display: none; z-index: 2600; max-height: calc(100vh - 16px); overflow-y: auto;
+  }
+  .settings-dropdown.show { display: block; }
+  .skip-link {
+    position: fixed; left: 8px; top: -60px; z-index: 5000; padding: var(--s-2) var(--s-3-5);
+    background: var(--primary); color: #fff; font-weight: 700; border-radius: 6px; text-decoration: none;
+  }
+  .skip-link:focus { top: 8px; outline: 2px solid #fff; outline-offset: 2px; }
+  #panelsContainer:focus { outline: none; }
+  .settings-dropdown-item {
+    display: flex; align-items: center; gap: 9px; padding: var(--s-2-5) var(--s-3); border-radius: 6px;
+    font-size: var(--t-base); font-weight: 600; color: var(--text); cursor: pointer; transition: background 0.15s;
+    /* Real <button>s since A5 — reset the browser's button look. */
+    width: 100%; background: none; border: 0; font-family: inherit; text-align: left;
+  }
+  .settings-dropdown-item:focus-visible { outline: 2px solid var(--primary-light); outline-offset: -2px; }
+  .settings-dropdown-item:hover { background: var(--primary-tint); color: var(--primary); }
+  .settings-dropdown-item.toggle-item { justify-content: space-between; }
+  .settings-dropdown-divider { height: 1px; background: var(--border); margin: var(--s-1-5) var(--s-1); }
+  .settings-dropdown-label {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--text-light); padding: var(--s-1) var(--s-3) var(--s-0-5);
+  }
+  .mini-toggle { width: 34px; height: 18px; border-radius: 10px; background: #ccc; position: relative; transition: background 0.2s; flex-shrink: 0; }
+  .mini-toggle.active { background: var(--primary-light); }
+  .mini-toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: white; transition: left 0.2s; box-shadow: 0 1px 2px rgba(0,0,0,0.3); }
+  .mini-toggle.active::after { left: 18px; }
+
+  /* ===== HEADER THEME MODAL ===== */
+  .theme-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-2-5); margin: var(--s-3-5) 0; }
+  .theme-preset { height: 44px; border-radius: 8px; cursor: pointer; border: 2px solid transparent; transition: all 0.15s; position: relative; }
+  .theme-preset:hover { transform: translateY(-1px); box-shadow: var(--shadow-hover); }
+  .theme-preset.selected { border-color: var(--text); }
+  .theme-preset.selected::after { content: '✓'; position: absolute; top: 4px; right: 6px; color: white; font-size: var(--t-sm); font-weight: 900; text-shadow: 0 1px 2px rgba(0,0,0,0.4); }
+  .theme-custom-row { display: flex; align-items: center; gap: var(--s-3-5); margin-top: var(--s-1-5); }
+  .theme-custom-row .cf-field { flex: 1; }
+  .theme-custom-row label { display: block; font-size: var(--t-2xs); font-weight: 700; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.3px; margin-bottom: var(--s-1); }
+  .theme-custom-row input[type="color"] { width: 100%; height: 38px; padding: var(--s-0-5); border-radius: 6px; cursor: pointer; border: 1px solid var(--border); }
+  .theme-preview { margin-top: var(--s-4); height: 50px; border-radius: 8px; display: flex; align-items: center; padding: 0 var(--s-4); color: white; font-weight: 600; font-size: var(--t-base); transition: background 0.15s; }
+  /* Settings | Admin tabs (admins only) and the unread badge shown on the
+     Settings button and the Admin tab (src/app/admin-notices.ts). */
+  .settings-tabs { display: flex; gap: 2px; padding: 2px; margin: 0 var(--s-1) var(--s-1-5); background: rgba(127,127,127,0.12); border: 1px solid var(--border); border-radius: 8px; }
+  .settings-tab {
+    flex: 1; position: relative; padding: var(--s-1-5) var(--s-2); border: 0; border-radius: 6px; background: transparent;
+    font-family: inherit; font-size: var(--t-sm); font-weight: 700; color: var(--text); cursor: pointer;
+  }
+  .settings-tab.active { background: var(--card, #fff); color: var(--primary); box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+  .settings-tab:focus-visible { outline: 2px solid var(--primary-light); outline-offset: -2px; }
+  .settings-tab .admin-badge { position: static; display: inline-block; margin-left: 4px; vertical-align: 1px; }
+  .settings-panel[hidden] { display: none; }
+  .admin-badge {
+    position: absolute; top: 1px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px;
+    border-radius: 8px; background: var(--danger); color: #fff; font-size: 10px; font-weight: 700;
+    line-height: 16px; text-align: center; pointer-events: none; box-sizing: border-box;
+  }
+  .admin-badge[hidden] { display: none !important; }
+  .settings-dropdown-item .admin-badge { position: static; margin-left: auto; }
+  .manager-sidebar-header .badge { background: var(--primary-light); color: white; font-size: var(--t-2xs); padding: var(--s-0-5) var(--s-1-75); border-radius: 10px; font-weight: 700; margin-left: var(--s-0-5); }
+
+  .tab-panel { display: none; height: 100%; overflow: hidden; }
+    .tab-panel.active { display: block; }

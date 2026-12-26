@@ -136,7 +136,7 @@ export function softenColor(hex: string | null | undefined, amount?: number): st
 
 // Gantt bar fills (Karl, 2026-09-29, the "Soft" restyle): a light pastel of
 // the stage/job color, mixed in CSS against --gantt-bar-base. The base and
-// the share of color are CSS variables (index.html) so a theme could change
+// the share of color are CSS variables (styles/) so a theme could change
 // them without a re-render; today both themes use the same light pastel,
 // since dark-tinted bars read as too dark (Karl, 2026-09-30). `strong` is
 // the deeper shade used for the second stripe of a one-color overlap hatch.
@@ -144,7 +144,7 @@ export function ganttPastel(color: string | null | undefined, strong?: boolean):
   return 'color-mix(in srgb, ' + (color || '#3949ab') + ' var(--gantt-bar-pct' + (strong ? '-strong' : '') + '), var(--gantt-bar-base))';
 }
 // A soft tinted chip (stage tags, job tags): a light tint of `color` with
-// text in a deeper shade of it. Mixed in CSS (--gantt-chip-* in index.html)
+// text in a deeper shade of it. Mixed in CSS (--gantt-chip-* in styles/)
 // so dark mode flips it without a re-render.
 export function softChip(color: string | null | undefined): { background: string; color: string } {
   const c = color || '#3949ab';

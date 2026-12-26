@@ -3,7 +3,7 @@
 // ===== GANTT: RESIZABLE JOB COLUMN =====
 // The left panel's right edge (#ganttColResize) drags to widen or narrow
 // it, so long job names fit. Width lives in the --gantt-left-w custom
-// property on <html> (index.html's .left-panel reads
+// property on <html> (.left-panel in styles/gantt.css reads
 // it, defaulting to 400px) and is remembered per browser. Desktop only —
 // the ≤1100px breakpoint pins its own fixed width and hides the handle.
 const GANTT_LEFT_W_KEY = 'gantt_left_panel_width_v1';

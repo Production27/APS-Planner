@@ -193,7 +193,7 @@ export function applyProjectBgVisual(): void {
   // exactly, box included — Board shows that exact same box in its own
   // dark mode today (confirmed directly), so this isn't a new problem,
   // just Board's already-shipped look applied consistently everywhere.
-  // The logo's size comes from --project-logo-size (index.html): smaller on
+  // The logo's size comes from --project-logo-size (styles/): smaller on
   // a computer screen than a full cover (Karl, 2026-09-30). The logo images
   // are square on white, so a white fill behind them keeps any uncovered
   // edge the same color as the image (no visible box, even under dark

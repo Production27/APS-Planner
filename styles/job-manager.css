@@ -1,0 +1,417 @@
+  /* ===== JOB MANAGER =====
+     .manager-sidebar is now a permanent rail down the left of every tab
+     (Gantt/Board/Calendar) rather than its own tab — see #jobRail in
+     .main-area. .manager-form-area is the job editor, which instead of
+     living next to the rail now slides in as a drawer that overlays
+     whichever tab is active (position:absolute inside #panelsContainer,
+     see the rule below) so the rail stays visible while editing. */
+  /* z-index 150 (not 10) — a flex item with a real z-index establishes
+     its own stacking context even without position:relative, so this
+     number is what the WHOLE sidebar (settings dropdown included — its
+     own z-index:200 only matters relative to its sidebar siblings, not
+     to anything outside the sidebar's context) gets compared against
+     everything else. Gantt's .left-panel carries its own z-index:10 —
+     tied with this rule's old value, and neither has an ancestor that
+     contains it in a shared stacking context, so the tie fell to DOM
+     order and .left-panel (deeper in the document than the sidebar)
+     won, burying the open settings dropdown under Gantt's left panel
+     specifically (confirmed via elementFromPoint() against the real
+     page, both before and after this fix). 150 clears every in-page
+     z-index in the file (the highest is 100) while staying well under
+     the modal/toast system (1000+). */
+  .manager-sidebar { width: 260px; min-width: 260px; background: var(--card); border-right: 1px solid var(--border); display: flex; flex-direction: column; z-index: 150; transition: width 0.3s ease, min-width 0.3s ease; }
+  /* The sidebar defaults to closed — a narrow icon rail, Jobs search/list
+     hidden — on EVERY view now, not just Home; toggleJobRail() (see
+     #jobRailToggleBtn, the header's own icon below) is the one manual
+     override, via a plain class rather than switchTab()'s data-active-tab
+     (that only ever reflected which TAB was active, but this state is now
+     independent of that — it stays however the user left it across tab
+     switches). Width narrows only above the existing ≤1100px breakpoint
+     (which already forces 210px unconditionally) and ≤480px (100%,
+     mobile) so this never fights either of those — see their own rules
+     further down. The header itself stays visible (just its label/badge/
+     add-button/search collapse away, see the icon-only rules below) since
+     its icon is now the only way to reopen the rail. */
+  /* Closed, the rail slides all the way shut (Karl, 2026-09-29: no + left
+     behind, so the Jobs column more or less disappears). Hidden once the
+     slide finishes, so its controls also leave the Tab order. */
+  @media (min-width: 481px) and (min-height: 481px) {
+    body:not(.job-rail-open) .manager-sidebar { visibility: hidden; transition: width 0.3s ease, min-width 0.3s ease, visibility 0s linear 0.3s; }
+  }
+  /* Clipping alone (.manager-sidebar's overflow:hidden + .job-list's own
+     fixed 260px width, see both rules) only hides what falls outside the
+     narrow 64px rail — the LEFTMOST 64px of every job card, right where
+     its name starts, was still visibly peeking through. Fading it out
+     while closed keeps the width-driven slide (the whole point of the
+     fixed-width/clip approach) but means there's really nothing to see
+     until it's actually opening. */
+  body:not(.job-rail-open) .job-list { opacity: 0; pointer-events: none; }
+  @media (min-width: 1101px) {
+    body:not(.job-rail-open) .manager-sidebar { width: 0; min-width: 0; }
+  }
+  .manager-sidebar-header { padding: var(--s-3-5) var(--s-4); border-bottom: 1px solid var(--border); background: var(--row-alt-bg); transition: padding 0.15s ease; }
+  .manager-sidebar-header h2 { font-size: 19px; font-weight: 700; color: var(--text); margin-bottom: var(--s-2-5); display: flex; align-items: center; gap: var(--s-2); transition: margin 0.15s ease, justify-content 0.15s ease; }
+  /* ☰ at the navbar's far left (Gmail's menu button): shows or hides the
+     job list (toggleJobRail()). Phones hide it; the job list is its own
+     view there. */
+  .app-nav-menu {
+    width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text);
+    display: grid; place-items: center; cursor: pointer; flex-shrink: 0; margin-right: calc(-1 * var(--s-1));
+  }
+  .app-nav-menu:hover, .app-nav-menu.active { background: var(--chrome-hover); }
+  .app-nav-menu:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 1px; }
+  .job-rail-header-label { display: flex; align-items: center; gap: var(--s-2); }
+  /* Add Job: a raised white "+ New job" next to the Jobs title (a second
+     way in besides the tile at the end of the list, see renderJobList()).
+     The closed rail keeps just its +. */
+  .job-rail-add-btn {
+    margin-left: auto; display: flex; align-items: center; gap: 7px; flex-shrink: 0;
+    height: 38px; min-width: 38px; padding: 0 14px 0 11px; border: 0; border-radius: 12px;
+    background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+    font-family: inherit; font-size: var(--t-sm); font-weight: 600; white-space: nowrap; cursor: pointer;
+    transition: box-shadow 0.15s ease;
+  }
+  .job-rail-add-btn:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.18); }
+  .job-rail-add-btn:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+  .job-rail-add-plus { font-size: 22px; font-weight: 500; line-height: 1; color: var(--primary-light); }
+  body.dark-mode .job-rail-add-plus { color: var(--primary-ondark); }
+  .search-box { width: 100%; padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: 8px; font-size: var(--t-base); outline: none; transition: border-color 0.2s; }
+  .search-box:focus { border-color: var(--primary-light); }
+  /* Clips .job-list's fixed 260px width down when narrow — scoped to
+     just this wrapper (not .manager-sidebar itself, which the settings
+     dropdown also lives in and needs to pop out past) — see the comment
+     on the markup. flex:1/min-height:0 claims the vertical space
+     .job-list itself used to claim directly. */
+  .job-list-clip { flex: 1; min-height: 0; overflow: hidden; }
+  /* width:260px — stays its natural open-state width regardless of the
+     clip wrapper's own current width, so its content never squishes;
+     the wrapper's overflow:hidden clips it down to nothing when narrow,
+     and reveals it as .manager-sidebar's width transitions back up. */
+  .job-list { height: 100%; overflow-y: auto; padding: var(--s-2); width: 260px; min-width: 260px; opacity: 1; transition: opacity 0.25s ease; }
+  .job-list::-webkit-scrollbar { width: 6px; }
+  .job-list::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 3px; }
+  .job-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: var(--s-3) var(--s-3-5); margin-bottom: var(--s-2); cursor: pointer; transition: all 0.2s; position: relative; overflow: hidden; }
+  .job-card:hover { border-color: var(--primary-light); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
+  .job-card.active { border-color: var(--primary-light); box-shadow: 0 0 0 2px rgba(57,73,171,0.15); background: #f5f5f5; }
+  /* A real <button> (keyboard/screen-reader control for the card) that
+     should look like the plain title text it replaced. */
+  button.job-card-title { background: none; border: 0; padding: 0; font-family: inherit; text-align: left; width: 100%; cursor: pointer; }
+  button.job-card-title:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 3px; border-radius: 3px; }
+  .job-card-archived-note { font-size: var(--t-2xs); color: var(--text-light); font-weight: 400; }
+  .job-card .job-card-title { font-weight: 700; font-size: var(--t-base); color: var(--jct-light, var(--text)); margin-bottom: var(--s-1); display: flex; align-items: center; gap: var(--s-1-5); }
+  .job-card .job-card-meta { font-size: var(--t-xs); color: var(--text-light); display: flex; gap: var(--s-3); align-items: center; }
+  /* #b26a00 not var(--warning): same fix as .board-card-override-badge
+     below — raw --warning (#f0ad4e) on a light card background is a
+     1.95:1 contrast ratio, well under the 4.5:1 small-text needs. Dark
+     mode keeps var(--warning) itself, which already reads fine against
+     a dark card background (see the dark-mode override just below). */
+  .job-card .note-icon { font-size: var(--t-2xs); color: #b26a00; }
+  body.dark-mode .job-card .note-icon { color: var(--warning); }
+  /* One "⋯" button per card (Duplicate/Delete live in its menu — see
+     openJobCardMenu() in job-list-card.tsx). Faint at rest, full strength
+     on card hover/focus; always visible on touch screens (no hover). */
+  .job-card .job-card-menu-btn { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 6px; border: none; background: transparent; color: var(--text-faint); cursor: pointer; font-size: 18px; line-height: 1; display: flex; align-items: center; justify-content: center; opacity: 0.55; transition: opacity 0.15s, background 0.15s, color 0.15s; }
+  .job-card:hover .job-card-menu-btn, .job-card:focus-within .job-card-menu-btn, .job-card .job-card-menu-btn[aria-expanded="true"] { opacity: 1; }
+  .job-card .job-card-menu-btn:hover, .job-card .job-card-menu-btn[aria-expanded="true"] { background: var(--primary-tint); color: var(--primary); }
+  .job-card .job-card-menu-btn:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 1px; opacity: 1; }
+  @media (hover: none) { .job-card .job-card-menu-btn { opacity: 1; } }
+  .job-card-menu {
+    position: fixed; z-index: 3000; min-width: 160px; padding: var(--s-1); background: var(--card);
+    border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-hover);
+  }
+  .job-card-menu-item {
+    display: block; width: 100%; text-align: left; border: none; background: transparent; color: var(--text);
+    font: inherit; font-size: var(--t-sm); font-weight: 500; padding: var(--s-1-5) var(--s-2-5); border-radius: 6px; cursor: pointer;
+  }
+  .job-card-menu-item:hover, .job-card-menu-item:focus-visible { background: var(--primary-tint); outline: none; }
+  .job-card-menu-item.danger { color: var(--danger); }
+  .job-card-menu-item.danger:hover, .job-card-menu-item.danger:focus-visible { background: var(--danger-tint); }
+  .job-card-menu-sep { height: 1px; background: var(--border); margin: var(--s-1) var(--s-1); }
+  .form-title-row { display: flex; align-items: center; gap: var(--s-2-5); margin-bottom: var(--s-6); }
+  .duplicate-job-btn { width: 28px; height: 28px; border-radius: 50%; border: none; background: transparent; color: var(--text-faint); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s; flex-shrink: 0; margin-left: auto; }
+  .duplicate-job-btn:hover { background: var(--primary-tint); color: var(--primary); }
+  /* Job folder buttons (job-folder.ts): open the folder, and link one. Next to Duplicate. */
+  .title-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; flex-shrink: 0; }
+  .title-icon-btn { width: 28px; height: 28px; border-radius: 50%; border: none; background: transparent; color: var(--text-faint); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s; flex-shrink: 0; text-decoration: none; }
+  .title-icon-btn:hover { background: var(--primary-tint); color: var(--primary); }
+  .title-icon-btn.job-folder-open { color: #e0a030; }
+  h3 + .title-icon-btn, h4 + .title-icon-btn { margin-left: calc(-1 * var(--s-1)); }
+  .card-modal-title-row { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-2-5); }
+  .modal-box .card-modal-title-row h4 { min-width: 0; margin-bottom: 0; }
+  .folder-link-box { max-width: 520px; width: 100%; }
+  .folder-link-search { width: 100%; box-sizing: border-box; padding: var(--s-2) var(--s-2-5); border: 1px solid var(--border); border-radius: 6px; font-size: var(--t-sm); margin-bottom: var(--s-2); background: var(--card); color: inherit; }
+  .folder-link-list { max-height: 45vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; margin-bottom: var(--s-3); }
+  .folder-link-row { display: block; width: 100%; text-align: left; padding: var(--s-2) var(--s-2-5); border: none; border-bottom: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; font: inherit; }
+  .folder-link-row:last-child { border-bottom: none; }
+  .folder-link-row:hover, .folder-link-row:focus-visible { background: var(--primary-tint); }
+  .folder-link-row.is-current { background: var(--primary-tint); }
+  .folder-link-name { display: block; font-size: var(--t-sm); font-weight: 600; }
+  .folder-link-sub { display: block; font-size: var(--t-xs); color: var(--text-light); }
+  .folder-link-note { padding: var(--s-3); font-size: var(--t-sm); color: var(--text-light); }
+  .folder-link-paste-row label { display: block; font-size: var(--t-xs); color: var(--text-light); margin-bottom: var(--s-1); }
+  .board-card-folder { color: #e0a030; text-decoration: none; }
+  .board-card-folder:hover { background: var(--primary-tint); }
+  .job-card-board-tag { font-size: var(--t-2xs); font-weight: 600; color: var(--text-light); background: var(--primary-tint); padding: 1px var(--s-2) 1px var(--s-1-25); border-radius: 999px; display: inline-flex; align-items: center; gap: var(--s-1); }
+  body.dark-mode .job-card-board-tag { background: rgba(255,255,255,0.08); }
+  .job-card-board-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .job-card-phase-dots { display: inline-flex; align-items: center; gap: var(--s-1); padding: var(--s-0-5) 0; }
+  .job-card-phase-dots .job-card-board-dot { width: 8px; height: 8px; border: 1px solid rgba(0,0,0,0.15); }
+  body.dark-mode .job-card-phase-dots .job-card-board-dot { border-color: rgba(255,255,255,0.25); }
+  .job-current-board-indicator { display: flex; align-items: center; gap: var(--s-1-5); font-size: var(--t-sm); color: var(--text-light); margin: calc(-1 * var(--s-3-5)) 0 var(--s-5); }
+  .job-phase-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1-5); }
+  .job-phase-chip { display: inline-flex; align-items: center; gap: var(--s-1-5); padding: var(--s-1-25) var(--s-2-5); border-radius: 999px; background: var(--primary-tint); color: var(--text-light); font-size: var(--t-sm); font-weight: 600; cursor: pointer; border: 1.5px solid transparent; }
+  .job-phase-chip.active { background: var(--primary-light); color: #fff; }
+  body.dark-mode .job-phase-chip { background: rgba(255,255,255,0.08); }
+  body.dark-mode .job-phase-chip.active { background: var(--primary-light); color: #fff; }
+  .job-phase-chip .job-card-board-dot { width: 7px; height: 7px; }
+  .job-phase-chip-del { opacity: 0.6; font-size: var(--t-base); line-height: 1; padding: 0 1px; }
+  .job-phase-chip-del:hover { opacity: 1; }
+  .job-phase-chip-edit { opacity: 0.55; font-size: var(--t-xs); line-height: 1; padding: 0 1px; margin-left: var(--s-0-5); }
+  .job-phase-chip-edit:hover { opacity: 1; }
+  .job-phase-chip-placeholder { font-style: italic; opacity: 0.6; font-weight: 500; }
+  /* Same solid, clearly-clickable treatment as .btn-secondary (e.g.
+     jmAttachmentAddBtn's "+ Add") instead of the old transparent/dashed
+     look, which read as a disabled placeholder rather than an action. */
+  .job-phase-strip-btn { padding: var(--s-1-25) var(--s-2-5); border-radius: 8px; background: var(--card); border: 1px solid var(--border); color: var(--text); font-size: var(--t-sm); font-weight: 600; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+  .job-phase-strip-btn:hover { background: var(--primary-tint); }
+  body.dark-mode .job-phase-strip-btn:hover { background: rgba(255,255,255,0.09); }
+  body.dark-mode .job-phase-strip-btn:hover { border-color: var(--primary-ondark); color: var(--primary-ondark); background: linear-gradient(180deg, #2c2c2c 0%, #212121 100%); }
+  .job-subphase-strip { margin: var(--s-1-5) 0 0 var(--s-5); padding-left: var(--s-2-5); border-left: 2px solid #dcdfe6; }
+  body.dark-mode .job-subphase-strip { border-left-color: rgba(255,255,255,0.15); }
+  .job-subphase-strip .job-phase-chip { font-size: var(--t-xs); padding: var(--s-1) var(--s-2-5); }
+  .job-link-active-row { display: flex; align-items: center; gap: var(--s-2-5); padding: var(--s-2) var(--s-3); border-radius: 8px; background: var(--primary-tint); font-size: var(--t-sm); font-weight: 600; color: var(--text); }
+  body.dark-mode .job-link-active-row { background: rgba(255,255,255,0.08); }
+  .job-link-active-row .job-link-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .job-link-picker-row { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+  .job-link-picker-row select { flex: 1; min-width: 140px; padding: var(--s-1-5) var(--s-2); border-radius: 6px; border: 1px solid var(--border); font-size: var(--t-sm); }
+  .field-error-hint { display: block; font-size: var(--t-xs); font-weight: 600; color: var(--danger); margin-top: var(--s-1-5); }
+  .job-current-board-indicator strong { color: var(--text); font-weight: 700; }
+  .manager-form-area {
+    position: absolute; top: 0; left: 0; bottom: 0;
+    width: min(888px, 100%);
+    padding: var(--s-6) var(--s-7); overflow-y: auto; background: var(--bg);
+    transform: translateX(-100%);
+    transition: transform 0.3s cubic-bezier(0.25, 0.1, 0.25, 1), width 0.2s ease;
+    /* Above every z-index used by whatever tab it's overlaying (the Gantt
+       chart's condensed-bar overlays go up to 80) — #panelsContainer
+       doesn't establish its own stacking context, so this drawer and that
+       tab content are compared directly against each other, not scoped
+       separately. Still comfortably under tooltip/toast/modal (1000+),
+       which should stay on top of the drawer too. */
+    z-index: 95;
+  }
+  /* Kept in sync with #jobCommentsPanel's own .collapsed (see
+     toggleJobCommentsPanel()) — otherwise the drawer stays its full
+     888px-for-two-panels width and .job-edit-row's margin: 0 auto just
+     centers the now-narrow content in the middle of a lot of dead space,
+     rather than the drawer itself getting smaller. 592px = the collapsed
+     row's actual content width (460px form + 24px gap + 44px tab) plus
+     this element's own 32px*2 padding. */
+  .manager-form-area.comments-collapsed { width: min(592px, 100%); }
+  /* Shadow only while open: parked off-screen, it used to spill a grey
+     strip onto the page right of the job rail. */
+  .manager-form-area.open { transform: translateX(0); box-shadow: 6px 0 20px rgba(0,0,0,0.1); }
+  .job-edit-row { display: flex; gap: var(--s-6); align-items: flex-start; max-width: 824px; margin: 0 auto; }
+  .form-container { max-width: 460px; margin: 0; flex: 1 1 460px; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: var(--s-7) var(--s-7); }
+  .form-container h3 { font-size: var(--t-xl); font-weight: 700; margin-bottom: 0; color: var(--text); display: flex; align-items: center; gap: var(--s-2-5); }
+  .form-group { margin-bottom: var(--s-5); }
+  .form-group label { display: block; font-size: var(--t-sm); font-weight: 700; color: var(--text-light); margin-bottom: var(--s-1-5); text-transform: uppercase; letter-spacing: 0.4px; }
+  .form-group input, .form-group textarea, .form-group select { width: 100%; padding: var(--s-2-5) var(--s-3-5); border: 1px solid var(--border); border-radius: 8px; font-size: var(--t-md); font-family: inherit; outline: none; transition: border-color 0.2s, box-shadow 0.2s; background: white; }
+  .form-group input:focus, .form-group textarea:focus, .form-group select:focus { border-color: var(--primary-light); box-shadow: 0 0 0 3px rgba(57,73,171,0.1); }
+  /* Keyboard-only focus ring (mouse clicks don't trigger :focus-visible) —
+     until now only form fields had any focus treatment at all; buttons,
+     links, and anything given an explicit tabindex had none. Additive, not a replacement for the
+     form-field rule above. */
+  button:focus-visible, .btn:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--primary-light); outline-offset: 2px; border-radius: 6px;
+  }
+  .form-group textarea { resize: vertical; min-height: 80px; }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-4); }
+
+  /* Per-job comment thread — sits beside the job edit box in Job Manager */
+  .job-comments-panel {
+    flex: 0 0 340px; width: 340px; max-height: calc(100vh - 220px);
+    background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
+    padding: var(--s-5) var(--s-6); display: none; flex-direction: column;
+    transition: flex-basis 0.2s ease, width 0.2s ease, padding 0.2s ease;
+  }
+  .job-comments-panel h4 { font-size: var(--t-lg); font-weight: 700; margin-bottom: var(--s-3-5); color: var(--text); display: flex; align-items: center; gap: var(--s-2); flex-shrink: 0; }
+  .job-comments-collapse-btn { margin-left: auto; background: none; border: none; color: var(--text-light); font-size: var(--t-xl); line-height: 1; cursor: pointer; padding: var(--s-0-5) var(--s-1-5); border-radius: 4px; }
+  .job-comments-collapse-btn:hover { background: var(--primary-tint); color: var(--primary); }
+  /* Collapsed (the default each time a job opens — see editJob()/
+     the justCreated branch) shrinks the panel down to a narrow tab
+     standing in for it, showing just the comment count; the full h4/
+     list/input swap out for it rather than being scaled down. */
+  .job-comments-tab { display: none; position: relative; }
+  /* Shown/hidden directly via style.display in renderJobComments() —
+     same convention .job-comments-tab-count already uses — whenever any
+     comment on the job has important:true (see the IMPORTANT checkbox in
+     the post row below), regardless of read/unread state; there's no
+     per-user "seen it" tracking in this app, so it just reflects whether
+     an important comment currently exists. */
+  .job-comments-tab-important-dot {
+    display: none; position: absolute; top: -2px; right: -2px;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--danger); border: 2px solid var(--card);
+  }
+  .job-comments-panel.collapsed {
+    flex-basis: 44px; width: 44px; padding: var(--s-5) 0; align-items: center; cursor: pointer;
+  }
+  .job-comments-panel.collapsed:hover { background: var(--primary-tint); }
+  .job-comments-panel.collapsed h4,
+  .job-comments-panel.collapsed .mobile-field-body { display: none; }
+  .job-comments-panel.collapsed .job-comments-tab {
+    display: flex; flex-direction: column; align-items: center; gap: var(--s-2);
+    background: none; border: none; cursor: pointer; padding: 0; color: var(--primary);
+  }
+  .job-comments-tab-count {
+    background: var(--primary-light); color: #fff; font-size: var(--t-xs); font-weight: 700;
+    min-width: 18px; height: 18px; border-radius: 9px; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center; padding: 0 var(--s-1-25);
+  }
+  body.dark-mode .job-comments-panel.collapsed:hover { background: rgba(255,255,255,0.08); }
+  body.dark-mode .job-comments-collapse-btn:hover { background: rgba(255,255,255,0.08); color: var(--primary-ondark); }
+  .job-comments-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-2-5); margin-bottom: var(--s-3-5); min-height: 60px; }
+  .job-comments-empty { font-size: var(--t-sm); color: var(--text-light); text-align: center; padding: var(--s-6) 0; }
+  .job-comment-item { background: var(--bg); border-radius: 8px; padding: var(--s-2-5) var(--s-3); }
+  .job-comment-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); margin-bottom: var(--s-1); }
+  .job-comment-author { font-size: var(--t-sm); font-weight: 700; color: var(--primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body.dark-mode .job-comment-author { color: var(--primary-ondark); }
+  .job-comment-when { font-size: var(--t-xs); color: var(--text-light); flex-shrink: 0; }
+  .job-comment-text { font-size: var(--t-base); color: var(--text); white-space: pre-wrap; word-break: break-word; }
+  .job-comment-delete { background: none; border: none; color: var(--text-light); cursor: pointer; font-size: var(--t-lg); line-height: 1; padding: var(--s-0-5) var(--s-1-25); border-radius: 4px; flex-shrink: 0; }
+  .job-comment-delete:hover { color: var(--danger); background: var(--danger-tint); }
+  .job-comments-input-row { flex-shrink: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+  .job-comments-input-row textarea {
+    width: 100%; min-height: 60px; padding: var(--s-2) var(--s-2-5); border: 1px solid var(--border);
+    border-radius: 6px; font-family: inherit; font-size: var(--t-base); resize: vertical; outline: none;
+    background: var(--card); color: var(--text);
+  }
+  .job-comments-input-row textarea:focus { border-color: var(--primary-light); box-shadow: 0 0 0 3px rgba(57,73,171,0.1); }
+  .job-comment-post-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+  .job-comment-important-check { display: flex; align-items: center; gap: var(--s-1-25); font-size: var(--t-xs); font-weight: 700; color: var(--danger); cursor: pointer; user-select: none; }
+  .job-comment-important-check input[type="checkbox"] { accent-color: var(--danger); cursor: pointer; }
+  .job-comment-important-badge { color: var(--danger); font-size: var(--t-3xs); margin-right: var(--s-1-25); }
+  .job-comment-reply-btn { background: none; border: none; color: var(--primary); font-size: var(--t-xs); font-weight: 700; cursor: pointer; padding: var(--s-1) 0 0; }
+  body.dark-mode .job-comment-reply-btn { color: var(--primary-ondark); }
+  .job-chat-show-older { display: block; margin: var(--s-2) auto; font-size: var(--t-xs); }
+  .job-comment-reply-btn:hover { text-decoration: underline; }
+  .job-comment-replies { margin-top: var(--s-2); padding-left: var(--s-3); border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: var(--s-2); }
+  .job-comment-reply-item { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: var(--s-2) var(--s-2-5); }
+  .job-comment-reply-input-row { display: none; flex-direction: column; gap: var(--s-1-5); margin-top: var(--s-2); }
+  .job-comment-reply-input-row textarea {
+    width: 100%; min-height: 44px; padding: var(--s-1-5) var(--s-2); border: 1px solid var(--border);
+    border-radius: 6px; font-family: inherit; font-size: var(--t-sm); resize: vertical; outline: none;
+    background: var(--card); color: var(--text);
+  }
+  .job-comment-reply-input-row textarea:focus { border-color: var(--primary-light); box-shadow: 0 0 0 3px rgba(57,73,171,0.1); }
+  @media (max-width: 1440px) {
+    .job-edit-row { flex-direction: column; max-width: 460px; }
+    /* Column direction flips align-items:flex-start (set on .job-edit-row
+       for the wide row layout) onto the cross axis, which is now width —
+       fit-content instead of a stretch, so .form-container was sizing to
+       whatever its content naturally wanted (mainly the Tasks grid's
+       fixed-px date/duration columns, ~360px) rather than the row's own
+       width. Harmless on a wide phone/window where that happens to be
+       narrower than the viewport, but overflowed horizontally on any
+       screen narrower than ~374px (most Android phones). .job-comments-
+       panel already gets this same override just below for the same
+       reason. */
+    .form-container { width: 100%; }
+    /* Stacked layout (laptops and phones): job details first, Comments
+       below the form (H1, Karl's call 2026-09-25). */
+    .job-comments-panel { width: 100%; max-width: 460px; flex: none; max-height: 400px; order: 1; }
+    /* The collapsed-tab treatment (see .job-comments-panel.collapsed) is
+       for the wide side-by-side layout only — "a tab to the right of the
+       edit box" doesn't apply once the panel has stacked above the form.
+       Selector beats the base .collapsed rule on specificity alone, but
+       spelled out for clarity. */
+    .job-comments-panel.collapsed { width: 100%; max-width: 460px; flex: none; padding: var(--s-5) var(--s-6); align-items: stretch; cursor: default; }
+    .job-comments-panel.collapsed:hover { background: var(--card); }
+    .job-comments-panel.collapsed h4 { display: flex; }
+    .job-comments-panel.collapsed .mobile-field-body { display: block; }
+    .job-comments-panel.collapsed .job-comments-tab { display: none; }
+    /* The drawer itself narrowing (see .manager-form-area.comments-
+       collapsed) is likewise a wide-layout-only optimization — the
+       stacked layout is already just the 460px form column regardless. */
+    .manager-form-area.comments-collapsed { width: min(888px, 100%); }
+  }
+
+  /* Section 3: fixed task grid — rows locked to board columns.
+     Start/Duration/Finish are fixed px widths (just enough for a date
+     input / a 1-3 digit number) instead of fr shares of the row, so they
+     stay compact regardless of container width and the task name column
+     gets whatever space is left — narrower dates/duration, closer to the
+     name, without needing to touch the row's overall width to get there. */
+  .task-fixed-row { display: grid; grid-template-columns: auto 1fr 92px 50px 92px; gap: var(--s-1-5); align-items: center; margin-bottom: var(--s-2); }
+  .task-fixed-row input { width: 100%; padding: var(--s-2) var(--s-1-5); border: 1px solid var(--border); border-radius: 6px; font-size: var(--t-base); font-family: inherit; outline: none; }
+  .task-fixed-row input:focus { border-color: var(--primary-light); box-shadow: 0 0 0 3px rgba(57,73,171,0.1); }
+  /* Start/Finish: the real <input type="date"> is invisible and stretched
+     over the whole cell (see buildDateCell()) — clicking anywhere in the
+     cell hits it and opens the native picker via showPicker(). What's
+     actually seen is the plain-text display span underneath, showing just
+     "M/D" — no native segmented boxes, no year, nothing to fight with CSS. */
+  .task-fixed-date-wrap { position: relative; width: 100%; }
+  .task-fixed-date-display {
+    display: flex; align-items: center; justify-content: center; gap: var(--s-1);
+    width: 100%; box-sizing: border-box; padding: var(--s-2) var(--s-1-5);
+    border: 1px solid var(--border); border-radius: 6px; font-size: var(--t-base);
+    font-family: inherit; color: var(--text);
+    background: var(--card); cursor: pointer; user-select: none; min-height: 33px;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .task-fixed-date-display:hover { border-color: var(--primary-light); background: var(--primary-tint); color: var(--primary); }
+  .task-fixed-date-display.empty { color: var(--text-light); }
+  .task-fixed-date-display.empty:hover { color: var(--primary); }
+  body.dark-mode .task-fixed-date-display:hover { background: rgba(255,255,255,0.1); color: var(--primary-ondark); }
+  .task-fixed-date-wrap input[type="date"] {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    opacity: 0; border: none; padding: 0; margin: 0;
+    /* Sitting on top of the display span (later in DOM order), this was
+       catching every click itself — and a native date input only opens
+       its picker when the click lands on its own built-in calendar-icon
+       hotspot (the right edge), not anywhere else in the box. That's why
+       only the right side worked. pointer-events:none lets every click
+       pass through to the display span underneath, whose own click
+       handler calls showPicker() explicitly — works from anywhere in the
+       box now, and showPicker() doesn't need the input to be clickable
+       itself, just callable. */
+    pointer-events: none;
+  }
+  body.dark-mode .task-fixed-date-display { background: var(--card); }
+  .task-fixed-swatch { width: 14px; height: 14px; border-radius: 4px; flex-shrink: 0; border: 1px solid rgba(0,0,0,0.1); }
+  .task-fixed-name { font-size: var(--t-base); font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task-fixed-header { display: grid; grid-template-columns: auto 1fr 92px 50px 92px; gap: var(--s-1-5); font-size: var(--t-xs); font-weight: 700; color: var(--text-light); text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: var(--s-1-5); padding: 0 var(--s-0-5); }
+  .task-fixed-header span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task-fixed-header span:first-child { width: 14px; }
+
+  .color-picker-wrapper { display: flex; align-items: center; gap: var(--s-3); }
+  .color-picker-wrapper input[type="color"] { width: 50px; height: 40px; padding: var(--s-0-5); border-radius: 8px; cursor: pointer; border: 1px solid var(--border); }
+  .color-presets { display: flex; gap: var(--s-1-5); flex-wrap: wrap; }
+  .color-preset { width: 28px; height: 28px; border-radius: 6px; cursor: pointer; border: 2px solid transparent; transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s; box-shadow: 0 1px 2px rgba(0,0,0,0.15), inset 0 1px 0 rgba(255,255,255,0.3); }
+  .color-preset:hover { transform: scale(1.15); box-shadow: 0 3px 8px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.3); }
+  .color-preset.selected { border-color: var(--text); transform: scale(1.15); box-shadow: 0 3px 8px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.3); }
+  .form-actions { display: flex; gap: var(--s-2-5); margin-top: var(--s-6); padding-top: var(--s-5); border-top: 1px solid var(--border); }
+  /* Flat buttons app-wide (2026-09-25): one look everywhere, the one the
+     Reports and Calendar toolbars use. No gradients, 3D shadows or lift on
+     hover; secondary = card fill + 1px border, tinted on hover. */
+  .btn { padding: var(--s-2) var(--s-4); min-height: 34px; border-radius: 8px; font-size: var(--t-sm); font-weight: 600; cursor: pointer; border: 1px solid transparent; transition: background 0.15s, border-color 0.15s, color 0.15s; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1-5); position: relative; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn:active:not(:disabled) { filter: brightness(0.95); }
+  .btn-primary { background: var(--primary); color: white; }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-light); }
+
+  .btn-secondary { background: var(--card); color: var(--text); border-color: var(--border); }
+  .btn-secondary:hover:not(:disabled) { background: var(--primary-tint); }
+
+  .btn-danger { background: #c62828; color: white; }
+  .btn-danger:hover:not(:disabled) { background: #d32f2f; }
+
+  /* "+ Add Job" tile appended as the last child of #jobList itself (see
+     renderJobList()) so it sits right after the last job and moves down
+     with the list as more get added — same look as the Board's dashed
+     "+ Add Board" tile (.board-add-column-btn). */
+  .job-list-add-btn { width: 100%; height: 46px; margin-top: var(--s-1); border: 2px dashed #c7cbe0; border-radius: var(--radius); background: rgba(255,255,255,0.4); color: var(--text-light); font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.15s; font-family: inherit; }
+  .job-list-add-btn:hover { border-color: var(--primary-light); color: var(--primary); background: white; }
+  body.dark-mode .job-list-add-btn { border-color: #3a3f4d; background: rgba(255,255,255,0.03); color: var(--text-light); }
+  body.dark-mode .job-list-add-btn:hover { border-color: var(--primary-light); background: rgba(255,255,255,0.07); color: var(--primary-ondark); }

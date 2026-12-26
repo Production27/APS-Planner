@@ -20,7 +20,7 @@ import type { GanttRow } from './gantt-rows';
 // background chip either, same treatment as the on-bar tags in gantt-bars.ts — but
 // unlike a bar (whose fill is the job's own softened color, theme-
 // independent), a row sits on the app's plain card background, which
-// genuinely differs between light and dark mode (see index.html's --card
+// genuinely differs between light and dark mode (see the styles' --card
 // under :root vs body.dark-mode). Toggling dark mode doesn't re-render an
 // already-open Gantt, so a single computed-at-render-time color can't
 // track that — instead this computes BOTH exact answers up front and

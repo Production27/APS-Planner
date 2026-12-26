@@ -1,0 +1,201 @@
+  /* ===== SEAMLESS CHROME =====
+     Gmail's trick: the navbar and the job rail are one surface (the page
+     background, --chrome), with no borders or fills between them, and the
+     views sit on one rounded card (.app-shell-main). Job rows are plain
+     rows with a color dot instead of boxed cards. */
+  :root { --chrome: #f6f6f6; --chrome-hover: rgba(0,0,0,0.045); --nav-active: #e6e6e6; }
+  body.dark-mode { --chrome: #101010; --chrome-hover: rgba(255,255,255,0.07); --nav-active: rgba(255,255,255,0.12); }
+  body { background: var(--chrome); }
+  .app-shell-main { background: var(--bg); border-radius: 18px; margin: 0 var(--s-3) var(--s-3) 0; }
+  .manager-sidebar, body.dark-mode .manager-sidebar { background: transparent; border-right: 0; }
+  .manager-sidebar-header, body.dark-mode .manager-sidebar-header { background: transparent; border-bottom: 0; }
+  .manager-sidebar .search-box { border-radius: 999px; border-color: transparent; background: var(--card); }
+  .manager-sidebar .search-box:focus { border-color: var(--primary-light); }
+  .job-list { scrollbar-width: thin; scrollbar-color: rgba(127,127,127,0.35) transparent; }
+  .job-list .job-card, body.dark-mode .job-list .job-card {
+    background: transparent; border-color: transparent; box-shadow: none; border-radius: 12px;
+    padding-left: 30px; margin-bottom: 2px;
+  }
+  .job-list .job-card:hover, body.dark-mode .job-list .job-card:hover { background: var(--chrome-hover); border-color: transparent; box-shadow: none; transform: none; }
+  .job-list .job-card.active, body.dark-mode .job-list .job-card.active { background: var(--nav-active); border-color: transparent; box-shadow: none; }
+  /* Job list workflow groups (JobGroup in src/views/job-list-card.tsx). */
+  .job-group + .job-group { margin-top: var(--s-2); }
+  .job-group-header { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px 6px 8px; border: 0; border-radius: 999px; background: transparent; color: var(--text-light); font: inherit; font-size: var(--t-xs); font-weight: 700; text-align: left; cursor: pointer; }
+  .job-group-header:hover { background: var(--chrome-hover); color: var(--text); }
+  .job-group-header:focus-visible { outline: 2px solid var(--primary-light); outline-offset: -2px; }
+  .job-group-header.has-active { background: var(--nav-active); color: var(--text); }
+  .job-group-chevron { flex: none; transition: transform 0.15s ease; }
+  .job-group.collapsed .job-group-chevron { transform: rotate(-90deg); }
+  .job-group-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-light); }
+  .job-group-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.04em; }
+  .job-group-count { font-weight: 600; font-variant-numeric: tabular-nums; }
+  /* Home: no panel behind the path. Its steps sit straight on the chrome like the job rail. */
+  .app-shell-main:has(#panel-home.active) { background: transparent; }
+
+  /* ===== PAGES COLUMN =====
+     Gmail-style (Karl, 2026-09-29): a slim full-height column on the far
+     left, past the top bar, with ☰ on top and one icon per page under it
+     (the name is the tooltip; counts are red bubbles on the icon). Same
+     markup as the phone island (#appNavNotch in the navbar), just pinned
+     into the column here, so phones keep their own layout. */
+  @media (min-width: 481px) and (min-height: 481px) {
+    body { --pages-col: 68px; }
+    body::before {
+      content: ""; position: fixed; left: 0; top: 0; bottom: 0; width: var(--pages-col); z-index: 1;
+      border-right: 1px solid rgba(0,0,0,0.08); pointer-events: none;
+    }
+    body.dark-mode::before { border-right-color: rgba(255,255,255,0.08); }
+    /* The APS layer's final look (Karl, 2026-12-12, look A of https://claude.ai/artifact/5h6tDTnT3KCTTf1zxmzcVK):
+       the areas run across a header in the project's theme color (the old Home banner's gradient, never a fixed red);
+       under it, the side column is back to the September grey icon column (☰ on top, the open area's pages as
+       icons, the name is the tooltip), and the page's name + Calendar/Reports controls sit in a row of their own. */
+    .app-shell { margin-left: var(--pages-col); }
+    body::before { top: 60px; }
+    .app-nav {
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: 60px 52px; height: 112px;
+      column-gap: var(--s-4); align-items: center; padding: 0 var(--s-4) 0 var(--s-3-5);
+      background: linear-gradient(90deg, var(--primary), var(--primary-light)) 0 0 / 100% 60px no-repeat;
+    }
+    .app-nav-left { display: contents; }
+    .app-nav-brand { grid-row: 1; grid-column: 1; }
+    body .app-nav-brand { color: #fff; }
+    body .app-nav-brand .app-nav-logo { background: rgba(255,255,255,0.22); }
+    body button.app-nav-brand:focus-visible { outline-color: #fff; }
+    .area-rail { grid-row: 1; grid-column: 2; display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+    .area-rail::-webkit-scrollbar { display: none; }
+    body:not(.has-areas) .area-rail { visibility: hidden; }   /* a project with only Scheduling: no lone button */
+    .app-nav-right { grid-row: 1; grid-column: 3; margin-left: 0; }
+    /* The page's name and its controls: a row of their own across the whole width, so the name's length
+       never moves the area buttons (Karl, 2026-12-12: "make them stay in one spot"). Both sit high in the
+       row, clear of the page under it (Karl: "a little higher"). */
+    .app-nav-sub { grid-row: 2; grid-column: 1 / -1; align-self: stretch; display: flex; align-items: flex-start; min-width: 0; }
+    .app-nav-page {
+      display: block; flex-shrink: 0; margin: 3px 0 0 calc(var(--pages-col) - var(--s-3-5) + 6px);
+      font-size: 20px; font-weight: 700; line-height: 26px; color: var(--text); white-space: nowrap;
+    }
+    /* The top bar names the page now, so Reports drops its own heading. */
+    #panel-reports .rep-top h2 { display: none; }
+    /* Area buttons: white icon + label on the theme color, the open one a light tint (no white blocks). */
+    body { --area: var(--primary); }
+    .area-btn { height: 40px; padding: 0 14px; border-radius: 10px; font-size: 14px; }
+    body .area-rail .area-btn { color: #fff; }
+    .area-rail .area-btn svg [fill]:not([fill="#fff"]):not([fill="none"]) { fill: #fff; opacity: 1; }
+    .area-rail .area-btn svg [fill="#fff"] { fill: var(--area); }
+    .area-rail .area-btn svg [stroke="#fff"] { stroke: var(--area); }
+    body .area-rail .area-btn:hover:not(.active) { background: rgba(255,255,255,0.16); }
+    body .area-rail .area-btn.active { background: rgba(255,255,255,0.22); color: #fff; }
+    body .area-rail .area-btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+    /* The header's own buttons, white on the theme color. */
+    body .app-nav .app-nav-right .help-btn, body .app-nav .app-nav-right .settings-btn { color: #fff; }
+    body .app-nav .app-nav-right .help-btn:hover, body .app-nav .app-nav-right .help-btn[aria-expanded="true"],
+    body .app-nav .app-nav-right .settings-btn:hover, body .app-nav .app-nav-right .settings-btn[aria-expanded="true"],
+    body .app-nav .app-nav-right .account-btn:hover, body .app-nav .app-nav-right .account-btn[aria-expanded="true"] { background: rgba(255,255,255,0.16); color: #fff; }
+    body .app-nav .app-nav-right .help-btn:focus-visible, body .app-nav .app-nav-right .settings-btn:focus-visible,
+    body .app-nav .app-nav-right .account-btn:focus-visible { outline-color: #fff; }
+    body .app-nav .account-avatar { background: #fff; color: var(--primary); }
+    body .app-nav .settings-btn .admin-badge { border-color: var(--primary-light); }
+    /* The side column (September's): ☰ and Job Chat on top, the open area's pages under them as icons. */
+    .app-nav-menu { position: fixed; left: 14px; top: 70px; margin: 0; }
+    /* Job Chat, right under the Jobs button on every area and on Home (src/views/job-chat.ts); the pages below it. */
+    #jobChatToggleBtn { top: 116px; }
+    .app-nav-island, body.dark-mode .app-nav-island {
+      position: fixed; left: 0; top: 170px; width: var(--pages-col); margin: 0; padding: 0;
+      flex-direction: column; gap: 8px; overflow: visible;
+      background: transparent; border-radius: 0; box-shadow: none;
+    }
+    .app-nav-island .nav-tab, .app-nav-island .nav-tab:not(.active) { width: 52px; height: 36px; padding: 0; position: relative; }
+    .app-nav-island .nav-tab .nav-tab-label { display: none; }
+    .app-nav-island .nav-tab svg { width: 20px; height: 20px; }
+    /* No counts on the page icons (Karl, 2026-09-29). */
+    .app-nav-island .nav-tab .badge { display: none !important; }
+    /* Fixed-width header, so the rail clips it while sliding instead of
+       squeezing the title and + New job together. */
+    .manager-sidebar { overflow: hidden; }
+    .manager-sidebar-header { min-width: 260px; box-sizing: border-box; }
+  }
+  @media (min-width: 481px) and (max-width: 1100px) and (min-height: 481px) {
+    .manager-sidebar-header { min-width: 210px; }
+    /* Compact spacing on smaller laptops. */
+    .area-rail { gap: 2px; }
+    .area-btn { padding: 0 8px; }
+  }
+  /* Production shares the Scheduling island. Only extra pages use the title row. */
+  #stepPages:not([hidden]), #stepMove:not([hidden]) { display: flex; align-items: center; }
+  #stepPages { gap: 10px; margin-left: calc(var(--pages-col) - var(--s-3-5)); }
+  #stepPages .nav-tab:not(.in-step), .app-nav-sub:has(#stepPages:not([hidden])) .app-nav-page,
+  body[data-area="production"] .app-nav-ctl { display: none; }
+  #stepMove { margin-left: auto; gap: 8px; }
+  #stepPages button, #stepMove button {
+    border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px;
+    font-weight: 600; height: 38px; padding: 0 12px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  }
+  #stepPages #stepFirst { font-size: 20px; padding-left: 6px; font-weight: 700; }
+  #stepFirst::after { content: ''; display: inline-block; margin-left: 20px; border-right: 1px solid var(--border); height: 18px; vertical-align: middle; }
+  #stepMove button { display: flex; justify-content: center; align-items: center; gap: 9px; width: 106px; }
+  #stepMove button:disabled { visibility: hidden; }
+  #stepMove b { font-weight: inherit; }
+  #stepMove span { font-size: 26px; line-height: 1; color: var(--primary); margin-top: -4px; }
+  #stepMove button:hover, #stepPages button:hover { background: var(--chrome-hover); }
+  #stepPages .nav-tab.active { background: var(--nav-active); color: var(--primary); }
+  body.dark-mode #stepPages .nav-tab.active, body.dark-mode #stepMove span { color: var(--text); }
+  @media (min-width: 481px) and (min-height: 481px) {
+    #appNavNotch [data-step]:is(:hover,:focus-visible)::after {
+      content: attr(aria-label); position: absolute; left: 100%; top: 50%; transform: translateY(-50%);
+      background: var(--text); color: var(--card); font-size: 13px; padding: 6px 10px; border-radius: 5px; pointer-events: none;
+    }
+  }
+  @media (max-width: 680px), (max-height: 480px) {
+    #stepPages:not([hidden]) + #stepMove b { display: none; }
+    #stepPages:not([hidden]) + #stepMove button { width: 42px; }
+    #stepPages { gap: 2px; }
+    #stepPages button, #stepPages #stepFirst { font-size: 13px; padding: 0 8px; }
+    #stepFirst::after { margin-left: 12px; height: 14px; }
+  }
+  @media (max-width: 480px), (max-height: 480px) {
+    body.has-areas { --nav-height: 142px; }
+    body.has-areas[data-area="home"] { --nav-height: 93px; }
+    body.has-areas[data-area="home"] #appNavNotch { display: none; }
+    body.has-areas[data-area="production"]:has(#stepMove:not([hidden]), #stepPages:not([hidden])) { --nav-height: 182px; }
+    body.has-areas .app-nav { height: var(--nav-height); flex-wrap: wrap; align-content: center; row-gap: 4px; padding: 0 10px; }
+    body.has-areas .manager-form-area { top: var(--nav-height); }
+    body.has-areas .app-nav-left { flex: 1; }
+    body.has-areas .area-rail { display: flex; order: 2; flex-basis: 100%; gap: 0; align-items: center; }
+    body.has-areas .area-btn { justify-content: center; height: 34px; padding: 0; font-size: clamp(11px,3.2vw,13px); flex: 1; }
+    body.has-areas #area-lumber { flex: .86; }
+    body.has-areas .area-btn svg, #areaRail .nav-tab-label { display: none; }
+    #areaRail .nav-tab { padding: 0; width: min(11vw,42px); }
+    #areaRail .nav-tab svg { display: block; width: 18px; height: 18px; }
+    #areaRail #tab-jobchat { position: relative; margin-right: 10px; }
+    #areaRail #tab-jobchat::after { content: ''; position: absolute; right: -5px; height: 18px; border-right: 1px solid var(--border); }
+    body.has-areas #appNavNotch { order: 3; flex-basis: 100%; margin: 0; padding: 3px; justify-content: space-between; gap: 0; }
+    body.has-areas #appNavNotch .nav-tab { font-size: clamp(10px,3.08vw,12px); padding: 0 1vw; height: 36px; }
+    #appNavNotch [data-step] { flex: 1; }
+    #appNavNotch [data-step] svg { display: block; }
+    body[data-area="production"] .app-nav-sub { display: flex; order: 4; flex-basis: 100%; }
+    #stepPages { margin-left: 4px; }
+    #stepMove { gap: 0; }
+    #stepMove button { font-size: 13px; width: 88px; padding: 0; }
+    #stepPages[hidden] + #stepMove { flex: 1; justify-content: space-between; }
+  }
+  @media (max-width: 369px) {
+    #stepPages button, #stepPages #stepFirst { padding: 0 4px; font-size: 12px; }
+    #stepPages:not([hidden]) + #stepMove button { width: 34px; }
+  }
+  /* Page controls in the top bar (src/app/page-controls.ts, same 1000px breakpoint):
+     the period on the left by the tabs, view toggles and Filter on the right
+     by Settings. Narrower screens keep them on the page. */
+  @media (min-width: 1000px) and (min-height: 481px) {
+    #panel-reports .rep-top { display: none; }
+    .app-nav-ctl { display: flex; flex: 1; min-width: 0; align-items: center; margin: 0 var(--s-2) 0 var(--s-5); }
+    .app-nav-ctl-slot { display: none; flex: 1; min-width: 0; align-items: center; }
+    body:has(#panel-calendar.active) #appNavCtlCalendar,
+    body:has(#panel-reports.active) #appNavCtlReports { display: flex; }
+    .app-nav-ctl .calendar-toolbar, .app-nav-ctl .rep-toolbar { flex: 1; min-width: 0; margin: 0; flex-wrap: nowrap; gap: var(--s-2); }
+    .app-nav-ctl .calendar-toolbar h3 { font-size: 17px; font-weight: 700; margin: 0 var(--s-1); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .app-nav-ctl #calFilterBar { margin-left: auto; flex-wrap: nowrap; }
+    .app-nav-ctl .cal-view-toggle { margin-left: 0; }
+    .app-nav-ctl .rep-period-name { min-width: 0; padding: 0 var(--s-2); white-space: nowrap; }
+    .app-nav-ctl .rep-toolbar > .rep-seg { margin-left: auto; }
+    /* Menus open under a button near the right edge, so they align right. */
+    .app-nav-ctl .rep-filter-menu { left: auto; right: 0; }
+  }

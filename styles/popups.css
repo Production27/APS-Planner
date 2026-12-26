@@ -1,0 +1,309 @@
+  /* ===== TOOLTIP ===== */
+  .tooltip { position: fixed; background: rgba(33,33,33,0.95); color: white; padding: var(--s-3) var(--s-4); border-radius: var(--radius); font-size: var(--t-sm); z-index: 1000; pointer-events: none; opacity: 0; transition: opacity 0.15s; box-shadow: 0 6px 20px rgba(0,0,0,0.3); max-width: 320px; line-height: 1.6; }
+  .tooltip.show { opacity: 1; }
+  .tooltip .tt-title { font-weight: 700; margin-bottom: var(--s-1-5); font-size: var(--t-base); }
+  .tooltip .tt-row { display: flex; gap: var(--s-2-5); margin-bottom: var(--s-0-5); }
+  .tooltip .tt-label { color: #bbb; min-width: 60px; flex-shrink: 0; }
+  .tooltip .tt-value { color: #fff; font-weight: 500; }
+  .tooltip .tt-notes { margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px solid rgba(255,255,255,0.15); font-style: italic; color: #ddd; font-size: var(--t-xs); }
+
+  /* ===== TOAST ===== */
+  .toast-container { position: fixed; top: 70px; right: 20px; z-index: 2000; display: flex; flex-direction: column; gap: var(--s-2); }
+  .toast { background: white; border-radius: 8px; padding: var(--s-3) var(--s-5); box-shadow: 0 4px 16px rgba(0,0,0,0.15); font-size: var(--t-base); font-weight: 600; display: flex; align-items: center; gap: var(--s-2-5); animation: slideIn 0.3s ease; border-left: 4px solid var(--success); }
+  .toast.error { border-left-color: var(--danger); }
+  .toast.info { border-left-color: var(--primary-light); }
+  /* Undo toast (src/app/undo.ts) — the only toast with a button in it. */
+  .undo-toast { gap: var(--s-3); }
+  .undo-toast-btn {
+    font: inherit; font-size: var(--t-sm); font-weight: 700; color: var(--primary-light);
+    background: var(--primary-tint); border: 1px solid transparent; border-radius: 6px;
+    padding: var(--s-1) var(--s-3); cursor: pointer; margin-left: auto;
+  }
+  .undo-toast-btn:hover { border-color: var(--primary-light); }
+  .undo-toast-btn:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+  body.dark-mode .undo-toast-btn { color: var(--primary-ondark); background: rgba(255,255,255,0.1); }
+  @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+  /* ===== NEW USER TUTORIAL ===== see maybeShowTutorialPrompt() and the
+     functions below it — all three pieces are built via JS (injected
+     into <body> on first use, see ensureOnbDom()) rather than static
+     markup here, since most users never see this past their first few
+     logins. Approved as a mockup first; matches its exact visual
+     language (see that Artifact for the source of truth on intent). */
+  .onb-notif {
+    position: fixed; right: 22px; bottom: 22px; width: min(336px, calc(100vw - 32px)); z-index: 2500;
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: var(--shadow-hover); padding: var(--s-4) var(--s-4) var(--s-3-5);
+    opacity: 0; transform: translateY(16px) scale(0.97); pointer-events: none;
+    transition: opacity .28s ease, transform .28s ease;
+  }
+  .onb-notif.show { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+  .onb-notif-head { display: flex; align-items: flex-start; gap: var(--s-2-5); margin-bottom: var(--s-1); }
+  .onb-notif-icon { width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0; background: #e8eaf6; display: flex; align-items: center; justify-content: center; }
+  body.dark-mode .onb-notif-icon { background: rgba(57,73,171,0.24); }
+  .onb-notif-title { font-size: var(--t-md); font-weight: 700; color: var(--text); }
+  .onb-notif-text { font-size: var(--t-base); color: var(--text-light); line-height: 1.5; margin: var(--s-0-5) 0 var(--s-3); }
+  .onb-notif-x { margin-left: auto; background: none; border: none; color: var(--text-light); cursor: pointer; font-size: var(--t-lg); line-height: 1; padding: var(--s-0-5); opacity: 0.6; flex-shrink: 0; }
+  .onb-notif-x:hover { opacity: 1; }
+  .onb-notif-actions { display: flex; align-items: center; gap: var(--s-2); }
+  .onb-notif-primary { flex: 1; padding: var(--s-2) var(--s-3); border-radius: 7px; font-size: var(--t-base); font-weight: 700; cursor: pointer; border: none; background: var(--primary); color: #fff; }
+  .onb-notif-secondary { padding: var(--s-2) var(--s-3); border-radius: 7px; font-size: var(--t-base); font-weight: 600; cursor: pointer; background: none; border: 1px solid var(--border); color: var(--text); }
+  .onb-notif-secondary:hover { background: var(--bg); }
+  .onb-notif-never { display: block; width: 100%; text-align: center; background: none; border: none; margin-top: var(--s-2-5); font-size: var(--t-xs); color: var(--text-light); text-decoration: underline; cursor: pointer; padding: var(--s-0-5); }
+  .onb-notif-never:hover { color: var(--text); }
+
+  .onb-tut-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.4); backdrop-filter: blur(3px); z-index: 5000; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+  .onb-tut-overlay.show { opacity: 1; pointer-events: auto; }
+  .onb-tut-box { width: 440px; max-width: 90%; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-hover); overflow: hidden; transform: scale(0.94); transition: transform .2s ease; }
+  .onb-tut-overlay.show .onb-tut-box { transform: scale(1); }
+  .onb-tut-visual { height: 130px; display: flex; align-items: center; justify-content: center; background: linear-gradient(165deg, var(--primary-light) 0%, var(--primary) 100%); }
+  .onb-tut-body { padding: var(--s-5) var(--s-6) var(--s-4); }
+  .onb-tut-step-label { font-size: var(--t-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary-light); margin-bottom: var(--s-1-5); }
+  body.dark-mode .onb-tut-step-label { color: var(--primary-ondark); }
+  .onb-tut-title { font-size: var(--t-lg); font-weight: 700; margin-bottom: var(--s-2); }
+  .onb-tut-desc { font-size: var(--t-base); color: var(--text-light); line-height: 1.6; }
+  .onb-tut-footer { display: flex; align-items: center; justify-content: space-between; padding: var(--s-3) var(--s-6) var(--s-5); }
+  .onb-tut-dots { display: flex; gap: var(--s-1-5); }
+  .onb-tut-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border); transition: background .15s, width .15s; }
+  .onb-tut-dot.active { background: var(--primary-light); width: 16px; border-radius: 3px; }
+  body.dark-mode .onb-tut-dot.active { background: var(--primary-ondark); }
+  .onb-tut-nav { display: flex; gap: var(--s-2); align-items: center; }
+  .onb-tut-nav button { padding: var(--s-2) var(--s-4); border-radius: 7px; font-size: var(--t-base); font-weight: 700; cursor: pointer; border: none; }
+  .onb-tut-back { background: none; color: var(--text-light); }
+  .onb-tut-back:hover { color: var(--text); }
+  .onb-tut-back:disabled { visibility: hidden; }
+  .onb-tut-next { background: var(--primary); color: #fff; }
+  .onb-tut-skip { font-size: var(--t-sm); color: var(--text-light); text-decoration: underline; cursor: pointer; background: none; border: none; padding: var(--s-1); }
+
+  .onb-cm-dim { position: fixed; inset: 0; z-index: 5000; opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+  .onb-cm-dim.show { opacity: 1; pointer-events: auto; }
+  .onb-cm-hole { position: fixed; border-radius: var(--radius); box-shadow: 0 0 0 9999px rgba(0,0,0,0.6); transition: top .28s cubic-bezier(.22,.61,.36,1), left .28s cubic-bezier(.22,.61,.36,1), width .28s cubic-bezier(.22,.61,.36,1), height .28s cubic-bezier(.22,.61,.36,1); pointer-events: none; }
+  .onb-cm-ring { position: absolute; inset: -4px; border-radius: 12px; border: 2px solid #fff; box-shadow: 0 0 0 3px rgba(57,73,171,0.55); pointer-events: none; }
+  .onb-cm-card { position: fixed; width: 250px; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-hover); padding: var(--s-3-5) var(--s-4) var(--s-3); transition: top .28s cubic-bezier(.22,.61,.36,1), left .28s cubic-bezier(.22,.61,.36,1); }
+  .onb-cm-step-label { font-size: var(--t-2xs); font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--primary-light); margin-bottom: var(--s-1); }
+  body.dark-mode .onb-cm-step-label { color: var(--primary-ondark); }
+  .onb-cm-title { font-size: var(--t-md); font-weight: 700; margin-bottom: var(--s-1-25); }
+  .onb-cm-desc { font-size: var(--t-sm); color: var(--text-light); line-height: 1.5; margin-bottom: var(--s-2-5); }
+  .onb-cm-footer { display: flex; align-items: center; justify-content: space-between; }
+  .onb-cm-nav { display: flex; gap: var(--s-1-5); }
+  .onb-cm-nav button { padding: var(--s-1-5) var(--s-3); border-radius: 6px; font-size: var(--t-sm); font-weight: 700; cursor: pointer; border: none; }
+  .onb-cm-back { background: none; color: var(--text-light); }
+  .onb-cm-back:disabled { visibility: hidden; }
+  .onb-cm-next { background: var(--primary); color: #fff; }
+  .onb-cm-skip { font-size: var(--t-xs); color: var(--text-light); text-decoration: underline; cursor: pointer; background: none; border: none; padding: var(--s-0-75); }
+  .onb-cm-progress { font-size: var(--t-xs); color: var(--text-light); }
+
+  /* ===== FRESH-DEVICE LOADING SCREEN ===== */
+  /* Shown only for a device with no locally-cached project data at all
+     (first-ever load, or cleared storage) — covers the fabricated
+     placeholder content while the real snapshot loads, instead of
+     flashing fake project names. A returning device with real cached
+     data never sees this; it renders that data instantly as always. */
+  #freshLoadOverlay { position: fixed; inset: 0; background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%); z-index: 9999; display: none; align-items: center; justify-content: center; flex-direction: column; color: #fff; }
+  #freshLoadOverlay.show { display: flex; }
+  #freshLoadOverlay .spinner { width: 34px; height: 34px; border: 3px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: freshLoadSpin 0.8s linear infinite; margin-bottom: var(--s-4); }
+  #freshLoadOverlay .msg { font-size: var(--t-lg); font-weight: 500; letter-spacing: 0.2px; }
+  @keyframes freshLoadSpin { to { transform: rotate(360deg); } }
+
+  /* MAINTENANCE MODE OVERLAY — same gradient/centered-layout treatment as
+     #freshLoadOverlay above, on purpose (an on-brand app state, not an
+     error page), just above it in z-index since the two could otherwise
+     both want to show at once on a fresh, non-admin device that happens
+     to load in during a maintenance window. */
+  /* Admins aren't blocked by maintenance mode (they need to be able to turn
+     it off), so this bar reminds them it's still on for everyone else. */
+  #maintenanceAdminBanner {
+    position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 9000;
+    display: none; align-items: center; gap: var(--s-3); max-width: calc(100vw - 24px);
+    background: #8a4b00; color: #fff; border-radius: 999px; padding: var(--s-1-5) var(--s-1-5) var(--s-1-5) var(--s-3-5);
+    font-size: var(--t-sm); font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+  }
+  #maintenanceAdminBanner.show { display: flex; }
+  #dataDeletionBanner {
+    position: fixed; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); z-index: 9000;
+    display: none; max-width: min(640px, calc(100vw - 24px));
+    background: #b71c1c; color: #fff; border-radius: 10px; padding: var(--s-2-5) var(--s-3-5);
+    font-size: var(--t-sm); font-weight: 600; line-height: 1.4; box-shadow: 0 4px 14px rgba(0,0,0,0.3);
+  }
+  #dataDeletionBanner.show { display: block; }
+  .sec-modal { max-width: 520px; max-height: calc(100vh - 48px); overflow-y: auto; }
+  .cal-feed-label { font-size: var(--t-sm); margin: var(--s-3) 0 0; }
+  /* Projects window (src/app/projects-admin.ts) */
+  .modal-box.projects-modal { width: min(540px, calc(100vw - 32px)); max-width: none; }
+  .projects-modal input[type="text"], .projects-modal input[type="search"] { font: inherit; font-size: var(--t-sm); padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); box-sizing: border-box; }
+  .projects-modal #projectsSearch { width: 100%; margin-bottom: var(--s-2); }
+  .proj-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .proj-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); padding: 2px 0; border-radius: 10px; }
+  .proj-row.current { background: var(--chrome-hover); }
+  .proj-row.editing { padding: var(--s-1-5) var(--s-2); }
+  .proj-row.editing input { flex: 1; min-width: 140px; }
+  .proj-open { flex: 1 1 220px; min-width: 0; display: flex; align-items: center; gap: var(--s-2-5); padding: var(--s-2) var(--s-2); border: 0; border-radius: 10px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+  .proj-open:hover:not(:disabled) { background: var(--chrome-hover); }
+  .proj-open:disabled { cursor: default; opacity: 0.75; }
+  .proj-open:focus-visible { outline: 2px solid var(--primary-light); outline-offset: -2px; }
+  .proj-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .proj-text { display: grid; min-width: 0; }
+  .proj-name { font-weight: 700; font-size: var(--t-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj-meta { font-size: var(--t-xs); color: var(--text-light); }
+  .proj-actions { display: flex; gap: 2px; padding-right: var(--s-1); margin-left: auto; }
+  .proj-act { border: 0; background: none; color: var(--primary-light); font: inherit; font-size: var(--t-xs); font-weight: 600; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+  .proj-act:hover, .proj-act[aria-expanded="true"] { background: var(--chrome-hover); }
+  .proj-logo-panel { flex-basis: 100%; display: flex; gap: var(--s-3); align-items: center; margin: 0 var(--s-2) var(--s-2); padding: var(--s-2); border: 1px solid var(--border); border-radius: 10px; }
+  .proj-logo-panel img, .proj-logo-none { width: 72px; height: 72px; object-fit: contain; background: #fff; border-radius: 8px; flex: none; }
+  .proj-logo-none { display: grid; place-items: center; font-size: var(--t-xs); color: #666; border: 1px dashed var(--border); }
+  .proj-logo-panel p { margin: 0 0 var(--s-1-5); font-size: var(--t-xs); color: var(--text-light); }
+  .proj-empty { padding: var(--s-2); color: var(--text-light); font-size: var(--t-sm); }
+  .proj-add-btn { margin-top: var(--s-2); }
+  .proj-add-form { margin-top: var(--s-2); padding: var(--s-2-5); border: 1px solid var(--border); border-radius: 10px; display: grid; gap: var(--s-1-5); font-size: var(--t-sm); }
+  .proj-add-form label { font-weight: 600; }
+  .proj-add-form .proj-add-copy { font-weight: 400; display: flex; gap: var(--s-1-5); align-items: flex-start; }
+  .proj-add-actions { display: flex; gap: var(--s-2); }
+  .proj-archived { margin-top: var(--s-3); }
+  .proj-archived summary { cursor: pointer; font-size: var(--t-sm); font-weight: 600; color: var(--text-light); padding: var(--s-1) 0; }
+  .cal-feed-stages { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: grid; gap: 2px; }
+  .cal-feed-stages li { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) 0; font-size: var(--t-sm); font-weight: 600; }
+  .cal-feed-stages .cal-feed-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .cal-feed-stages li span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cal-feed-stages .btn { padding: var(--s-1) var(--s-3); font-size: var(--t-xs); }
+  .connected-apps-list { list-style: none; margin: var(--s-3) 0 0; padding: 0; display: grid; gap: var(--s-2); }
+  .connected-apps-list li { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2-5) var(--s-3); border: 1px solid var(--border); border-radius: 8px; }
+  .connected-app-text { flex: 1; min-width: 0; }
+  .connected-app-name { font-weight: 600; font-size: var(--t-base); }
+  .connected-app-meta { font-size: var(--t-sm); color: var(--text-light); margin-top: 2px; }
+  .connected-apps-list .btn { flex: none; padding: var(--s-1) var(--s-3); font-size: var(--t-xs); }
+  .cal-feed-row { display: flex; gap: var(--s-2); margin: var(--s-2) 0 var(--s-4); }
+  .cal-feed-row input { flex: 1; min-width: 0; font: inherit; font-size: var(--t-sm); color: var(--text); padding: var(--s-1-5) var(--s-2); border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+  .sec-section { border-top: 1px solid var(--border); padding: var(--s-3) 0 var(--s-4); }
+  .sec-section h5 { font-size: var(--t-base); margin: 0 0 var(--s-1); }
+  .sec-section p { font-size: var(--t-sm); margin-bottom: var(--s-3); }
+  .sec-danger h5 { color: #c62828; }
+  body.dark-mode .sec-danger h5 { color: #ef9a9a; }
+  #maintenanceAdminBanner button { border: none; border-radius: 999px; background: #fff; color: #8a4b00; font: inherit; font-size: var(--t-xs); font-weight: 700; padding: var(--s-1) var(--s-3); cursor: pointer; white-space: nowrap; }
+  #maintenanceAdminBanner button:hover { background: #ffe8cc; }
+  #maintenanceOverlay { position: fixed; inset: 0; background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%); z-index: 10000; display: none; align-items: center; justify-content: center; flex-direction: column; text-align: center; padding: 40px; color: #fff; }
+  #maintenanceOverlay.show { display: flex; }
+  #maintenanceOverlay .maint-icon { width: 48px; height: 48px; margin-bottom: var(--s-5); opacity: 0.95; }
+  #maintenanceOverlay .maint-title { font-size: var(--t-lg); font-weight: 600; letter-spacing: 0.2px; margin-bottom: var(--s-2-5); }
+  #maintenanceOverlay .maint-message { font-size: var(--t-base); color: rgba(255,255,255,0.86); max-width: 46ch; margin-bottom: var(--s-5); }
+  #maintenanceOverlay .maint-retry { font-size: var(--t-sm); letter-spacing: 0.03em; color: rgba(255,255,255,0.6); display: flex; align-items: center; gap: var(--s-2); }
+  #maintenanceOverlay .maint-retry .dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.6); animation: maintPulse 1.6s ease-in-out infinite; }
+  @keyframes maintPulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { #maintenanceOverlay .maint-retry .dot { animation: none; } }
+
+  /* LOGIN OVERLAY — replaces the old window.prompt()-based reauthenticate()
+     flow. Shown at boot before any app content when there's no valid
+     cached session, and reused for any later forced reprompt (e.g. an
+     expired token mid-session) — see reauthenticate()/showLoginOverlay().
+     z-index sits above #freshLoadOverlay's 9999 since login always gates
+     everything else. */
+  #loginOverlay { position: fixed; inset: 0; z-index: 10000; display: none; align-items: center; justify-content: center; padding: var(--s-6); background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%); }
+  #loginOverlay.show { display: flex; }
+  .login-card { width: 100%; max-width: 380px; background: var(--card); color: var(--text); border-radius: var(--radius); box-shadow: var(--shadow-hover); padding: 36px var(--s-7) var(--s-7); }
+  .login-brand { display: flex; flex-direction: column; align-items: center; margin-bottom: var(--s-6); }
+  .login-mark { width: 46px; height: 46px; border-radius: 12px; margin-bottom: var(--s-3-5); background: #2c3e50; box-shadow: 0 1px 0 rgba(255,255,255,0.18) inset, 0 -2px 4px rgba(0,0,0,0.15) inset, 0 2px 4px rgba(44,62,80,0.25), 0 4px 10px rgba(44,62,80,0.25); display: flex; align-items: center; justify-content: center; }
+  .login-title { font-size: var(--t-xl); font-weight: 700; letter-spacing: 0.1px; text-align: center; }
+  .login-sub { font-size: var(--t-base); color: var(--text-light); margin-top: var(--s-1); }
+  .login-field { margin-bottom: var(--s-4); }
+  .login-label { display: block; font-size: var(--t-sm); font-weight: 600; color: var(--text-light); margin-bottom: var(--s-1-5); text-transform: uppercase; letter-spacing: 0.5px; }
+  .login-input-wrap { position: relative; }
+  .login-input { width: 100%; padding: var(--s-3) var(--s-3-5); font-size: var(--t-lg); font-family: inherit; color: var(--text); background: var(--bg); border: 1.5px solid var(--border); border-radius: 8px; outline: none; transition: border-color 0.15s, background 0.15s; }
+  .login-input::placeholder { color: var(--text-light); opacity: 0.7; }
+  .login-input:focus { border-color: var(--primary-light); background: var(--card); }
+  .login-field.has-error .login-input { border-color: var(--danger); }
+  #loginPassword { padding-right: 42px; }
+  .pw-toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: none; background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--text-light); }
+  .pw-toggle:hover { background: var(--border); color: var(--text); }
+  .pw-toggle svg.eye-off { display: none; }
+  .pw-toggle.showing svg.eye { display: none; }
+  .pw-toggle.showing svg.eye-off { display: block; }
+  .login-submit { width: 100%; padding: var(--s-3); font-size: var(--t-lg); font-weight: 600; font-family: inherit; color: #fff; border: none; border-radius: 8px; cursor: pointer; background: var(--primary); display: flex; align-items: center; justify-content: center; gap: 9px; transition: filter 0.15s, transform 0.05s; margin-top: var(--s-1); }
+  .login-submit:hover:not(:disabled) { background: var(--primary-light); }
+  .login-submit:active { transform: translateY(1px); }
+  .login-submit:disabled { cursor: default; filter: none; opacity: 0.85; }
+  .login-spinner { display: none; width: 15px; height: 15px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff; animation: freshLoadSpin 0.7s linear infinite; }
+  .login-submit.loading .login-spinner { display: inline-block; }
+  .login-submit.loading .login-submit-label { opacity: 0.85; }
+  @media (prefers-reduced-motion: reduce) { .login-spinner { animation: none; } }
+  /* Catch-all for the system "reduce motion" setting (A5): every CSS
+     animation and transition finishes instantly. Near-zero rather than
+     none so code waiting on transitionend/animationend still gets it.
+     !important beats the inline transitions some views set from JS. */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
+  .login-banner { display: none; align-items: flex-start; gap: 9px; font-size: var(--t-base); line-height: 1.45; padding: var(--s-2-5) var(--s-3); border-radius: 8px; margin-bottom: var(--s-5); }
+  .login-banner.show { display: flex; }
+  .login-banner svg { flex-shrink: 0; margin-top: 1px; }
+  .login-banner.err { background: rgba(220,53,69,0.1); color: var(--danger); border: 1px solid rgba(220,53,69,0.3); }
+  .login-banner.lockout { background: rgba(240,173,78,0.15); color: #8a5a00; border: 1px solid rgba(240,173,78,0.4); }
+  body.dark-mode .login-banner.lockout { color: var(--warning); }
+  .login-forgot { text-align: center; font-size: var(--t-sm); color: var(--text-light); margin-top: var(--s-4); }
+  .login-card [hidden], .sec-modal [hidden] { display: none !important; }
+  .login-or { display: flex; align-items: center; gap: var(--s-3); margin: var(--s-4) 0; color: var(--text-light); font-size: var(--t-sm); }
+  .login-or::before, .login-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .login-google { width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; padding: var(--s-3); font: inherit; font-size: var(--t-lg); font-weight: 600; color: #1f1f1f; background: #fff; border: 1.5px solid #dadce0; border-radius: 8px; cursor: pointer; }
+  .login-google:hover { background: #f8f9fa; }
+  .login-google:disabled { opacity: 0.6; cursor: default; }
+  .login-step-text { font-size: var(--t-base); margin: 0 0 var(--s-3); line-height: 1.45; }
+  .login-step-hint { font-size: var(--t-sm); color: var(--text-light); margin: var(--s-3) 0 0; line-height: 1.45; }
+  .login-code { letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
+  .login-link { display: block; margin: var(--s-3) auto 0; background: none; border: none; color: var(--primary); font: inherit; font-size: var(--t-sm); cursor: pointer; text-decoration: underline; }
+  .mfa-qr { width: 184px; height: 184px; margin: 0 auto var(--s-3); background: #fff; border-radius: 8px; padding: 4px; }
+  .mfa-qr svg { width: 100%; height: 100%; display: block; }
+  .mfa-secret { font-family: ui-monospace, Consolas, monospace; font-size: var(--t-sm); overflow-wrap: anywhere; user-select: all; }
+  #loginMfaSetupForm .login-step-hint { margin: 0 0 var(--s-3); }
+  .login-card .mfa-codes-actions { margin-bottom: var(--s-3); }
+  .mfa-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-1-5) var(--s-4); margin: 0 0 var(--s-3); padding: var(--s-3) var(--s-3) var(--s-3) var(--s-7); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; font-size: var(--t-sm); }
+  .mfa-codes code { font-family: ui-monospace, Consolas, monospace; font-size: var(--t-base); }
+  .mfa-codes-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+  .my-email-badge { display: inline-block; margin-left: var(--s-1); padding: 1px 8px; border-radius: 999px; font-size: var(--t-xs); font-weight: 600; }
+  .my-email-badge.ok { background: rgba(40,167,69,0.14); color: #1e7e34; }
+  .my-email-badge.pending { background: rgba(240,173,78,0.18); color: #8a5a00; }
+  .sec-check { display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-base); font-weight: 600; cursor: pointer; }
+  .sec-note { font-size: var(--t-sm); color: var(--text-light); margin: var(--s-1-5) 0 var(--s-3); }
+
+  /* ===== SYNC INDICATOR ===== */
+  /* Small labeled pill, bottom-right (built in initSyncIndicator/
+     setSyncIndicator). Quiet "Live" when fine; amber while connecting;
+     red with a pulsing dot when offline or a change is stuck. Click or tap
+     shows the detail line. Sits under the tour prompt and Help panel. */
+  .sync-pill {
+    position: fixed; bottom: 12px; right: 12px; z-index: 2400;
+    display: inline-flex; align-items: center; gap: 6px; max-width: min(320px, calc(100vw - 24px));
+    padding: 3px 10px 3px 8px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text-light); font: 600 var(--t-2xs)/1.5 inherit; font-family: inherit;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.12); cursor: pointer;
+  }
+  .sync-pill .sync-pill-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #43a047; }
+  .sync-pill[data-state="connecting"] .sync-pill-dot { background: #f0ad4e; }
+  .sync-pill[data-state="problem"] { color: #c62828; border-color: rgba(229,57,53,0.45); }
+  .sync-pill[data-state="problem"] .sync-pill-dot { background: #e53935; animation: syncDotPulse 1.6s ease-in-out infinite; }
+  body.dark-mode .sync-pill[data-state="problem"] { color: #ff8a80; }
+  .sync-pill .sync-pill-label { white-space: nowrap; }
+  .sync-pill .sync-pill-detail { display: none; flex-basis: 100%; padding-left: 13px; font-weight: 400; text-align: left; }
+  .sync-pill.expanded { flex-wrap: wrap; row-gap: 2px; border-radius: 12px; padding-block: 5px; }
+  .sync-pill.expanded .sync-pill-detail:not(:empty) { display: block; }
+  @keyframes syncDotPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(229,57,53,0.55); } 50% { box-shadow: 0 0 0 5px rgba(229,57,53,0); } }
+  @media (prefers-reduced-motion: reduce) { .sync-pill[data-state="problem"] .sync-pill-dot { animation: none; } }
+
+  /* ===== MODAL ===== */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 3000; display: none; align-items: center; justify-content: center; backdrop-filter: blur(3px); }
+  .modal-overlay.show { display: flex; }
+  .modal-box { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-hover); padding: var(--s-6) var(--s-7); max-width: 420px; width: 90%; animation: modalIn 0.25s ease; }
+  @keyframes modalIn { from { transform: scale(0.9); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  .modal-box h4 { font-size: var(--t-lg); margin-bottom: var(--s-2-5); }
+  .modal-box p { font-size: var(--t-base); color: var(--text-light); margin-bottom: var(--s-5); }
+  .modal-actions { display: flex; gap: var(--s-2-5); justify-content: flex-end; }
+
+  .activity-log-item { display:flex; gap: var(--s-2-5); padding: var(--s-2-5) var(--s-3); border-bottom:1px solid var(--border); font-size: var(--t-sm); align-items:flex-start; }
+  .activity-log-item:last-child { border-bottom:none; }
+  .activity-log-time { color:var(--text-light); font-size: var(--t-xs); white-space:nowrap; min-width:70px; text-align:right; flex-shrink:0; }
+  .activity-log-who { font-weight:700; color:var(--primary-light); }
+  body.dark-mode .activity-log-who { color: var(--primary-ondark); }
+  /* "via Claude" after a name: changes and comments made through the Claude
+     connector (worker/src/mcp/). */
+  .via-claude-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: var(--t-xs); font-weight: 600; line-height: 1.6; vertical-align: 1px; color: var(--text-light); background: var(--bg); border: 1px solid var(--border); }
+  .activity-log-what { color:var(--text); }
+  .activity-log-empty { padding: var(--s-5); text-align:center; color:var(--text-faint); font-size: var(--t-base); }
+  body.dark-mode .activity-log-item { border-bottom-color:var(--border); }
+  body.dark-mode .activity-log-empty { color:var(--text-faint); }

@@ -1463,7 +1463,7 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
   // reads as "this job" at a glance the same way its Gantt row/bar do.
   // Reference backgrounds are this card's own actual background in each
   // theme (--card light, and the lightened dark-mode .board-card tone —
-  // see body.dark-mode .board-card in index.html) rather than a generic
+  // see body.dark-mode .board-card in styles/) rather than a generic
   // approximation, since a board card (unlike the Gantt panel) is a flat,
   // non-translucent fill.
   // The stage the card is in, while it is Cut or Panel: how far that stage is (app/progress.ts).

@@ -1,0 +1,280 @@
+  /* ===== TRELLO-STYLE BOARD ===== */
+  /* flex:1/min-height:0 only matter now that #panel-board.active is a
+     flex column (board-workflow-strip below sits above this as the
+     other child) — harmless no-ops otherwise. */
+  .board-wrapper { height: 100%; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; display: flex; gap: var(--s-4); padding: var(--s-2) var(--s-6) var(--s-5); background: var(--bg); align-items: flex-start; }
+  .board-wrapper::-webkit-scrollbar { height: 8px; }
+  /* Drag the empty space to scroll sideways (wireBoardDragPan() in board.ts). */
+  @media (pointer: fine) {
+    .board-wrapper, .board-column { cursor: grab; }
+    .board-column-header[draggable="true"] { cursor: move; }
+    .board-wrapper.board-panning, .board-wrapper.board-panning * { cursor: grabbing !important; user-select: none; }
+  }
+  #panel-board.active { display: flex; flex-direction: column; }
+
+  /* ===== BOARD WORKFLOW LANES ===== each workflow item is a lane
+     (Karl, 2026-10-01, picked from a mockup): a tab in the strip above the
+     columns, with a colored line across its top and its name and count,
+     then a tint behind its columns that fades out toward the bottom of
+     the Board. No side lines; neighbouring lanes meet edge to edge, so the
+     colors tell them apart. Both the strip's track and the lanes' track
+     are position-synced to .board-wrapper's own horizontal scroll
+     (transform:translateX(-scrollLeft), the same mechanism the Gantt's
+     date header uses), and every lane is measured against the real
+     rendered columns (see renderBoardWorkflowStrip()), so an item
+     spanning two+ adjacent boards stretches across both. Colors come in
+     per lane as --wf-base (the line), --wf-bg (the tint) and --wf-ink
+     (the name); the tint strengths are theme tokens so dark mode flips
+     without a re-render. */
+  :root { --wf-tint-top: 95%; --wf-tint-bottom: 30%; }
+  body.dark-mode { --wf-tint-top: 80%; --wf-tint-bottom: 22%; }
+  /* The lanes sit behind the columns: the panel is its own stacking
+     context, so z-index:-1 puts them above its background image but
+     under everything in the normal flow. */
+  #panel-board { position: relative; isolation: isolate; }
+  .board-workflow-strip { position: relative; overflow: hidden; height: 52px; background: transparent; flex-shrink: 0; }
+  /* A project's background logo (applyProjectBgVisual() in theme.ts): on a
+     computer screen it is a little smaller than a full cover, which on a
+     wide window meant the square logo image spanned the whole width. */
+  @media (min-width: 901px) { :root { --project-logo-size: 80% auto; } }
+  .wf-track { position: absolute; left: 0; top: 0; height: 100%; will-change: transform; }
+  .wf-seg {
+    position: absolute; top: 8px; bottom: 0; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    border-top: 3.5px solid var(--wf-base); border-radius: 12px 12px 0 0;
+    background: color-mix(in srgb, var(--wf-bg) var(--wf-tint-top), transparent);
+  }
+  .wf-seg:focus-visible { outline: 2px solid var(--wf-ink); outline-offset: -4px; }
+  .wf-seg-label { display: flex; align-items: center; gap: var(--s-1-5); font-size: var(--t-sm); font-weight: 700; color: var(--wf-ink); white-space: nowrap; }
+  .wf-seg.unassigned .wf-seg-label { font-weight: 600; }
+  .wf-count { background: var(--wf-ink); color: var(--wf-bg); font-size: var(--t-2xs); padding: 1px var(--s-1-5); border-radius: 8px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  /* Sits on the lane's light tint in both themes, so one color pair. */
+  .wf-stalled { background: #fff3cd; color: #7a4f01; font-size: var(--t-2xs); font-weight: 700; display: flex; align-items: center; gap: var(--s-0-5); padding: 1px var(--s-1-5); border-radius: 8px; }
+  .board-wf-lanes { position: absolute; left: 0; right: 0; top: 52px; bottom: 0; overflow: hidden; z-index: -1; pointer-events: none; }
+  .wf-lane-track { position: absolute; left: 0; top: 0; height: 100%; will-change: transform; }
+  .wf-lane {
+    position: absolute; top: 0; bottom: 0;
+    background: linear-gradient(
+      color-mix(in srgb, var(--wf-bg) var(--wf-tint-top), transparent),
+      color-mix(in srgb, var(--wf-bg) var(--wf-tint-bottom), transparent) 120px,
+      color-mix(in srgb, var(--wf-bg) var(--wf-tint-bottom), transparent));
+    -webkit-mask-image: linear-gradient(#000 60%, transparent);
+    mask-image: linear-gradient(#000 60%, transparent);
+  }
+  .board-wrapper::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+  /* Flat, like the rest of the app (2026-09-25): 1px borders, no shadows or lift. */
+  .board-column { width: 245px; min-width: 245px; background: var(--kanban-column-bg); border-radius: var(--radius); display: flex; flex-direction: column; max-height: 100%; border: 1px solid transparent; transition: border-color 0.15s, opacity 0.15s; }
+  .board-column.dragging-col { opacity: 0.35; cursor: grabbing; }
+  .board-column.drag-over-col { border-color: var(--primary-light); box-shadow: 0 0 0 1px var(--primary-light); }
+  .board-column-header { display: flex; align-items: center; justify-content: space-between; padding: var(--s-3) var(--s-3-5) var(--s-2); font-size: var(--t-base); font-weight: 700; color: var(--text); flex-shrink: 0; cursor: grab; user-select: none; }
+  .board-column-header:active { cursor: grabbing; }
+  .board-column-header-title { display: flex; align-items: center; gap: var(--s-2); min-width: 0; overflow: hidden; }
+  .board-column-header-title span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .board-add-column { width: 270px; min-width: 270px; flex-shrink: 0; }
+  .board-add-column-btn { width: 100%; height: 46px; border: 2px dashed #c7cbe0; border-radius: var(--radius); background: rgba(255,255,255,0.4); color: var(--text-light); 
+
+font-size: var(--t-base); font-weight: 700; cursor: pointer; transition: all 0.15s; }
+  .board-add-column-btn:hover { border-color: var(--primary-light); color: var(--primary); background: white; }
+  body.dark-mode .board-add-column-btn { border-color: #3a3f4d; background: rgba(255,255,255,0.03); color: var(--text-light); }
+  body.dark-mode .board-add-column-btn:hover { border-color: var(--primary-light); background: rgba(255,255,255,0.07); color: var(--primary-ondark); }
+  .board-add-column-form {
+    display: none;
+    background: var(--kanban-column-bg);
+    border-radius: var(--radius);
+    padding: var(--s-2-5);
+    width: 270px;
+    min-width: 270px;
+    flex-shrink: 0;
+  }
+  .board-add-column-form.active { display: block; }
+  .board-add-column-form input {
+    width: 100%;
+    padding: var(--s-2) var(--s-2-5);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: var(--t-base);
+    margin-bottom: var(--s-2);
+    outline: none;
+    font-family: inherit;
+  }
+  .board-add-column-form input:focus {
+    border-color: var(--primary-light);
+    box-shadow: 0 0 0 3px rgba(57,73,171,0.1);
+  }
+  .board-column-body { flex: 1; overflow-y: auto; padding: 0 var(--s-2-5) var(--s-2-5); min-height: 60px; display: flex; flex-direction: column; gap: var(--s-2); transition: background 0.15s; }
+  .board-column-body:empty::before {
+    content: 'Drop cards here';
+    display: block;
+    text-align: center;
+    color: var(--text-faint);
+    font-size: var(--t-xs);
+    font-weight: 600;
+    padding: var(--s-5) 0;
+    pointer-events: none;
+  }
+  .board-column-body::-webkit-scrollbar { width: 6px; }
+  .board-column-body::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 3px; }
+  .board-column-body.drag-over { background: #e4e4e4; }
+  .board-column.card-drag-over {
+    box-shadow: 0 0 0 2px var(--primary-light), 0 12px 28px rgba(0,0,0,0.18);
+    transform: translateY(-2px);
+  }
+  .board-column.card-drag-over .board-column-body {
+    background: #e4e4e4;
+  }
+  .board-card { background: var(--card); border-radius: var(--radius); padding: var(--s-2-5) var(--s-3); border: 1px solid transparent; box-shadow: 0 1px 1px rgba(9,30,66,0.25), 0 0 1px rgba(9,30,66,0.31); cursor: grab; transition: border-color 0.15s, background 0.15s; }
+  .board-card:hover { border-color: var(--primary-light); }
+  /* Mobile-only VISUALLY (see the @media (max-width:480px) rule that
+     keeps it always shown there, for touch — native HTML5 drag doesn't
+     work there) — see buildCardProps() for where it's built. On a wider
+     viewport it's a standard visually-hidden-until-focused control
+     instead of display:none, so keyboard users (for whom the drag
+     gesture that changes a card's column isn't operable at all) can Tab
+     to it as the same fallback mobile already had, without it being
+     visible to mouse users the rest of the time. */
+  .board-card-move-select { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  .board-card-move-select:focus-visible { position: static; width: 100%; height: auto; margin: var(--s-2) 0 0; padding: var(--s-1-5) var(--s-2); overflow: visible; clip: auto; white-space: normal; border: 1px solid var(--border); border-radius: 6px; font-size: var(--t-sm); font-family: inherit; background: var(--card); color: var(--text); display: block; }
+  .board-card.dragging { opacity: 0.4; }
+  /* Falls back to var(--text) — the old flat color — only if some future
+     card-building path forgets to set --bct-light (both current ones do:
+     board-card.tsx's Preact card and board.ts's older imperative
+     buildCardProps() — see
+     BoardCardProps.titleColorLight's own comment). */
+  /* Real <button> for keyboard/screen readers, styled as the title text. */
+  button.board-card-title { display: block; background: none; border: 0; padding: 0; font-family: inherit; text-align: left; width: 100%; cursor: pointer; }
+  button.board-card-title:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 3px; border-radius: 3px; }
+  .board-card .board-card-title { font-size: var(--t-base); font-weight: 700; color: var(--bct-light, var(--text)); margin-bottom: var(--s-1); word-break: break-word; }
+  .board-card .board-card-meta { display: flex; flex-direction: column; gap: var(--s-3); margin-bottom: var(--s-3); }
+  .board-card .board-card-meta-line { font-size: var(--t-sm); color: var(--text-faint); font-weight: 500; }
+  body.dark-mode .board-card .board-card-meta-line { color: #98a0ae; }
+  .board-card .board-card-due { display: inline-flex; align-items: center; gap: var(--s-1); font-size: var(--t-2xs); font-weight: 700; padding: var(--s-0-5) var(--s-2); border-radius: 10px; background: var(--primary-tint); color: var(--text-light); }
+  .board-card .board-card-due.overdue { background: var(--danger-tint); color: var(--danger-text); }
+  .board-card.manual-override { box-shadow: inset 0 0 0 1px rgba(240,173,78,0.5), 0 1px 1px rgba(9,30,66,0.25), 0 0 1px rgba(9,30,66,0.31); }
+  .board-card-override-badge { display: inline-flex; align-items: center; gap: var(--s-0-75); font-size: var(--t-2xs); font-weight: 700; padding: var(--s-0-5) var(--s-1-75); border-radius: 999px; background: #fff3e0; color: #b26a00; margin-bottom: var(--s-1-5); cursor: pointer; }
+  .board-card-override-badge:hover { background: #ffe4b3; }
+  body.dark-mode .board-card-override-badge { background: rgba(240,173,78,0.18); color: var(--warning); }
+  body.dark-mode .board-card-override-badge:hover { background: rgba(240,173,78,0.3); }
+  .card-modal-box { max-width: 480px; }
+
+  /* Collapsible label color picker */
+  .color-toggle-row { display: flex; align-items: center; justify-content: space-between; cursor: pointer; padding: var(--s-1) var(--s-0-5); border-radius: 6px; transition: background 0.15s; }
+  .color-toggle-row:hover { background: var(--bg); }
+  .color-toggle-row label { margin-bottom: 0 !important; cursor: pointer; }
+  .color-toggle-swatch-wrap { display: flex; align-items: center; gap: var(--s-2); }
+  .color-toggle-swatch { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--border); flex-shrink: 0; }
+  .color-toggle-arrow { font-size: var(--t-2xs); color: var(--text-light); transition: transform 0.2s; display: inline-block; }
+  .color-toggle-arrow.open { transform: rotate(180deg); }
+  .color-picker-panel { margin-top: var(--s-2-5); overflow: hidden; max-height: 0; transition: max-height 0.2s ease; }
+  .color-picker-panel.open { max-height: 200px; }
+
+  /* ===== CARD MODAL: SECTIONS ===== */
+  .card-modal-scroll { max-height: 78vh; overflow-y: auto; padding-right: var(--s-1); }
+  .card-modal-scroll::-webkit-scrollbar { width: 6px; }
+  .card-modal-scroll::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 3px; }
+  .card-section { margin-top: var(--s-6); }
+  .card-section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--s-2-5); }
+  .card-section-header h5 { font-size: var(--t-base); font-weight: 700; color: var(--text); text-transform: uppercase; letter-spacing: 0.4px; }
+  .card-section-header .btn { padding: var(--s-1-25) var(--s-3); font-size: var(--t-xs); }
+
+  /* Custom fields */
+  .custom-fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3-5) var(--s-4); }
+  .cf-field label { display: block; font-size: var(--t-2xs); font-weight: 700; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.3px; margin-bottom: var(--s-1); }
+  .cf-field select, .cf-field input { width: 100%; padding: var(--s-1-75) var(--s-2-5); border: 1px solid var(--border); border-radius: 6px; font-size: var(--t-sm); font-family: inherit; background: white; outline: none; }
+  .cf-field select:focus, .cf-field input:focus { border-color: var(--primary-light); box-shadow: 0 0 0 2px rgba(57,73,171,0.1); }
+  /* Members — a 'multiselect' custom field (see CUSTOM_FIELD_DEFS), rendered
+     as checkboxes instead of a dropdown since more than one can be set.
+     Spans both columns of .custom-fields-grid so the list has room to wrap. */
+  .cf-field-wide { grid-column: 1 / -1; }
+  .cf-multiselect { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3-5); padding: var(--s-1-75) var(--s-2-5); border: 1px solid var(--border); border-radius: 6px; background: white; }
+  .cf-multiselect-option { display: flex; align-items: center; gap: var(--s-1-25); font-size: var(--t-sm); font-weight: 500; color: var(--text); cursor: pointer; }
+  .cf-multiselect-option input { width: auto; margin: 0; }
+  .cf-multiselect-empty { font-size: var(--t-xs); color: var(--text-faint); padding: var(--s-0-5) 0; }
+  .cf-multiselect-loading { font-size: var(--t-xs); color: var(--text-faint); font-style: italic; padding: var(--s-1-75) var(--s-2-5); border: 1px solid var(--border); border-radius: 6px; }
+
+  /* Collapses a cf-multiselect checkbox list (Members custom field,
+     calendar event "Visible to") behind a toggle button + panel instead
+     of listing every account inline — see toggleMsDropdown()/msSetAll()
+     in the script below. */
+  .ms-dropdown { position: relative; }
+  .ms-dropdown-toggle {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--s-2);
+    width: 100%; padding: var(--s-1-75) var(--s-2-5); border: 1px solid var(--border); border-radius: 6px;
+    background: white; color: var(--text); font-size: var(--t-sm); font-family: inherit;
+    font-weight: 500; cursor: pointer; text-align: left;
+  }
+  .ms-dropdown-toggle:hover { border-color: var(--primary-light); }
+  .ms-dropdown-arrow { color: var(--text-light); flex-shrink: 0; transition: transform 0.15s; }
+  .ms-dropdown.open .ms-dropdown-arrow { transform: rotate(180deg); }
+  .ms-dropdown-panel {
+    display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 50;
+    background: white; border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: var(--shadow-hover); padding: var(--s-2); max-height: 220px; overflow-y: auto;
+  }
+  .ms-dropdown.open .ms-dropdown-panel { display: block; }
+  .ms-dropdown-actions { display: flex; gap: var(--s-3); margin-bottom: var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--border); }
+  .ms-dropdown-actions button { background: none; border: none; color: var(--primary-light); font-size: var(--t-xs); font-weight: 700; cursor: pointer; padding: 0; }
+  body.dark-mode .ms-dropdown-actions button { color: var(--primary-ondark); }
+  .ms-dropdown-actions button:hover { text-decoration: underline; }
+  .ms-dropdown-panel .cf-multiselect { border: none; padding: 0; background: none; }
+
+  /* Checklist — item/sub-item styling shared with the My Checklist tab
+     (see its own section below), which is now the only place a checklist
+     is created or edited. */
+  .checklist-item { display: flex; align-items: center; gap: var(--s-2-5); padding: var(--s-1-75) var(--s-1); border-radius: 6px; transition: background 0.15s; }
+  .checklist-item:hover { background: rgba(0,0,0,0.025); }
+  body.dark-mode .checklist-item:hover { background: rgba(255,255,255,0.035); }
+  .checklist-item input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
+  /* Medium weight by default so the task itself reads as the row's
+     primary content against the smaller, lighter metadata (job/stage
+     pills, assignee) next to it — .required below goes further still,
+     so a killer item stays the clearest thing on the page. */
+  .checklist-item .ci-text { flex: 1; font-size: var(--t-base); font-weight: 500; color: var(--text); }
+  .checklist-item.done .ci-text { text-decoration: line-through; color: var(--text-faint); font-weight: 400; }
+  /* Now an .ms-dropdown (see the shared multi-select dropdown styles
+     above), not a <select> — item.assignee can hold more than one
+     person. Compact toggle to fit inline in the item row; the panel
+     itself is wider (anchored to the toggle's right edge) so the
+     checkbox list has room. */
+  .checklist-item .ci-assignee { flex-shrink: 0; max-width: 110px; }
+  .checklist-item .ci-assignee .ms-dropdown-toggle { font-size: var(--t-xs); padding: var(--s-0-75) var(--s-1-5); gap: var(--s-1); color: var(--text-light); }
+  .checklist-item .ci-assignee .ms-dropdown-toggle span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .checklist-item .ci-assignee .ms-dropdown-panel { width: 200px; left: auto; right: 0; }
+  .checklist-item .ci-delete { background: none; border: none; color: var(--text-faint); cursor: pointer; font-size: var(--t-lg); padding: var(--s-0-5) var(--s-1-5); flex-shrink: 0; }
+  .checklist-item .ci-delete:hover { color: var(--danger); }
+  /* "Killer item" flag — see toggleMyChecklistItemRequired(). Only
+     required items are what the board-move confirm (moveCardToColumn's
+     confirmChecklistBeforeMove()) warns about once any exist on a stage,
+     so this is the control for narrowing that warning down to what
+     actually matters instead of every checklist line. */
+  .checklist-item .ci-required {
+    background: none; border: none; color: var(--text-faint); cursor: pointer; font-size: var(--t-lg);
+    padding: var(--s-0-75) var(--s-1-5); border-radius: 6px; flex-shrink: 0; line-height: 1;
+    transition: background 0.15s, color 0.15s;
+  }
+  .checklist-item .ci-required:hover { background: rgba(232,163,61,0.15); color: #e8a33d; }
+  body.dark-mode .checklist-item .ci-required:hover { background: rgba(232,163,61,0.22); }
+  .checklist-item .ci-required.is-required { color: #e8a33d; }
+  .checklist-item.required { border-left: 3px solid #e8a33d; padding-left: var(--s-1-75); }
+  .checklist-item.required .ci-text { font-weight: 700; }
+  .checklist-item.required.done { border-left-color: #e0c088; }
+  /* Sub-items — no assignee control of their own, they just stay
+     assigned to whoever's on the parent item (see the .ci-assignee
+     dropdown above). Indented under the parent, roughly aligned past
+     its checkbox, same visual language as .job-comment-replies. */
+  .checklist-subitems { margin: var(--s-0-5) 0 var(--s-1-5) var(--s-6); padding-left: var(--s-3); border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: var(--s-0-5); }
+  .checklist-subitem { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-0-75) 0; }
+  .checklist-subitem input[type="checkbox"] { width: 14px; height: 14px; cursor: pointer; flex-shrink: 0; }
+  .checklist-subitem .ci-text { flex: 1; font-size: var(--t-sm); color: var(--text); }
+  .checklist-subitem.done .ci-text { text-decoration: line-through; color: var(--text-faint); }
+  .checklist-subitem .ci-delete { background: none; border: none; color: var(--text-faint); cursor: pointer; font-size: var(--t-base); padding: var(--s-0-5) var(--s-1-25); flex-shrink: 0; }
+  .checklist-subitem .ci-delete:hover { color: var(--danger); }
+  /* Every item always ends with one of these (whether or not it has any
+     sub-items yet — see renderMyChecklistList()), which makes it a
+     reliable per-item terminator: the divider here marks the end of an
+     item's whole group (row + sub-items + this add-row), not just the
+     checkbox row, since sub-items render as separate sibling blocks
+     after that row rather than nested inside it. */
+  .checklist-subitem-add-row { display: flex; align-items: center; gap: var(--s-1-5); padding: var(--s-0-75) var(--s-1) var(--s-2-5); border-bottom: 1px solid var(--border); margin-bottom: var(--s-1-5); }
+  .checklist-subitem-add-row:last-child { border-bottom: none; margin-bottom: 0; }
+  .checklist-subitem-add-row input { flex: 1; min-width: 0; font-size: var(--t-sm); padding: var(--s-0-75) var(--s-1-75); border: 1px solid var(--border); border-radius: 5px; background: var(--card); color: var(--text); font-family: inherit; }

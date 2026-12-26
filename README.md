@@ -13,10 +13,13 @@ bucket, and the `aps-planner:*` localStorage keys).
 Plain HTML/CSS/JS shipped as static files — no framework, no server-side
 rendering.
 
-- **`index.html`** — the page's markup and styling, plus a small amount
+- **`index.html`** — the page's markup, plus a small amount
   of cross-script `var` data declarations and boot glue that genuinely
   needs to live there. Almost all of the app's actual logic lives in
   `src/` below.
+- **`styles/`** — the styling, one file per part of the app. Later files win
+  over earlier ones, in the order `index.html` lists them. The site build
+  puts them inside the page.
 - **`src/`** — TypeScript modules for the app's logic, compiled and
   bundled into a single script the page loads:
   - `src/views/` — Board, Calendar, Gantt, Checklist, Job Manager, Home

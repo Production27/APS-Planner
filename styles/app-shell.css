@@ -1,0 +1,60 @@
+  /* ===== APP SHELL =====
+     Full-height row: the job rail (#jobRail) on the left spans the entire
+     viewport height, level with the header — everything else (header,
+     tabs, content) stacks in a column to its right, in .app-shell-main. */
+  .app-shell { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+  .app-shell-main { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* ===== MAIN AREA & ACTIVITY SIDEBAR ===== */
+  .main-area { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+  .panels-container { flex: 1; min-width: 0; overflow: hidden; position: relative; }
+
+  .activity-sidebar {
+    width: 300px; min-width: 300px; background: var(--card);
+    border-left: 1px solid var(--border); display: flex; flex-direction: column;
+    transition: width 0.25s ease, min-width 0.25s ease, opacity 0.2s ease;
+    z-index: 20;
+  }
+  .activity-sidebar.collapsed { width: 0; min-width: 0; opacity: 0; border-left: none; overflow: hidden; }
+  .activity-sidebar-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--border);
+    font-size: var(--t-base); font-weight: 700; color: var(--text); flex-shrink: 0;
+    background: var(--row-alt-bg);
+  }
+  .activity-sidebar-close {
+    background: none; border: none; color: var(--text-faint); font-size: var(--t-md); cursor: pointer;
+    width: 24px; height: 24px; border-radius: 4px; display: flex; align-items: center; justify-content: center;
+    transition: all 0.15s; line-height: 1;
+  }
+  .activity-sidebar-close:hover { background: var(--danger-tint); color: var(--danger); }
+  .activity-sidebar-body { flex: 1; overflow-y: auto; padding: var(--s-2-5); }
+
+  body.dark-mode .activity-sidebar { background: var(--card); border-left-color: var(--border); }
+  body.dark-mode .activity-sidebar-header { background: #1f1f1f; border-bottom-color: var(--border); color: var(--text); }
+  body.dark-mode .activity-sidebar-close { color: var(--text-faint); }
+  body.dark-mode .activity-sidebar-close:hover { background: rgba(220,53,69,0.18); color: var(--danger); }
+
+  @media (max-width: 1100px) {
+    .left-panel { width: 260px; min-width: 260px; }
+    /* Fixed narrow width here; the resize handle is desktop-only. */
+    .gantt-col-resize { display: none; }
+    .manager-sidebar { width: 210px; min-width: 210px; }
+  }
+  /* The ≥1101px breakpoint's own closed-rail narrowing (see
+     body:not(.job-rail-open) .manager-sidebar above) only fired above
+     1100px — below it the sidebar stayed at the unconditional 210px
+     above even while closed, which (combined with .job-list's fixed
+     260px width) left the job list only lightly clipped instead of
+     genuinely hidden. Icon-only collapse itself isn't width-gated (see
+     the rules above), so this needed its own copy down here — but
+     floored at 481px, not the same ≤1100px range as the block above:
+     body:not(.job-rail-open) is a higher-specificity selector than true
+     mobile's plain .manager-sidebar{width:100%} rule below, so left
+     unfloored it would win there on specificity despite coming first in
+     the file, squeezing the sidebar to 64px on mobile (which never sets
+     .job-rail-open at all, since it doesn't use this toggle) even
+     though the mobile block's own rule is meant to be the final word. */
+  @media (max-width: 1100px) and (min-width: 481px) {
+    body:not(.job-rail-open) .manager-sidebar { width: 0; min-width: 0; }
+  }

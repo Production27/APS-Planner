@@ -10,7 +10,7 @@ export function findEl<T extends HTMLElement = HTMLElement>(id: string): T | nul
   return document.getElementById(id) as T | null;
 }
 
-// Phones, and phones held sideways: the layout index.html's own
+// Phones, and phones held sideways: the layout styles/phone.css's own
 // "@media (max-width: 480px), (max-height: 480px)" rules draw.
 export const PHONE_QUERY = '(max-width: 480px), (max-height: 480px)';
 

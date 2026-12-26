@@ -1,0 +1,207 @@
+  /* ===== DARK MODE ===== */
+  body.dark-mode {
+    --bg: #161616; --card: #1f1f1f; --border: #353535;
+    --text: #e7e9ee; --text-light: #98a0ae; --text-faint: #8a93a3; --text-secondary: var(--text-light);
+    /* Accessible text versions of the danger red and accent red (4.5:1 on
+       the dark card and on their own dark tints — see the light values). */
+    --danger-text: #ff8a80; --accent-text: #ff8a80;
+    /* --primary/--primary-light stay the SAME navy as light mode on
+       purpose — they're also used as solid-fill button/badge
+       backgrounds with white text on top (e.g. .badge, .job-rail-add-btn),
+       which still reads fine at that navy. What doesn't read fine is
+       that same navy used as TEXT color directly against this dark
+       background/card — --primary-ondark is a lighter, more saturated
+       blue for exactly that case (see the [fill="#3949ab"]/
+       [stroke="#3949ab"] icon override and the handful of :hover rules
+       below that had been left stranded on it — background swapped to a
+       dark tint for dark mode, but the navy text/icon color never got
+       its own override, so it all but disappeared). */
+    --primary-ondark: #8b9df5;
+    --shadow: 0 2px 12px rgba(0,0,0,0.45);
+    --shadow-hover: 0 4px 24px rgba(0,0,0,0.6);
+    background: linear-gradient(165deg, #222222 0%, #171717 45%, #1f1f1f 100%);
+  }
+  body.dark-mode ::-webkit-scrollbar-thumb { background: #494949 !important; }
+  /* The thumb rule above was already dark, but every scrollable panel here
+     (.board-wrapper/.board-column-body included) only ever styled the
+     THUMB, never the track around it — Windows Chrome's classic (non-
+     overlay) scrollbar draws that track in its own light system gray by
+     default, so the bar as a whole still read as "light" even with a dark
+     thumb sitting on it (Karl's own report). Transparent lets it show
+     through to whatever's actually behind it (already dark in dark mode)
+     instead of hand-picking a second color that could drift out of step. */
+  body.dark-mode ::-webkit-scrollbar-track { background: transparent; }
+  /* Firefox has no ::-webkit-scrollbar-* pseudo-elements at all — this is
+     its own (inherited) equivalent, thumb then track. */
+  body.dark-mode { scrollbar-color: #494949 transparent; }
+  /* Every hardcoded navy icon fill/stroke in the app's static chrome
+     (Settings' three dots, Jobs' briefcase, Gantt's bars, the project-
+     toggle/backups/refresh icons, etc.) uses this exact literal hex
+     rather than a CSS variable, so a root-token change alone can't reach
+     them — this attribute selector catches all of them in one rule
+     without touching the markup itself. Presentation attributes like
+     fill/stroke always lose to a real CSS declaration regardless of
+     selector specificity, so a plain type/attribute selector is enough
+     to win here, no !important needed. Deliberately scoped to just this
+     one exact value — job/task colors that happen to default to the
+     same navy (see DEFAULT_THEME_COLOR) are set via inline style, not
+     this attribute, so a user's own color choice is never silently
+     overridden by this. */
+  body.dark-mode [fill="#3949ab"] { fill: var(--primary-ondark); }
+  body.dark-mode [stroke="#3949ab"] { stroke: var(--primary-ondark); }
+
+  body.dark-mode .settings-dropdown,
+  body.dark-mode .date-popover,
+  body.dark-mode .job-card,
+  body.dark-mode .toast,
+  body.dark-mode .modal-box {
+    background: var(--card);
+  }
+  /* A touch lighter than --card (#1c1f27) — Karl's own ask: board cards
+     felt too flat/dark against the already-dark column body behind them.
+     The same elevated-surface tone rowLabelColors() (gantt-left-panel.ts) already
+     uses as its dark reference background, reused here rather than a new
+     one-off shade — and titleColorDark below is computed against this
+     exact value so the contrast math matches what's actually on screen. */
+  body.dark-mode .board-card {
+    background: #2a2a2a;
+  }
+  /* See BoardCardProps.titleColorLight/Dark's own comment (board-card.tsx)
+     — a job-colored label, same de-chromed treatment as the Gantt's own
+     job-name text, instead of the flat var(--text) (which read as plain
+     white here). buildCardProps() (board.ts) sets
+     the same --bct-light/--bct-dark custom properties. */
+  body.dark-mode .board-card-title {
+    color: var(--bct-dark, var(--text));
+  }
+  /* Job list titles match the Board card title for the same job — see
+     JobCardProps.titleColorLight/Dark (job-list-card.tsx). */
+  body.dark-mode .job-card .job-card-title {
+    color: var(--jct-dark, var(--text));
+  }
+  body.dark-mode .btn-secondary { background: var(--card); }
+  body.dark-mode .btn-secondary:hover:not(:disabled) { background: rgba(255,255,255,0.09); }
+
+  /* Bigger canvas areas get a soft gradient instead of a flat fill */
+  body.dark-mode .manager-form-area,
+  body.dark-mode .board-wrapper,
+  body.dark-mode .manager-sidebar {
+    background: linear-gradient(165deg, #262626 0%, #1c1c1c 55%, #212121 100%);
+  }
+  /* Same gradient as above, slightly transparent — same reasoning as the
+     light-mode rules, letting a project's background image show through. */
+  body.dark-mode .timeline-body,
+  body.dark-mode .left-panel {
+    background: rgba(31,31,31,0.82);
+  }
+  body.dark-mode {
+    --gantt-chip-base: #1f1f1f; --gantt-chip-bg-pct: 30%; --gantt-chip-ink-pct: 55%; --gantt-chip-ink-base: #fff;
+  }
+
+  body.dark-mode .left-header,
+  body.dark-mode .timeline-header-wrap,
+  body.dark-mode .timeline-header .week-header,
+  body.dark-mode .timeline-header .day-header,
+  body.dark-mode .manager-sidebar-header {
+    background: #1f1f1f;
+  }
+  body.dark-mode .left-header { color: var(--text-light); }
+  /* .week-header's own base rule (further up) colors its label text
+     var(--primary-light) — fine against its light-mode var(--table-header-bg)
+     background, unreadable against the dark #1a1d25 it gets right above
+     in dark mode, and never had its own override until now. */
+  body.dark-mode .timeline-header .week-header { color: var(--text-light); background: transparent; }
+  body.dark-mode .left-header .col { border-right-color: var(--border); }
+  body.dark-mode .timeline-header .week-header:hover { background: rgba(255,255,255,0.13); }
+  body.dark-mode .timeline-header .day-header { color: var(--text-light); background: transparent; }
+  body.dark-mode .timeline-header .day-header:hover { background: rgba(255,255,255,0.08); }
+  body.dark-mode .timeline-header .day-header .day-name { color: #9a9a9a; }
+  body.dark-mode .timeline-header .day-header.weekend .day-num { color: #8a8a8a; }
+  body.dark-mode .timeline-header .day-header.today-header .day-num { color: #fff; }
+  body.dark-mode .timeline-header .day-header.today-header .day-name { color: #ff8a80; }
+
+  body.dark-mode .task-row { border-bottom-color: var(--border); }
+  body.dark-mode .task-row:hover { background: rgba(255,255,255,0.08); }
+  body.dark-mode .task-row .col { border-right-color: var(--border); }
+  body.dark-mode .task-row .col-date { color: var(--text-light); }
+
+  body.dark-mode .grid-line { background: rgba(255,255,255,0.045); }
+  body.dark-mode .row-bg { border-bottom-color: rgba(255,255,255,0.04); }
+
+  body.dark-mode .date-popover .dp-label,
+  body.dark-mode .cf-field label,
+  body.dark-mode .theme-custom-row label {
+    color: var(--text-light);
+  }
+
+  body.dark-mode .job-card.active { background: rgba(255,255,255,0.07); }
+  body.dark-mode .job-comment-delete:hover { background: rgba(220,53,69,0.18); }
+  body.dark-mode .job-card-menu-item.danger:hover, body.dark-mode .job-card-menu-item.danger:focus-visible { background: rgba(220,53,69,0.18); color: var(--danger); }
+  body.dark-mode .job-card .job-card-menu-btn:hover,
+  body.dark-mode .job-card .job-card-menu-btn[aria-expanded="true"],
+  body.dark-mode .job-card-menu-item:hover,
+  body.dark-mode .job-card-menu-item:focus-visible,
+  body.dark-mode .duplicate-job-btn:hover { background: rgba(255,255,255,0.1); color: var(--primary-ondark); }
+  body.dark-mode .title-icon-btn:hover { background: rgba(255,255,255,0.1); color: var(--primary-ondark); }
+
+  body.dark-mode .form-group label { color: var(--text-light); }
+  body.dark-mode .form-group input,
+  body.dark-mode .form-group textarea,
+  body.dark-mode .form-group select,
+  body.dark-mode .cf-field select,
+  body.dark-mode .cf-field input,
+  body.dark-mode .cf-multiselect,
+  body.dark-mode .ms-dropdown-toggle,
+  body.dark-mode .ms-dropdown-panel,
+  body.dark-mode .checklist-subitem-add-row input,
+  body.dark-mode .manage-field-add-row input,
+  body.dark-mode .search-box {
+    background: #252525; color: var(--text);
+  }
+
+
+  body.dark-mode .board-column { background: #292929; border-color: var(--border); }
+  body.dark-mode .board-column.drag-over-col { border-color: var(--primary-light); }
+  body.dark-mode .board-card { border-color: var(--border); }
+  body.dark-mode .board-column-body:empty::before { color: #565d6b; }
+  body.dark-mode .board-column-body.drag-over { background: rgba(255,255,255,0.08); }
+  body.dark-mode .board-column.card-drag-over {
+    box-shadow: 0 0 0 2px var(--primary-light), 0 12px 28px rgba(0,0,0,0.4);
+    transform: translateY(-2px);
+  }
+  body.dark-mode .board-column.card-drag-over .board-column-body {
+    background: rgba(255,255,255,0.08);
+  }
+
+  body.dark-mode .board-card-due,
+  body.dark-mode .mini-badge,
+  body.dark-mode .att-icon,
+  body.dark-mode .manage-field-chip {
+    background: rgba(255,255,255,0.09); color: var(--primary-ondark);
+  }
+  body.dark-mode .manage-field-chip button { color: var(--primary-ondark); }
+  body.dark-mode .board-card-due.overdue { background: rgba(220,53,69,0.2); }
+  body.dark-mode .mini-badge.checklist-complete { background: rgba(40,167,69,0.2); }
+  body.dark-mode .board-add-column-form { background: #292929; }
+  body.dark-mode .board-add-column-form input {
+    background: #252525;
+    color: var(--text);
+    border-color: var(--border);
+  }
+  body.dark-mode .board-add-column-form input:focus {
+    border-color: var(--primary-light);
+    box-shadow: 0 0 0 3px rgba(57,73,171,0.15);
+  }
+  body.dark-mode .board-col-settings-divider { background: var(--border); }
+  body.dark-mode .board-col-color-option { box-shadow: 0 1px 3px rgba(0,0,0,0.4); }
+  body.dark-mode .board-col-color-toggle:hover { background: rgba(255,255,255,0.09); color: var(--primary-ondark); }
+  body.dark-mode .att-thumb { background: #353535; }
+  body.dark-mode .color-toggle-row:hover { background: rgba(255,255,255,0.05); }
+
+  body.dark-mode .settings-dropdown-item:hover { background: rgba(255,255,255,0.09); color: var(--primary-ondark); }
+  body.dark-mode .settings-tab.active { background: var(--border); color: var(--primary-ondark); }
+  body.dark-mode .settings-dropdown-divider { background: var(--border); }
+  body.dark-mode .modal-box p { color: var(--text-light); }
+
+  .job-card.archived { opacity: 0.55; }
+  .task-row.archived { opacity: 0.55; }
