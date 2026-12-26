@@ -149,7 +149,7 @@ test('an event renamed and made private in one save never sends its new title to
   await boss.settled();
   await expect.poll(async () => (await has(ann)).events).toBe('ev1');
   expect(JSON.stringify(ann.received)).not.toContain('Interview');
-  await expect.poll(() => ann.page.evaluate(() => projects[activeProjectId].activityLog.map((e) => e.what))).toEqual(['updated a private calendar event']);
+  await expect.poll(() => ann.page.evaluate(() => projects[activeProjectId].activityLog.map((e) => e.what))).toEqual(['updated a personal calendar event']);
   expect(JSON.stringify(boss.sent.filter((m) => m.type === 'logActivity'))).not.toContain('Interview');
   // One that everybody sees is still named.
   await boss.page.evaluate(() => { openEditCalendarEvent('ev1'); document.getElementById('ce_title').value = 'Safety talk'; saveCalendarEventFromModal(); });

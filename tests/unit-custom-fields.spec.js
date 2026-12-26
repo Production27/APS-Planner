@@ -3,7 +3,7 @@ const { APP_URL, WORKER_ORIGIN, seedSession, mockRoomWebSocket } = require('./he
 
 // Custom fields (renderFieldDefHtml/renderCustomFieldsGrid/renderTeamFieldsGrid)
 // and attachments (renderAttachmentPanel and
-// friends) — shared rendering/upload machinery in src/views/board.ts, also
+// friends) — shared rendering/upload machinery in src/views/custom-fields.ts, also
 // used by Job Manager's own mirrored grids and attachment panel.
 
 test('renderCustomFieldsGrid: renders a select field\'s real options and a multiselect field from the team roster', async ({ page }) => {

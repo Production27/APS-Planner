@@ -8,7 +8,7 @@ import { resetUserTwoStep } from './two-step';
 import { renderAll } from './project';
 import { reloadUserRoster } from './user-roster';
 import { redrawJobTeamFields } from '../views/job-form';
-import { redrawCardTeamFields } from '../views/board';
+import { redrawCardTeamFields } from '../views/board-card-form';
 import { logActivity } from '../sync/outbound';
 
 function redrawAfterRosterChange(): void {

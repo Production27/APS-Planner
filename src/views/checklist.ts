@@ -7,7 +7,7 @@
 // Core primitives: ensureCardChecklists/normalizeChecklistAssignees/
 // isChecklistStageVisibleToMe — pure data-shape helpers with no
 // rendering and minimal mutation (a one-time legacy-data migration).
-// src/views/board.ts uses all three.
+// the Board uses all three.
 //
 // Board's card-move gate: getOpenChecklistItemsForCard/
 // confirmChecklistBeforeMove.
@@ -25,7 +25,8 @@ import { genId } from '../utils/id';
 import { findJob, getJobPhases } from '../core/models';
 import { getChecklistForStageInProject, stageItems } from '../core/checklist';
 import { pushProjectToShared } from '../sync/outbound';
-import { closeAllColSettings, openEditCard } from './board';
+import { openEditCard } from './board-card-form';
+import { closeAllColSettings } from './board-column-settings';
 import { openModal, closeModal, showToast, toggleMsDropdown, msSetAll, msDropdownLabelText } from '../utils/ui';
 import { getEffectiveRole, hasMinTier } from '../auth/permissions';
 import { getStoredUsername } from '../auth/session';

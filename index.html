@@ -1442,8 +1442,8 @@ var ganttFocusedJobId = null;
 // `var`, not `let` — src/views/gantt-rows.ts's bundled row builder reads this.
 var ganttFocusedTaskColumnId = null;
 // BOARD_COLOR_SOFTEN_AMOUNT/BOARD_COLOR_PRESETS moved into
-// src/views/board.ts, ARCHIVE_CUTOFF_DAYS/DEFAULT_BOARD_COLUMNS into
-// src/core/constants.ts, DEFAULT_TASK_DURATION_DAYS into src/views/board.ts
+// src/views/board-workflow-items.ts, ARCHIVE_CUTOFF_DAYS/DEFAULT_BOARD_COLUMNS into
+// src/core/constants.ts, DEFAULT_TASK_DURATION_DAYS into src/views/board-columns.ts
 // — all real module-owned exports now (none was ever reassigned anywhere).
 
 // `var`, not `let`: src/views/gantt-scroll.ts reads and writes this, and the tests wait on it.
@@ -1512,11 +1512,11 @@ var cachedUserRoster = null;
 // gates itself exactly the way it would for that account, buttons and
 // all. Session-only, like ganttFocusedJobId — not persisted, and cleared
 // on project switch (see switchProject()).
-// `var` — src/views/calendar.ts's isCalendarEventVisibleToMe() reads this.
+// `var` — src/views/calendar-events.ts's isCalendarEventVisibleToMe() reads this.
 var viewAsUsername = null;
 let viewAsRole = null;
 
-// CUSTOM_FIELD_DEFS/TEAM_FIELD_KEYS moved into src/views/board.ts — real
+// CUSTOM_FIELD_DEFS/TEAM_FIELD_KEYS moved into src/views/custom-fields.ts — real
 // module-owned exports now (neither was ever reassigned anywhere).
 var fieldOptions = {};
 
@@ -1545,7 +1545,7 @@ var calendarViewMode = 'month'; // 'month', 'week', or 'day'
 
 // CAL_BAR_H/CAL_BAR_GAP/CAL_DAYNUM_H moved into src/core/constants.ts —
 // real module-owned exports now (never reassigned anywhere).
-// `var`, not `let` — src/views/calendar.ts's bundled bar-drag code reads/writes this.
+// `var`, not `let` — src/views/calendar-drag.ts's bundled bar-drag code reads/writes this.
 var calDragState = null;
 
 // ===== CALENDAR-ONLY EVENTS: Add/Edit modal =====

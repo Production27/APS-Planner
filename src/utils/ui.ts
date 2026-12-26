@@ -152,7 +152,7 @@ export function showToast(msg: string, type?: string): void {
   }, 3000);
 }
 
-// Shared between src/views/calendar.ts and src/views/gantt-dates.ts — each
+// Shared between src/views/calendar-drag.ts and src/views/gantt-dates.ts — each
 // file's own showTooltip()-equivalent builds the popup's HTML (typed to
 // its own Job/Task shape), then calls these two generic positioning/hide
 // helpers.
@@ -225,7 +225,7 @@ document.addEventListener('change', function(e) {
 // workflow strip, none at all — debounceMs: 0 preserves that exact
 // synchronous behavior rather than changing it). Each caller registers
 // its own panel at its own module's top level (src/views/calendar.ts,
-// src/views/home.ts, src/views/board.ts) — safe now that this function
+// src/views/home.ts, src/views/board-workflow-strip.ts) — safe now that this function
 // itself lives in the bundle too, so it's always defined before any of
 // them run.
 export function onPanelResize(panelId: string, renderFn: () => void, debounceMs: number): void {

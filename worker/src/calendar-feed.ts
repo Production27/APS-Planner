@@ -172,7 +172,7 @@ function realTasks(tasks: unknown): AnyObj[] {
   return (Array.isArray(tasks) ? tasks : []).filter((t: AnyObj) => t && !t.isDueMarker && !t.isJobSpan);
 }
 
-// Same expansion as getCalendarEventOccurrences() in src/views/calendar.ts.
+// Same expansion as getCalendarEventOccurrences() in src/views/calendar-events.ts.
 export function eventOccurrences(evt: AnyObj, from: string, to: string): { sourceDate: string; start: string; finish: string; time: string }[] {
   const startStr = validDate(evt.start);
   if (!startStr) return [];

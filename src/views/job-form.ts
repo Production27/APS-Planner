@@ -28,9 +28,8 @@ import { hasMinTier } from '../auth/permissions';
 import { queueSharedSync, logActivity } from '../sync/outbound';
 import { renderGantt } from './gantt';
 import { renderCalendar } from './calendar';
-import {
-  renderBoard, DEFAULT_TASK_DURATION_DAYS,
-} from './board';
+import { DEFAULT_TASK_DURATION_DAYS } from './board-columns';
+import { renderBoard } from './board';
 import { renderJobList, archiveJob, restoreJob } from './job-list';
 import { renderJobComments } from './job-comments';
 import { refreshFolderButtons } from './job-folder';
@@ -45,7 +44,7 @@ import { CUSTOM_FIELD_DEFS, TEAM_FIELD_KEYS, renderFieldDefHtml } from './custom
 import { renderAttachmentPanel, handleAttachmentPanelUpload, removeAttachmentPanelItem, type AttachmentTarget } from './attachments';
 
 // The attachments the job window lists. Kept apart from the card window's own
-// (src/views/board.ts) so stale drafts in one can't reach the other.
+// (src/views/board-card-form.ts) so stale drafts in one can't reach the other.
 let jmDraftAttachments: unknown[] = [];
 
 // ===== Fixed task grid =====
@@ -1298,7 +1297,7 @@ export function collapseAllMobileFields(): void {
 }
 
 // ===== JOB MANAGER: same card fields as the card modal (see
-// src/views/board.ts's renderCustomFieldsGrid()/renderTeamFieldsGrid()),
+// src/views/board-card-form.ts's renderCustomFieldsGrid()/renderTeamFieldsGrid()),
 // mirrored onto the job form so a job's linked card can be fully edited
 // from either place. Both read/write the same boardCards entry, so edits
 // made in one show up in the other next time it's opened. =====
@@ -1313,7 +1312,7 @@ export function renderJobCustomFieldsGrid(values: Record<string, unknown>): void
 }
 
 // See renderJobCustomFieldsGrid() above for why pm/foreman/members are
-// split out here (mirrors board.ts's renderTeamFieldsGrid()).
+// split out here (mirrors board-card-form.ts's renderTeamFieldsGrid()).
 export function renderJobTeamFieldsGrid(values: Record<string, unknown>): void {
   values = values || {};
   const grid = document.getElementById('jmTeamFieldsGrid');

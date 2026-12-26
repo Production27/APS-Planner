@@ -50,24 +50,37 @@ import {
   saveCalendarEvents,
 } from './app/project';
 import { mergeTombstones, hideFreshLoadOverlay, init, boot } from './app/boot';
+import { handleColumnDrop, moveCardToColumn } from './views/board-drag';
 import {
-  handleColumnDrop, moveCardToColumn, addBoardColumn, deleteBoardColumn, renameBoardColumn,
-  scrollToBoardColumn, isCardFromArchivedJob, isCardVisibleToMe, openWorkflowItemsModal,
-  toggleWorkflowItemColorPanel, changeWorkflowItemColor, addWorkflowItem, removeWorkflowItem,
-  handleColorSwatchKeydown, openEditCard, closeCardModal, flushCardAutosave, deleteCardFromModal, renderBoard,
+  addBoardColumn, deleteBoardColumn, renameBoardColumn, DEFAULT_TASK_DURATION_DAYS,
+} from './views/board-columns';
+import { isCardFromArchivedJob, isCardVisibleToMe } from './views/board-cards';
+import {
+  openWorkflowItemsModal, toggleWorkflowItemColorPanel, changeWorkflowItemColor, addWorkflowItem,
+  removeWorkflowItem, handleColorSwatchKeydown, BOARD_COLOR_PRESETS,
+} from './views/board-workflow-items';
+import {
+  openEditCard, closeCardModal, flushCardAutosave, deleteCardFromModal, handleAttachmentUpload,
+  removeAttachment,
+} from './views/board-card-form';
+import { scrollToBoardColumn } from './views/board-workflow-strip';
+import {
   isDarkColor, toggleColSettings, changeColumnColor, toggleColumnScheduleVisibility, toggleColumnScheduleSync,
   toggleColumnFinishedTrigger, setColumnWorkflowItem, toggleColumnAutoAssignChecklist,
   setColumnChecklistAssignee, setColumnDefaultDuration, setColumnStalledThreshold, reconnectCard,
-  handleAttachmentUpload, removeAttachment, BOARD_COLOR_PRESETS, DEFAULT_TASK_DURATION_DAYS,
-} from './views/board';
+} from './views/board-column-settings';
+import { renderBoard } from './views/board';
 import { API_BASE_URL, COLOR_PRESETS, DEFAULT_BOARD_COLUMNS, ARCHIVE_CUTOFF_DAYS } from './core/constants';
 import {
-  getCalendarEventOccurrences, isCalendarEventVisibleToMe, ensureCalendarEventIds, openAddCalendarEvent,
-  openEditCalendarEvent, toggleRepeatUntilField, toggleCalendarEventVisibilityFields,
-  updateCalendarEventColorSwatch, saveCalendarEventFromModal, deleteCalendarEventFromModal, setCalendarView,
-  calendarPrev, calendarNext, calendarToday, renderCalendar, openDayView, handleCalBarMouseDown,
-  applyCalBarMouseMove, handleCalBarMouseUp,
-} from './views/calendar';
+  getCalendarEventOccurrences, isCalendarEventVisibleToMe, ensureCalendarEventIds,
+} from './views/calendar-events';
+import {
+  openAddCalendarEvent, openEditCalendarEvent, toggleRepeatUntilField, toggleCalendarEventVisibilityFields,
+  updateCalendarEventColorSwatch, saveCalendarEventFromModal, deleteCalendarEventFromModal,
+} from './views/calendar-event-form';
+import { openDayView } from './views/calendar-day';
+import { handleCalBarMouseDown, applyCalBarMouseMove, handleCalBarMouseUp } from './views/calendar-drag';
+import { setCalendarView, calendarPrev, calendarNext, calendarToday, renderCalendar } from './views/calendar';
 import { cascadeShiftLaterTasks } from './core/schedule';
 import {
   startBarResizeRight, startBarResizeLeft, onBarResizeEnd, startTickResize, onTickResizeEnd, startBarMove,

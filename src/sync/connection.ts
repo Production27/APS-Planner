@@ -7,8 +7,8 @@
 //
 // isBusyEditing() reads barMoveState/tickResizeState/barResizeState/
 // calDragState (Gantt/Calendar's own drag-in-progress flags, in
-// src/views/gantt-drag.ts and src/views/calendar.ts) and draggedCardId/
-// draggedColId (Board's own, in src/views/board.ts).
+// src/views/gantt-drag.ts and src/views/calendar-drag.ts) and draggedCardId/
+// draggedColId (Board's own, in src/views/board-drag.ts).
 import { sendPresenceUpdate } from './presence';
 import { setStoredSessionToken } from '../auth/session';
 import { reauthenticateOnce, buildRoomWsUrl, getSessionToken } from '../auth/login';

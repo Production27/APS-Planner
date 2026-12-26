@@ -5,7 +5,7 @@ import type { Job, Phase, SubPhase } from './types';
 import { findJob, getJobPhases, getPhaseSubUnits } from './models';
 import { getDaysDiff, toIsoDate } from '../utils/date';
 
-// Deliberately loose local type (mirrors src/views/calendar.ts's own
+// Deliberately loose local type (mirrors src/views/calendar-shared.ts's own
 // CalTask): `task` here can be a REAL task from a sub-unit's own
 // tasks[], a due-date marker synthesized by getJobDueMarkerTask(), or a
 // throwaway synthetic {name, start, finish} pseudo-task spanning a

@@ -644,3 +644,32 @@ test('the Gantt opens at today even when it is redrawn twice in the same moment'
   });
   expect(left).toBeGreaterThan(100);
 });
+
+test('on a phone, a swipe across an event does not also open it; the next tap does', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const data = project();
+  data.calendarEvents.ev = { id: 'ev', title: 'Pour', start: '2026-09-15', duration: 1, repeat: 'none',
+    exceptions: {}, visibility: 'all', visibleMembers: [], createdBy: 'testadmin' };
+  await open(page, data, 'calendar');
+  await page.evaluate(() => {
+    calendarViewMode = 'month';
+    calendarViewDate = new Date('2026-09-15T00:00:00');
+    renderCalendar();
+  });
+  // What a finger sends: the touch itself, then the click the browser makes of it.
+  const touch = (to) => page.locator('.calendar-event-bar').first().evaluate((bar, dx) => {
+    const box = bar.getBoundingClientRect(), y = box.top + 4, x = box.left + 5;
+    const at = (x) => new Touch({ identifier: 1, target: bar, clientX: x, clientY: y });
+    const send = (type, x, down) => bar.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: down ? [at(x)] : [], changedTouches: [at(x)] }));
+    send('touchstart', x, true);
+    if (dx) send('touchmove', x + dx, true);
+    send('touchend', x + dx, false);
+    bar.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: x, clientY: y }));
+  }, to);
+  const modal = page.locator('#calendarEventModal');
+  await touch(30);   // too short to turn the page, still not a tap
+  await expect(modal).toBeHidden();
+  await touch(0);
+  await expect(modal).toBeVisible();
+});

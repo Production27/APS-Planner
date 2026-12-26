@@ -15,7 +15,7 @@ import type { Job, Task } from '../core/types';
 import { getJobPhases, getPhaseSubUnits } from '../core/models';
 import { jobsToExport, realTasks, validDate } from './export';
 import { getActiveProject } from './project';
-import { getCalendarEventOccurrences, isCalendarEventVisibleToMe } from '../views/calendar';
+import { getCalendarEventOccurrences, isCalendarEventVisibleToMe } from '../views/calendar-events';
 import { openModal, closeModal, showToast } from '../utils/ui';
 import { escapeHtml } from '../utils/html';
 import { addDays, parseDay, startOfWeek, todayIso, toIsoDate } from '../utils/date';

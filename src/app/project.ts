@@ -19,8 +19,11 @@ import {
 import { serverCopy } from '../sync/server-copy';
 import { sendPresenceUpdate } from '../sync/presence';
 import { renderGantt } from '../views/gantt';
-import { renderCalendar, closeCalendarEventModal, ensureCalendarEventIds } from '../views/calendar';
-import { renderBoard, closeCardModal } from '../views/board';
+import { ensureCalendarEventIds } from '../views/calendar-events';
+import { closeCalendarEventModal } from '../views/calendar-event-form';
+import { renderCalendar } from '../views/calendar';
+import { closeCardModal } from '../views/board-card-form';
+import { renderBoard } from '../views/board';
 import { renderJobList, updateJobCount } from '../views/job-list';
 import { renderMyChecklist, ensureCardChecklists } from '../views/checklist';
 import { renderHomeDashboard } from '../views/home';

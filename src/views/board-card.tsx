@@ -63,7 +63,7 @@ export interface BoardCardProps {
   manualOverride: boolean;
   draggable: boolean;
   // The card's job color, contrast-adjusted per theme (see buildCardProps()
-  // in board.ts) — same treatment as the Gantt's own job-name labels,
+  // in board-cards.ts) — same treatment as the Gantt's own job-name labels,
   // picked via a body.dark-mode CSS override same as those (a plain
   // toggle doesn't re-render an already-open board).
   titleColorLight: string;

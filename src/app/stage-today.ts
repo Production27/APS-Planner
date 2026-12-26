@@ -8,7 +8,7 @@ import { findJob, getJobPhases } from '../core/models';
 import { donePct, stageItems } from '../core/checklist';
 import { hasMinTier } from '../auth/permissions';
 import { toggleMyChecklistItemDone } from '../views/checklist';
-import { openEditCard } from '../views/board';
+import { openEditCard } from '../views/board-card-form';
 import { refreshBuilt } from './built';
 import { isPanelActive } from '../utils/ui';
 import { refreshAreas } from './areas';

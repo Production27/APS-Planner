@@ -29,7 +29,9 @@ import type { SyncKind, FieldName, WireProject, WireProjectDelta, AckMessage, Er
 import { isGanttReorderAnimating, GANTT_REORDER_MS } from '../views/gantt-reorder';
 import { renderGantt } from '../views/gantt';
 import { renderBoard } from '../views/board';
-import { renderCalendar, ensureCalendarEventIds, closeLostCalendarEvent } from '../views/calendar';
+import { ensureCalendarEventIds } from '../views/calendar-events';
+import { closeLostCalendarEvent } from '../views/calendar-event-form';
+import { renderCalendar } from '../views/calendar';
 import { hasUnsavedJobEdits, refreshJobFormIfOpen } from '../views/job-form';
 import { DEFAULT_THEME_COLOR, applyProjectBgVisual } from '../app/theme';
 import { ensureCardIds, ensureJobAndTaskIds } from '../core/jobs';

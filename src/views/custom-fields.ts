@@ -1,12 +1,12 @@
 // Custom fields: which ones a job has, how each is drawn (in the card window,
-// board.ts, and the job window, job-form.ts), and the window that edits
+// board-card-form.ts, and the job window, job-form.ts), and the window that edits
 // their lists of choices.
 import type { CustomFieldDef } from '../core/types';
 import { escapeHtml } from '../utils/html';
 import { closeModal, msDropdownLabelText, openModal } from '../utils/ui';
 import { getLeadRoster, whenUserRosterLoads } from '../app/user-roster';
 import { saveFieldOptions } from '../app/project';
-import { redrawCardFields } from './board';
+import { redrawCardFields } from './board-card-form';
 import { redrawJobFormFields } from './job-form';
 
 // job.customFields is the store; this defines what fields exist, in what
@@ -48,9 +48,9 @@ export const CUSTOM_FIELD_DEFS: CustomFieldDef[] = [
 export const TEAM_FIELD_KEYS = ['pm', 'foreman', 'members'];
 
 // One shared per-field renderer for both grids (Team + Custom Fields) and
-// both surfaces (card modal in board.ts + Job Manager's own renderJobCustomFieldsGrid()/
+// both surfaces (card modal in board-card-form.ts + Job Manager's own renderJobCustomFieldsGrid()/
 // renderJobTeamFieldsGrid() in
-// src/views/job-form.ts, which mirror board.ts's own two, reading/
+// src/views/job-form.ts, which mirror board-card-form.ts's own two, reading/
 // writing the same card.customFields).
 // `onNeedsRoster` is called when the team list the user-select/multiselect
 // branches need has loaded; each caller passes its own "draw me again"

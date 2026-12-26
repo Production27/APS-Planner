@@ -148,7 +148,7 @@ export function renderJobList(): void {
       archived: !!job.archived,
       finished: isJobFinished(job),
       // Identical to the Board card's title color for this job (same
-      // inputs as buildCardProps() in board.ts), so a job reads as the
+      // inputs as buildCardProps() in board-cards.ts), so a job reads as the
       // same color in both places.
       titleColorLight: tintedTextColor(job.color || '#3949ab', '#ffffff', JOB_NAME_CONTRAST),
       titleColorDark: tintedTextColor(job.color || '#3949ab', '#242732', JOB_NAME_CONTRAST),

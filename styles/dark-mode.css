@@ -69,7 +69,7 @@
   /* See BoardCardProps.titleColorLight/Dark's own comment (board-card.tsx)
      — a job-colored label, same de-chromed treatment as the Gantt's own
      job-name text, instead of the flat var(--text) (which read as plain
-     white here). buildCardProps() (board.ts) sets
+     white here). buildCardProps() (board-cards.ts) sets
      the same --bct-light/--bct-dark custom properties. */
   body.dark-mode .board-card-title {
     color: var(--bct-dark, var(--text));

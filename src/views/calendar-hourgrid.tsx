@@ -2,7 +2,7 @@ import { render } from 'preact';
 
 // Week/day view's hourly grid (Google-Calendar style) — #weekHourLabels
 // and #weekHourCols, both static, empty elements from index.html
-// exclusively written to by renderWeekHourGrid() (see calendar.ts) and
+// exclusively written to by renderWeekHourGrid() (see calendar-hours.ts) and
 // nothing else — same "safe to hand over directly, no wrapper needed"
 // case as #timelineHeader was for Gantt's date header (see
 // gantt-date-header.tsx's own comment), simpler even than the event bars

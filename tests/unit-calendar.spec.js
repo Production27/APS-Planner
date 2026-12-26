@@ -5,7 +5,7 @@ const { test, expect } = require('@playwright/test');
 const FIXTURE_URL = pathToFileURL(path.resolve(__dirname, 'unit-fixture.html')).toString();
 
 // Direct unit tests for the calendar-event recurrence/visibility layer
-// (src/views/calendar.ts) — against the REAL built bundle (same approach
+// (src/views/calendar-events.ts and the other calendar files) — against the REAL built bundle (same approach
 // as tests/unit-utils.spec.js and tests/unit-models.spec.js).
 
 test('getCalendarEventOccurrences: a non-repeating event yields exactly one occurrence', async ({ page }) => {
@@ -60,7 +60,7 @@ test('isCalendarEventVisibleToMe: private and members-only visibility gate corre
   await page.goto(FIXTURE_URL);
   const result = await page.evaluate(() => {
     // getEffectiveRole()/getStoredUsername() are real src/auth/ imports
-    // now, not ambient globals — calendar.ts's own bundled code already
+    // now, not ambient globals — the Calendar's own bundled code already
     // holds a resolved reference to them, so reassigning window.X (or the
     // bare identifier) no longer redirects what it calls. Drive the real
     // underlying state they read instead: currentUserRole/viewAsUsername

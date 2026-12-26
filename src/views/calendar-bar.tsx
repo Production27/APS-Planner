@@ -1,13 +1,13 @@
 import { render } from 'preact';
 
 // Calendar event bars — month view's #calendarDays > .cal-bars-layer (see
-// renderMonthCalendar() in calendar.ts), the most complex/interactive
+// renderMonthCalendar() in calendar-month-week.ts), the most complex/interactive
 // piece of the Calendar, same role Gantt's task bars and Board's cards
 // played for their own views.
 //
 // Unlike Gantt/Board, this one needed NO handler-rewiring at all: every
 // bar interaction (click, mousedown-drag, keyboard activation) is wired
-// via true event delegation — initCalendarDragHandlers() (calendar.ts)
+// via true event delegation — initCalendarDragHandlers() (calendar-swipe.ts)
 // attaches mousedown/keydown ONCE on the persistent #calendarDays, and
 // resolveCalBarTarget()/handleCalBarMouseDown() find their target via
 // e.target.closest('.cal-event-bar')/.dataset, never a per-element
@@ -17,7 +17,7 @@ import { render } from 'preact';
 // completely unchanged — this file only had to reproduce the STATIC
 // markup, not any event wiring.
 //
-// The live mousedown-drag itself (applyCalBarMouseMove, in calendar.ts)
+// The live mousedown-drag itself (applyCalBarMouseMove, in calendar-drag.ts)
 // still mutates a found bar's style.left/width directly, exactly like
 // Gantt's bars — safe under Preact for the same reason: calDragState is
 // one of the state vars isBusyEditing() (src/sync/connection.ts) checks,

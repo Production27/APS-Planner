@@ -2,7 +2,7 @@
 // The one place on the server that decides which jobs, cards, calendar events
 // and activity lines a person gets. The same rules as on screen
 // (isJobVisibleToMe() in src/core/jobs.ts, isCalendarEventVisibleToMe() in
-// src/views/calendar.ts):
+// src/views/calendar-events.ts):
 //   - a job: project admins and admins see all of them; everyone else only the
 //     jobs whose first card lists them as a member. Its cards go with it.
 //   - a calendar event: "private" is its maker's, "members" is for the people

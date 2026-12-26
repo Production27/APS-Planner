@@ -43,12 +43,17 @@ import { openErrorsModal, closeErrorsModal, loadErrorsList } from './errors';
 import { openManageUsersModal, closeManageUsersModal, loadUsersList, showAddUserForm, hideUserFormPanel, submitUserForm, changeMyPasswordUI } from './users-admin';
 import { toggleActivitySidebar } from './activity-log';
 import { toggleDarkMode, openThemeModal, closeThemeModal, applyTheme, resetThemeDefault } from './theme';
-import { openWorkflowItemsModal, closeWorkflowItemsModal, closeCardModal, deleteCardFromModal } from '../views/board';
+import { openWorkflowItemsModal, closeWorkflowItemsModal } from '../views/board-workflow-items';
+import { closeCardModal, deleteCardFromModal } from '../views/board-card-form';
 import { openManageFields, closeManageFields } from '../views/custom-fields';
 import { addJobComment, toggleJobCommentsPanel } from '../views/job-comments';
 import { closeArchivedJobsModal, duplicateJob, confirmDelete, executeDelete, closeDeleteJobModal } from '../views/job-list';
 import { addNewJob, cancelEdit, toggleJobColorPanel, toggleMobileField } from '../views/job-form';
-import { openAddCalendarEvent, closeCalendarEventModal, toggleCalendarEventColorPanel, saveCalendarEventFromModal, deleteCalendarEventFromModal, setCalendarView, calendarPrev, calendarNext, calendarToday, calendarExitDayView } from '../views/calendar';
+import {
+  openAddCalendarEvent, closeCalendarEventModal, toggleCalendarEventColorPanel, saveCalendarEventFromModal,
+  deleteCalendarEventFromModal,
+} from '../views/calendar-event-form';
+import { setCalendarView, calendarPrev, calendarNext, calendarToday, calendarExitDayView } from '../views/calendar';
 import { toggleGanttBulkFold } from '../views/gantt-view-state';
 import { zoomIn, zoomOut, resetZoom } from '../views/gantt-zoom';
 import { scrollToToday } from '../views/gantt-scroll';

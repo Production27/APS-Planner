@@ -1,4 +1,4 @@
-// The attachments panel the card window (board.ts) and the job window
+// The attachments panel the card window (board-card-form.ts) and the job window
 // (job-form.ts) share: uploading, listing and removing a card's files.
 import type { BoardCard } from '../core/types';
 import { API_BASE_URL } from '../core/constants';
@@ -9,7 +9,8 @@ import { getStoredSessionToken } from '../auth/session';
 import { fetchWithReauth } from '../app/worker-client';
 import { applyPermissionGating, saveBoardCards, saveProjects } from '../app/project';
 import { logActivity, pushProjectToShared } from '../sync/outbound';
-import { refreshCardAttachmentsIfOpen, renderBoard } from './board';
+import { refreshCardAttachmentsIfOpen } from './board-card-form';
+import { renderBoard } from './board';
 import { refreshJobAttachmentsIfOpen } from './job-form';
 
 // Files upload to R2 (attachments/<uuid>.<ext>) instead of being embedded

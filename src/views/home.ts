@@ -10,7 +10,7 @@
 // buildHomeStageSummary). They kept their "Home" names from when the Home
 // widgets were their first users; the widgets are gone, the builders are not.
 //
-// DEFAULT_STALLED_AFTER_DAYS is read here and in board.ts's
+// DEFAULT_STALLED_AFTER_DAYS is read here and in board-column-settings.ts's
 // setColumnStalledThreshold() (src/core/constants.ts).
 import type { BoardCard, Job } from '../core/types';
 import { findJob, getJobPhases, getPhaseSubUnits, isFinishedColumnId } from '../core/models';
@@ -27,7 +27,8 @@ import { showStep, stepPageTitle } from '../app/step-home';
 import { toIsoDate } from '../utils/date';
 import { setupScrollSync } from './gantt-scroll';
 import { renderGantt } from './gantt';
-import { renderCalendar, initCalendarDragHandlers } from './calendar';
+import { initCalendarDragHandlers } from './calendar-swipe';
+import { renderCalendar } from './calendar';
 import { renderBoard } from './board';
 import { renderMyChecklist } from './checklist';
 import { sendPresenceUpdate } from '../sync/presence';
@@ -229,7 +230,7 @@ interface HomeStalledRow {
 // column isn't enough of a sample to call anything "typical" there, so
 // that column just falls back to the configured floor alone. Shared by
 // buildHomeStalledRows() below (the Board's workflow strip counts) and
-// board.ts's card badges, so the two never disagree about which cards
+// board-cards.ts's card badges, so the two never disagree about which cards
 // actually count.
 function computeColumnStalledFloors(): Record<string, number> {
   const now = Date.now();
