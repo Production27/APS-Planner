@@ -116,7 +116,7 @@ const SECTIONS: Section[] = [
         <li><b>Today</b> and <b>‹ ›</b> move between months (or weeks). <b>Month</b> and <b>Week</b> switch the view.</li>
         <li><b>Stages</b> shows a bar for each stage of a job. <b>Jobs</b> shows one bar per job.</li>
         <li><b>Filter</b> shows only certain jobs, people or stages.</li>
-        <li>Click a day to see everything on it and add an event. Events can repeat and can be private or shared with certain people.</li>
+        <li>Click a day to see everything on it and add an event. Events can repeat and can be personal or shared with certain people.</li>
         <li>Click a bar to open that job.</li>
         <li>Finished jobs drop off the calendar.</li>
         <li>To see this schedule in Outlook or Google Calendar, use <b>Live calendar link</b> in the Settings menu. It keeps itself up to date. Add stages as separate calendars to give each its own color.</li>

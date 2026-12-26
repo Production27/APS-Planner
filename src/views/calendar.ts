@@ -466,7 +466,7 @@ function buildCalendarEventColorPresets(): void {
 // never named: the line goes out before the change itself does.
 function logEvent(did: string, evt: CalendarEvent): void {
   if (evt.visibility !== 'private' && evt.visibility !== 'members') logActivity(did + ' calendar event "' + evt.title + '"', String(evt.id));
-  else logActivity(did + ' a private calendar event');
+  else logActivity(did + ' a personal calendar event');
 }
 
 // An event went away because it isn't shared with this person any more. True if
