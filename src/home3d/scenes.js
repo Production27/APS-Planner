@@ -112,7 +112,8 @@ const BUILD = {
   plan(){
     // These pages only appear inside the monitor. Draw each once, without
     // building paper, pins, a clipboard or separate GPU textures.
-    const sheet=(caption,po)=>kit.canvas(3072,2048,(g,w,h)=>APS3D.plan.drawSheet(g,w,h,{
+    const size=H3.lite ? .5 : 1;
+    const sheet=(caption,po)=>kit.canvas(3072*size,2048*size,g=>g.scale(size,size)||APS3D.plan.drawSheet(g,3072,2048,{
       homeView:true,style:'blueprint',caption,po,panels:false,red:kit.red,
       redLight:'#'+new T.Color(kit.red).lerp(new T.Color('#ffffff'),.42).getHexString()
     }));
@@ -144,7 +145,7 @@ const BUILD = {
     // Reuse the drawing, takeoff overlay and proposal canvases in the monitor workspace.
     // Filter the source documents into a texture just above the monitor's
     // projected size. Avoid rebuilding a mip chain on every pen stroke.
-    const scale=window.devicePixelRatio>1 || H3.renderer.domElement.clientHeight>850 ? 1 : .5;
+    const scale=!H3.lite && window.devicePixelRatio>1 || H3.renderer.domElement.clientHeight>850 ? 1 : .5;
     const cv=kit.canvas(1600*scale,900*scale,()=>{}), g=cv.getContext('2d'), tex=kit.tex(cv);
     g.scale(scale,scale);
     g.imageSmoothingQuality='high';
@@ -1318,7 +1319,7 @@ function* prepare(j){
   }
   // Overlap the next CPU assembly with GPU work, until the current
   // step is ready or a click makes the next assembly unnecessary.
-  const next=j<5 && assemble(j+1);
+  const next=j<5 && !H3.lite && assemble(j+1);
   for(const _ of waitForGPU()){
     if(next && (!requested || Math.min(requested.k,5)>j)) next.next();
     yield;
@@ -1335,7 +1336,7 @@ function disposeJobs(){ assembling.clear(); for(const job of jobs.values()) job.
 let requested, wake;
 function request(k,run){
   requested=null;
-  if(isReady(k)) run();
+  if(isReady(k)){ run(); if(H3.lite) wake?.(); }
   else { requested={k,run}; wake(); }
 }
 function warm(){
@@ -1344,9 +1345,9 @@ function warm(){
   wake=()=>{ cancel(); timer=setTimeout(next,0); };
   function next(deadline){
     ticket=0;
-    const k=requested ? pendingStep(requested.k) : [2,3,4,5].find(j=>!ready[j]);
-    if(k==null) return;
     if(H3.isPlaying()){ timer=setTimeout(next,60); return; }
+    const k=requested ? pendingStep(requested.k) : [2,3,4,5].find(j=>!ready[j] && (!H3.lite || j<=lastRest+1));
+    if(k==null) return;
     if(!requested && deadline && !deadline.didTimeout && deadline.timeRemaining()<5){
       timer=setTimeout(next,30); return;
     }

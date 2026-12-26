@@ -24,9 +24,19 @@ function discard({ H3, H3S }) {
   resources.forEach(r => r?.dispose());
   renderer.renderLists.dispose();
 }
-let markRow;
+let markRow, shown = 0;
+// A phone may take the picture's memory back while the app is in the background.
+function restore(canvas) {
+  if (!scene) return;
+  const running = !!cancelWarm;
+  stop();
+  discard(scene);
+  scene = null;
+  if (running) start(canvas, shown, markRow);
+}
 function start(canvas, index, mark) {
   markRow = mark;
+  shown = index;
   const root = canvas.parentElement;
   if (scene && scene.H3.kit.red !== scene.H3.css('--red')) {
     stop();
@@ -36,6 +46,7 @@ function start(canvas, index, mark) {
   if (!scene) {
     const fresh = createScene(root);
     fresh.H3.init(canvas, renderer);
+    if (!renderer) canvas.addEventListener('webglcontextrestored', () => restore(canvas));
     renderer = fresh.H3.renderer;
     fresh.H3S.boot(mark);
     scene = fresh;
@@ -53,6 +64,7 @@ function start(canvas, index, mark) {
   }
 }
 function change(index, mode) {
+  shown = index;
   const { H3, H3S } = scene;
   H3.finishNow();
   H3S.clearJump();

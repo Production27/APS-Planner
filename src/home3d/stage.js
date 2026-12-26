@@ -37,6 +37,8 @@ H3.stats = {frames:0, lastCalls:0, lastTris:0, shadowUpdates:0};
 H3.playLog = [];
 H3.cam = {tx:0, ty:30, tz:0, dist:100, az:0, el:30};
 H3.shift = .15;
+// A phone: smaller drawings and shadows, and only the next step is built ahead.
+H3.lite = Math.min(screen.width, screen.height) <= 500;
 const DPR = ()=>window.devicePixelRatio || 1;
 const PR_REST = ()=>Math.min(DPR(), 2), PR_ANIM = ()=>Math.min(DPR(),1.5,Math.sqrt(1050000/Math.max(1,H3.size.w*H3.size.h)))*(playing?.slow ? .74 : 1);
 
@@ -51,7 +53,7 @@ H3.init = function(canvas, renderer){
   scene.environment = kit.envMap(r);
   H3.camera = new T.PerspectiveCamera(30, 2, 2, 20000);
   H3.rig = kit.lightRig(scene, {center:new T.Vector3(0,30,0), radius:60});
-  H3.rig.key.shadow.mapSize.set(2048, 2048);
+  H3.rig.key.shadow.mapSize.setScalar(H3.lite ? 1024 : 2048);
   // one floor for every step: plain light grey, fading into the page colour at a distance (fog)
   H3.floor = new T.Mesh(new T.PlaneGeometry(60000, 60000).rotateX(-Math.PI/2), new T.MeshStandardMaterial({color:'#d9dbdf', roughness:.94, metalness:0}));
   H3.floor.receiveShadow = true; scene.add(H3.floor);

@@ -1502,7 +1502,7 @@ test('phone puts Jobs and Job Chat before Scheduling and gives each area its own
   }
 });
 
-for (const device of ['phone','save data','weak tablet']) {
+for (const device of ['weak phone','save data','weak tablet']) {
   test('home: simple by default on ' + device + ', remembers 3D', async ({page}) => {
     const requests = [];
     page.on('request', r => { if (r.url().includes('/dist/home3d.js')) requests.push(r.url()); });
@@ -1514,11 +1514,11 @@ for (const device of ['phone','save data','weak tablet']) {
         window.matchMedia = q => media(q === '(pointer: coarse)' ? 'all' : q);
       });
     }
-    await setup(page, {reload:true, width:device === 'phone' ? 390 : 1024,
-      before:device === 'phone' ? () => Object.defineProperty(navigator,'userAgent',{value:'iPhone'}) :
+    await setup(page, {reload:true, width:device === 'weak phone' ? 390 : 1024,
+      before:device === 'weak phone' ? () => { Object.defineProperty(navigator,'userAgent',{value:'Android 9 Mobile'}); Object.defineProperty(navigator,'deviceMemory',{value:2}); } :
         device === 'save data' ? () => Object.defineProperty(navigator,'connection',{value:{saveData:true}}) : undefined});
     await apsBoard(page);
-    if (device === 'phone') {
+    if (device === 'weak phone') {
       await expect(page.locator('#jobList')).toBeVisible();
       await page.locator('#brandHomeBtn').click();
       await expect(page.locator('body')).toHaveAttribute('data-mobile-view', 'home');
@@ -1535,11 +1535,40 @@ for (const device of ['phone','save data','weak tablet']) {
     await page.reload();
     await expect(page.locator('#freshLoadOverlay')).not.toHaveClass(/show/);
     await apsBoard(page);
-    if (device === 'phone') {
+    if (device === 'weak phone') {
       await page.locator('#brandHomeBtn').click();
     }
     await expect(stops(page).first()).toBeVisible();
     await expect(stops(page)).toHaveCount(7);
     await expect(page.locator('#home3dChoice')).toBeChecked();
+  });
+}
+
+// Karl 2026-12-26: the phone's Home is the computer's, tighter.
+for (const [width, height] of [[390, 760], [360, 640], [800, 360]]) {
+  test('home: a phone gets the picture, and a step fits on ' + width + ' x ' + height, async ({ page }) => {
+    await setup(page, { width, height, before: () => {
+      Object.defineProperty(navigator, 'userAgent', { value: 'iPhone' });
+      window.teamSyncPicture = { start() {}, stop() {}, change() {} };
+    } });
+    await apsBoard(page);
+    await page.locator('#brandHomeBtn').click();
+    await expect(page.locator('.h3d.ready')).toBeVisible();
+    await expect(page.locator('#home3dChoice')).toBeChecked();
+    await expect(page.locator('.h3d .tell')).toBeHidden();
+    const first = await box(page.locator('.h3d .stops'));
+    for (const step of [0, 3, 6]) {
+      await stops(page).nth(step).click();
+      const open = await box(page.locator('.h3d .open'));
+      expect(open.b).toBeLessThanOrEqual(height);
+      expect(open.h).toBeGreaterThanOrEqual(44);
+      expect((await box(page.locator('.h3d .stops'))).y).toBe(first.y);   // the steps stay under the thumb
+    }
+    expect(first.b).toBeLessThanOrEqual(height);
+    expect(await noSideScroll(page)).toBeLessThanOrEqual(1);
+    // The rest of a long list can be scrolled to.
+    await stops(page).nth(0).click();
+    await page.locator('.h3d .rows li').last().scrollIntoViewIfNeeded();
+    expect((await box(page.locator('.h3d .rows li').last())).b).toBeLessThanOrEqual(height);
   });
 }

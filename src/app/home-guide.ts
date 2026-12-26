@@ -32,7 +32,8 @@ function usePicture(): boolean {
   } catch { /* storage disabled */ }
   const device = navigator as Navigator & { connection?: { saveData?: boolean }, deviceMemory?: number };
   if (device.connection?.saveData || matchMedia('(prefers-reduced-data: reduce)').matches) return false;
-  if (/iPhone|iPod|Android.*Mobile|Windows Phone/i.test(device.userAgent)) return false;
+  // Phones get the picture too (Karl 2026-12-26), in a lighter version; only a very weak one keeps the list.
+  if (/iPhone|iPod|Android.*Mobile|Windows Phone/i.test(device.userAgent)) return (device.deviceMemory ?? 4) > 2;
   const tablet = device.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
   return !tablet || (Math.min(screen.width, screen.height) > 600 &&
     (device.deviceMemory ?? 4) > 4 && device.hardwareConcurrency > 4);
