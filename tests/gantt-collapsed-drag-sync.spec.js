@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const { APP_URL, seedSession, mockRoomWebSocket, waitForGanttReady } = require('./helpers');
 
 // Regression test for a live-drag desync in a condensed Gantt row
-// (src/views/gantt.ts's startBarMove()). A phase collapsed into one row
+// (src/views/gantt-drag.ts's startBarMove()). A phase collapsed into one row
 // that folds several real sub-phases together draws
 // one colored .job-span-task-solid segment per sub-phase, all inside one
 // shared .job-span-border outline — but the border carries the ROW's own

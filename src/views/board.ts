@@ -1097,7 +1097,7 @@ function renderBoardWorkflowStrip(): void {
   laneTrack.innerHTML = lanesHtml;
 
   // Keeps the band locked to the board's own horizontal scroll — same
-  // mechanism the Gantt's date header uses (src/views/gantt.ts's
+  // mechanism the Gantt's date header uses (src/views/gantt-scroll.ts's
   // setHeaderScroll()), not a second independent scrollbar that could
   // drift out of alignment. Property assignment, not addEventListener,
   // so re-running this on every renderBoard() doesn't stack up duplicate
@@ -1136,7 +1136,7 @@ onPanelResize('panel-board', renderBoardWorkflowStrip, 0);
 // column itself changes. Two real costs: it's wasteful (rebuilding a
 // dozen columns' worth of settings-menu markup just because one card
 // moved), and it's the same "fresh container every render" trap fixed for
-// Gantt's barsLayer (see gantt.ts's getOrCreateGanttGridLayers()) —
+// Gantt's barsLayer (see gantt-grid.ts's getOrCreateGanttGridLayers()) —
 // col-body-<id> can't become Preact's to own (see buildCardProps()'s own
 // comment) while it's destroyed and recreated on every card move.
 //
@@ -1458,7 +1458,7 @@ function buildCardProps(card: BoardCard, stalledFloors?: Record<string, number>)
   const attachments = card.attachments || [];
 
   // Same de-chromed treatment as the Gantt's own job-name labels (see
-  // rowLabelColors() in gantt.ts) — plain text in the job's own
+  // rowLabelColors() in gantt-left-panel.ts) — plain text in the job's own
   // (contrast-adjusted) color instead of a flat var(--text), so a card
   // reads as "this job" at a glance the same way its Gantt row/bar do.
   // Reference backgrounds are this card's own actual background in each

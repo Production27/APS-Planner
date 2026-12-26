@@ -19,7 +19,7 @@ export interface Task {
   // normalizeTasksToColumns() in src/core/jobs.ts, which keeps this (and
   // `name`/`order`) in sync with the live column list. The one field that
   // means the same thing across every job's tasks, which is what makes
-  // "isolate this task everywhere" (src/views/gantt.ts's
+  // "isolate this task everywhere" (src/views/gantt-view-state.ts's
   // ganttFocusedTaskColumnId) well-defined.
   columnId?: string;
   isDueMarker?: boolean;

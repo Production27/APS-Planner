@@ -152,7 +152,7 @@ export function showToast(msg: string, type?: string): void {
   }, 3000);
 }
 
-// Shared between src/views/calendar.ts and src/views/gantt.ts — each
+// Shared between src/views/calendar.ts and src/views/gantt-dates.ts — each
 // file's own showTooltip()-equivalent builds the popup's HTML (typed to
 // its own Job/Task shape), then calls these two generic positioning/hide
 // helpers.

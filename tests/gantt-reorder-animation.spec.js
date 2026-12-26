@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { APP_URL, seedSession, mockRoomWebSocket, waitForGanttReady } = require('./helpers');
 
-// Regression tests for the Gantt reorder animation (src/views/gantt.ts).
+// Regression tests for the Gantt reorder animation (src/views/gantt-reorder.ts).
 // This app's own sync layer echoes every change back to its sender (see
 // room-do.ts's broadcastSnapshot()), so a single user reorder routinely
 // triggers two (or more) overlapping renderGantt() calls in quick

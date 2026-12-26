@@ -1,11 +1,11 @@
 import { render } from 'preact';
 
 // Timeline-bar content for the Gantt's barsLayer sub-container (see
-// gantt.ts's setupDateRangeAndGrid()). This is the highest-interactivity
+// gantt-grid.ts's setupDateRangeAndGrid()). This is the highest-interactivity
 // piece Preact-ized so far: bars/segments/due-markers are individually
 // draggable and resizable via a hand-rolled mousedown/mousemove system
 // (startBarMove/startBarResizeLeft/startBarResizeRight/startTickResize in
-// gantt.ts) that mutates `.style.left/width` directly on the real DOM node
+// gantt-drag.ts) that mutates `.style.left/width` directly on the real DOM node
 // for the whole duration of a gesture, and a separate FLIP-style reorder
 // animation (captureBarTopsByRowKey/animateReorderedBars) that reads/writes
 // `.style.transform` on every element carrying a `data-row-key`.
@@ -33,7 +33,7 @@ export interface BarTagData {
   label: string;
   // A leading fold-state glyph ('▸'/'▾'), rendered larger than `label` (see
   // .task-bar-job-tag-chev) — only the phase/sub-phase toggle tags
-  // (buildPhaseSubTagsData() in gantt.ts) carry one; the plain job-name tag
+  // (buildPhaseSubTagsData() in gantt-bars.ts) carry one; the plain job-name tag
   // doesn't fold anything itself, so it has none.
   chevron?: string;
   title: string;
@@ -88,7 +88,7 @@ export interface PlainBarProps {
   // `e.currentTarget` — always the exact element the listener is bound
   // to, per native DOM semantics, regardless of which system (Preact or
   // the old imperative code) created it. See startBarMove()'s own
-  // `dataset.dragged` handling in gantt.ts for the other half of this.
+  // `dataset.dragged` handling in gantt-drag.ts for the other half of this.
   onOpen: (e: MouseEvent | KeyboardEvent) => void;
   onMouseDown?: (e: MouseEvent) => void;
   resizeHandles?: ResizeHandles;

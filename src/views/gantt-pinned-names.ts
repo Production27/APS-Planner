@@ -2,7 +2,7 @@
 // Job column (the .left-panel rule under @media (max-width: 480px),
 // (max-height: 480px)), so the bar's own name tag is the only label a row
 // has, and it used to scroll off with the start of the bar. On every
-// scroll/zoom/render (called from setHeaderScroll() in gantt.ts) this:
+// scroll/zoom/render (called from setHeaderScroll() in gantt-scroll.ts) this:
 //   1. slides each bar's name tags along so they sit at the left screen
 //      edge while the start of the bar is scrolled off (`translate` via
 //      --pin-shift, so it never fights the tags' own hover `transform`);

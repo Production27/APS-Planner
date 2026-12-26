@@ -7,7 +7,7 @@ import { render } from 'preact';
 // column's own col-body-<id> is rendered as a
 // childless leaf here — board-card.tsx's renderBoardCardsInto() is a
 // SEPARATE Preact root targeting that same div, exactly like Gantt's
-// barsLayer/gridLinesLayer sub-containers (see gantt.ts's
+// barsLayer/gridLinesLayer sub-containers (see gantt-grid.ts's
 // getOrCreateGanttGridLayers()): a plain-imperative-feeling leaf that one
 // specific Preact tree fully owns, with nothing else — including THIS
 // tree — ever touching its children.

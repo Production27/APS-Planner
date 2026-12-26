@@ -40,7 +40,10 @@ import { saveJobs, saveCalendarEvents, getLinkedReferenceJobs, jumpToLinkedJobRe
 import { COLOR_PRESETS, CAL_BAR_H, CAL_BAR_GAP, CAL_DAYNUM_H } from '../core/constants';
 import { renderJobList } from './job-list';
 import { editJob, refreshJobFormIfOpen } from './job-form';
-import { renderGantt, DUE_MARKER_TASK_ID, getJobDueMarkerTask, flattenJobs, isCalendarJobSpanTaskId, buildCalendarJobRows } from './gantt';
+import {
+  DUE_MARKER_TASK_ID, getJobDueMarkerTask, flattenJobs, isCalendarJobSpanTaskId, buildCalendarJobRows,
+} from './job-rows';
+import { renderGantt } from './gantt';
 import { deleteCalendarEventFromShared, logActivity } from '../sync/outbound';
 
 // Ambient globals this file shares verbatim with other src/ files
@@ -755,7 +758,7 @@ function buildCalBarProps(seg: CalSeg, left: number, top: number, width: number)
 // since barsLayer is itself a CHILD of daysEl, destroyed it on every
 // single call, making that "if not exists" check always true. Exactly
 // the same "fresh container every render" trap fixed for Gantt's
-// barsLayer (see gantt.ts's getOrCreateGanttGridLayers()) — it just
+// barsLayer (see gantt-grid.ts's getOrCreateGanttGridLayers()) — it just
 // wasn't as obvious here since the code already had the shape of a
 // cache, it just never actually hit.
 //

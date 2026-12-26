@@ -6,8 +6,8 @@
 // buildDateHeaderCells() is the pure data half — the exact same
 // day-by-day/week-boundary math renderGantt()'s old imperative loop did,
 // just producing plain data instead of DOM nodes directly. Kept here
-// (not in gantt.ts) so this file has no dependency on gantt.ts at all —
-// gantt.ts imports FROM here instead, passing its own showDatePopover/
+// (not in gantt-grid.ts) so this file has no dependency on gantt-grid.ts at all —
+// gantt-grid.ts imports FROM here instead, passing its own showDatePopover/
 // hideDatePopover/week-scroll handlers in as plain callback props, so
 // there's no import cycle between the two.
 import { render } from 'preact';
@@ -131,7 +131,7 @@ function GanttDateHeader({ days, weeks, onDayHover, onDayLeave, onWeekClick }: G
 // #timelineGrid's grid-lines/row-bg/today-line/bars — see
 // gantt-task-row.tsx/gantt-grid-decor.tsx/gantt-task-bar.tsx) followed the
 // same rule once it got its own dedicated, exclusively-Preact-owned
-// sub-container (see getOrCreateGanttGridLayers() in gantt.ts). Only the
+// sub-container (see getOrCreateGanttGridLayers() in gantt-grid.ts). Only the
 // connector-line SVG stays fully imperative — it needs direct rAF
 // mutation to track the live reorder animation, which isn't a fit for
 // Preact's diff-per-render model.

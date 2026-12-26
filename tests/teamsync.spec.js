@@ -1069,7 +1069,7 @@ test('gantt bar drag (real mouse events): dragging a bar body moves its dates, e
   // job-name tag (<span class="task-bar-job-tag collapsible">) is
   // pointer-events:auto and stopPropagation()s its own mousedown so
   // clicking THAT toggles job-focus instead of starting a drag (see its
-  // own comment in gantt.ts); a wide bar leaves clear space near its right
+  // own comment in gantt-bars.ts); a wide bar leaves clear space near its right
   // end, past the tag, to grab the bar body itself instead.
   const before = await page.evaluate(() => {
     const job = jobs[0];
@@ -1120,7 +1120,7 @@ test('regression: hovering two different Gantt date headers shows each one\'s ow
   await page.evaluate(() => switchTabMorphed('gantt'));
   await waitForGanttReady(page);
 
-  // Real bug in buildDateHeader() (src/views/gantt.ts): the loop's
+  // Real bug in buildDateHeader() (src/views/gantt-grid.ts): the loop's
   // `current` Date is one object mutated in place across every
   // iteration, so every day-header's click/mouseenter
   // closure captured the SAME object — by the time a user actually

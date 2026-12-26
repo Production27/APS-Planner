@@ -71,9 +71,15 @@ import {
 import { cascadeShiftLaterTasks } from './core/schedule';
 import {
   startBarResizeRight, startBarResizeLeft, onBarResizeEnd, startTickResize, onTickResizeEnd, startBarMove,
-  onBarMoveEnd, buildVisibleTaskRows, renderGantt, scrollToToday, zoomIn, zoomOut, resetZoom, fitToView,
-  collapseAllGantt, computeDateRange, DUE_MARKER_TASK_ID, flattenJobs, buildCalendarJobRows,
-} from './views/gantt';
+  onBarMoveEnd,
+} from './views/gantt-drag';
+import { collapseAllGantt } from './views/gantt-view-state';
+import { computeDateRange } from './views/gantt-dates';
+import { buildVisibleTaskRows } from './views/gantt-rows';
+import { zoomIn, zoomOut, resetZoom, fitToView } from './views/gantt-zoom';
+import { scrollToToday } from './views/gantt-scroll';
+import { DUE_MARKER_TASK_ID, flattenJobs, buildCalendarJobRows } from './views/job-rows';
+import { renderGantt } from './views/gantt';
 import {
   presenceHeartbeat, presenceAvatarColor, presenceInitials, presenceAnimDelay, renderPresenceAvatars,
 } from './sync/presence';

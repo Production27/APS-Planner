@@ -10,7 +10,7 @@ import { getDaysDiff, toIsoDate } from '../utils/date';
 // tasks[], a due-date marker synthesized by getJobDueMarkerTask(), or a
 // throwaway synthetic {name, start, finish} pseudo-task spanning a
 // collapsed phase/sub-phase's whole date range (buildPhaseCollapsedRow/
-// buildSubPhaseRow in views/gantt.ts) or — for a job-span drag — a whole sub-unit
+// buildSubPhaseRow in views/gantt-rows.ts) or — for a job-span drag — a whole sub-unit
 // (startBarMove() there).
 export interface GanttTask {
   id?: string;
@@ -178,7 +178,7 @@ export interface GanttSegment {
 }
 
 // Gathers one segment per dated sub-unit of a phase — the sub-unit's own
-// min-start/max-finish across its tasks. Shared by gantt.ts's row
+// min-start/max-finish across its tasks. Shared by gantt-rows.ts's row
 // builders and by a single sub-phase's own condensed row.
 export function getPhaseSegments(phase: Phase, hiddenOrders: Set<number>): GanttSegment[] {
   const segments: GanttSegment[] = [];

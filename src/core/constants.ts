@@ -24,7 +24,7 @@ export const DEFAULT_BOARD_COLUMNS = [
 
 // Calendar's per-event-bar sizing (analogous to Gantt's own
 // GANTT_ROW_H/GANTT_BAR_H/GANTT_BAR_PAD, which stayed local to
-// src/views/gantt.ts since nothing else reads them — these three are
+// src/views/gantt-shared.ts since nothing else reads them — these three are
 // read by more than one file, so they live here instead).
 export const CAL_BAR_H = 20;
 export const CAL_BAR_GAP = 3;
@@ -36,7 +36,7 @@ export const CAL_DAYNUM_H = 26;
 export const DEFAULT_STALLED_AFTER_DAYS = 14;
 
 // How far back the Gantt always leaves room to scroll, even when nothing
-// is scheduled that early (src/views/gantt.ts's date-range clamp). Jobs are
+// is scheduled that early (src/views/gantt-dates.ts's date-range clamp). Jobs are
 // only ever archived by hand now; there is no automatic archiving.
 export const ARCHIVE_CUTOFF_DAYS = 90;
 

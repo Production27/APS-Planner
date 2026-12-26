@@ -5,7 +5,7 @@
 // nothing else in src/ ever reads or writes #ganttJobFocusBanner's
 // content, so it's safe the same way #timelineHeader was.
 //
-// Covers BOTH focus axes gantt.ts supports (ganttFocusedJobId and
+// Covers BOTH focus axes gantt-view-state.ts supports (ganttFocusedJobId and
 // ganttFocusedTaskColumnId) with the same one banner slot — they're kept
 // mutually exclusive (see setGanttTaskFocus()'s own comment), so at most
 // one of jobName/taskLabel is ever non-null at a time.

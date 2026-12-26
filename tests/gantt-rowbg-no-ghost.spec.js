@@ -4,7 +4,7 @@ const { APP_URL, seedSession, mockRoomWebSocket, waitForGanttReady } = require('
 // Regression test for a real visible "ghost bar" reported via a screenshot:
 // during a cascading Gantt reorder (dragging one row displaces several
 // others), a light gray rectangle appeared to trail behind rows that were
-// moving. .row-bg (src/views/gantt.ts) is the alternating zebra-stripe
+// moving. .row-bg (src/views/gantt-left-panel.ts) is the alternating zebra-stripe
 // background band — full page width, a full 40px row tall (taller than the
 // bar's own shorter, inset pill) and opaque — and it used to animate along
 // with everything else sharing its row's key. When several rows swap

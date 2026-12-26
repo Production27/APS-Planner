@@ -1,12 +1,12 @@
 // Gantt's left-panel task rows (#leftBody) — the third Preact-rendered
 // piece, and the first one that shares its animation identity with the
 // hand-rolled reorder-animation system (captureBarTopsByRowKey()/
-// animateReorderedBars() in gantt.ts — see rowKey's own comment there).
+// animateReorderedBars() in gantt-reorder.ts — see rowKey's own comment there).
 //
 // Deliberately a PURE presentational component with no ambient-global
 // reads of its own (no ganttFocusedJobId etc.) — every per-row decision that depends on that state is resolved
-// in gantt.ts's renderLeftPanelRows() into a plain props object first, kept
-// there because gantt.ts already owns all of that state. This file only
+// in gantt-left-panel.ts's renderLeftPanelRows() into a plain props object first, kept
+// there because gantt-left-panel.ts already owns all of that state. This file only
 // ever answers "given these exact props, what does the row look like" —
 // easier to reason about, and it means a future test of this component
 // never needs the rest of the app's ambient globals wired up.
@@ -40,11 +40,11 @@ export interface TaskRowPillProps {
   title: string;
   // Two mutually exclusive looks:
   //  - Chip (Task column's own pill, matches its Board column color — see
-  //    taskPillColors() in gantt.ts): set `background` (+ optional
+  //    taskPillColors() in gantt-left-panel.ts): set `background` (+ optional
   //    `color`, else picked for contrast against it).
   //  - Bare (Job column's job-name/phase/sub-phase labels): leave
   //    `background` unset, set `colorLight`/`colorDark` instead (exact
-  //    per-theme answers from rowLabelColors() in gantt.ts — a plain
+  //    per-theme answers from rowLabelColors() in gantt-left-panel.ts — a plain
   //    `body.dark-mode` CSS rule picks the right one, since toggling dark
   //    mode doesn't re-render an already-open row).
   background?: string;
@@ -65,7 +65,7 @@ export interface TaskRowProps {
   dateStr: string;
   // Between Date and Job: a pill (same look as the phase/sub-phase pills
   // below) carrying a real leaf row's own task name, or — on a
-  // folded/merged row, which spans many real tasks at once — gantt.ts's
+  // folded/merged row, which spans many real tasks at once — gantt-left-panel.ts's
   // best guess at "which task this job is currently in" (see
   // findCurrentTask()). Always clickable when non-null: isolates the
   // Gantt to that task's own board-column stage across every job (see

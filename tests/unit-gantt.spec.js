@@ -4,7 +4,7 @@ const { test, expect } = require('@playwright/test');
 
 const FIXTURE_URL = pathToFileURL(path.resolve(__dirname, 'unit-fixture.html')).toString();
 
-// Direct unit tests for the Gantt visible-row builder (src/views/gantt.ts)
+// Direct unit tests for the Gantt visible-row builder (src/views/gantt-rows.ts)
 // — against the REAL built bundle (same approach as
 // tests/unit-utils.spec.js and tests/unit-models.spec.js).
 // buildVisibleTaskRows() is pure data transformation (no DOM reads/writes).
@@ -23,7 +23,7 @@ test('buildVisibleTaskRows: an unphased job with an un-expanded sub-unit collaps
     tasksExpandedPhaseIds = new Set();
     tasksExpandedSubPhaseIds = new Set(); // nothing expanded — default collapsed
     // getHiddenTaskOrders()/getJobDueMarkerTask() are real, module-scoped
-    // exports of gantt.ts now (not stubbable via window.* — bare calls from
+    // module exports now (not stubbable via window.* — bare calls from
     // this same bundled module resolve to the real function) — so their
     // real inputs (BOARD_COLUMNS, boardCards) get set instead.
     BOARD_COLUMNS = [];
@@ -61,7 +61,7 @@ test('buildVisibleTaskRows: expanding the sub-unit yields one row per dated task
     // getSubUnitKey('job-1', null, null) above.
     tasksExpandedSubPhaseIds = new Set(['job-1::p0::s0']);
     // getHiddenTaskOrders()/getJobDueMarkerTask() are real, module-scoped
-    // exports of gantt.ts now — their real inputs (BOARD_COLUMNS,
+    // module exports now — their real inputs (BOARD_COLUMNS,
     // boardCards) get set instead of stubbing via window.*.
     BOARD_COLUMNS = [];
     boardCards = [];
@@ -92,7 +92,7 @@ test('buildVisibleTaskRows: a job\'s due-date marker gets its own row on the fir
     tasksExpandedPhaseIds = new Set();
     tasksExpandedSubPhaseIds = new Set(['job-1::p0::s0']);
     // getHiddenTaskOrders()/getJobDueMarkerTask() are real, module-scoped
-    // exports of gantt.ts now (not stubbable via window.*) — a due marker
+    // module exports now (not stubbable via window.*) — a due marker
     // comes from a real boardCards entry with a `due` date on this job's
     // (unphased, so phaseId: null) card, same as getPhaseCard() reads.
     BOARD_COLUMNS = [];
